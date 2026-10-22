@@ -49,7 +49,7 @@ const definedTokens = new Set(
   [...css.matchAll(/^\s*(--[a-zA-Z0-9-]+)\s*:/gm)].map((match) => match[1]),
 )
 
-const sourceFiles = collectSourceFiles(SRC_ROOT)
+const sourceFiles = collectSourceFiles(SRC_ROOT).map((file) => file.replaceAll('\\', '/'))
 
 describe('css custom property usage', () => {
   it('resolves every var(--token) referenced from components', () => {

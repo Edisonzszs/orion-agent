@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest'
  * entry when it reaches zero.
  */
 
-const SRC = join(process.cwd(), 'src')
+const SRC = join(process.cwd(), 'src').replaceAll('\\', '/')
 
 const PALETTE = [
   'red', 'orange', 'amber', 'yellow', 'lime', 'green', 'emerald', 'teal', 'cyan',
@@ -71,7 +71,7 @@ describe('stock Tailwind palette', () => {
   const counts = new Map<string, number>()
   for (const file of collectSources(SRC)) {
     const hits = readFileSync(file, 'utf8').match(PALETTE_CLASS)?.length ?? 0
-    if (hits > 0) counts.set(file.replace(`${SRC}/`, ''), hits)
+    if (hits > 0) counts.set(file.replaceAll('\\', '/').replace(`${SRC}/`, ''), hits)
   }
 
   it('is not used by any file outside the allowlist', () => {

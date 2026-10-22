@@ -5,8 +5,11 @@ This project includes code and binaries from the following open source projects.
 ## cc-haha
 
 - Project: cc-haha (https://github.com/NanmiCoder/cc-haha)
-- Relation: this repository is a derivative work of cc-haha (MIT), rebranded and modified as Orion Agent
-- License: MIT — see LICENSE
+- Relation: this repository is a derivative work of cc-haha, rebranded and modified as Orion Agent
+- Licensing split (upstream changed its license on 2026-10-15, between v0.7.1 and v0.7.2):
+  - Code up to commit `755a18ed` (≈ v0.7.1, 2026-10-14) — **MIT** (the perpetual grant this repository's v0.1.0 baseline was built on)
+  - Code added from `755a18ed` through v0.7.5 — **cc-haha Community Source License 1.0**, carried in `LICENSE.upstream` in this repository. It permits personal, research, and internal use plus non-commercial community redistribution with attribution; commercial use requires written permission from the upstream author (relakkes@gmail.com). This repository is maintained for internal research use only.
+- Attribution (required by the upstream license for redistributions): based on cc-haha, Copyright (c) 2026 cc-haha — https://github.com/NanmiCoder/cc-haha
 
 ## ripgrep
 

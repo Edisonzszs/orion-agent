@@ -1191,7 +1191,7 @@ export const zh: Record<TranslationKey, string> = {
   'settings.pets.collapsed': '預設收合',
   'settings.pets.collapsedDescription': '預設只顯示寵物，需要時再展開任務面板。',
   'settings.pets.folderTitle': '自訂寵物資料夾',
-  'settings.pets.folderDescription': '自訂寵物套件儲存在這裡：${CLAUDE_CONFIG_DIR$CLAUDE_CONFIG_DIR:-~/.claude}/orion/pets',
+  'settings.pets.folderDescription': '自訂寵物套件儲存在這裡：${CLAUDE_CONFIG_DIR:-~/.claude}/orion/pets',
   'settings.pets.openFolder': '開啟資料夾',
   'settings.pets.openFolderError': '無法開啟自訂寵物資料夾。',
   'settings.pets.invalidCustom': '已略過 {count} 個無效的自訂寵物資料夾。',

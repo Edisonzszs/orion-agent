@@ -673,10 +673,10 @@ describe('ConversationService', () => {
     const originalAccountUuid = process.env.CLAUDE_CODE_ACCOUNT_UUID
     process.env.CLAUDE_CODE_ACCOUNT_UUID = 'inherited-parent-account'
     try {
-      const ccHahaDir = path.join(tmpDir, 'orion')
-      await fs.mkdir(ccHahaDir, { recursive: true })
+      const productDataDir = path.join(tmpDir, 'orion')
+      await fs.mkdir(productDataDir, { recursive: true })
       await fs.writeFile(
-        path.join(ccHahaDir, 'settings.json'),
+        path.join(productDataDir, 'settings.json'),
         JSON.stringify({ env: { ANTHROPIC_AUTH_TOKEN: 'custom-provider-token' } }),
         'utf-8',
       )
@@ -1449,14 +1449,14 @@ describe('ConversationService', () => {
   })
 
   test('buildChildEnv builds the DeepSeek account env for a session-scoped selection over another active provider', async () => {
-    const ccHahaDir = path.join(tmpDir, 'orion')
-    await fs.mkdir(ccHahaDir, { recursive: true })
+    const productDataDir = path.join(tmpDir, 'orion')
+    await fs.mkdir(productDataDir, { recursive: true })
     await fs.writeFile(
-      path.join(ccHahaDir, 'providers.json'),
+      path.join(productDataDir, 'providers.json'),
       JSON.stringify({ activeId: 'grok-official', providers: [], providerOrder: [] }),
     )
     await fs.writeFile(
-      path.join(ccHahaDir, 'settings.json'),
+      path.join(productDataDir, 'settings.json'),
       JSON.stringify({
         env: {
           ORION_GROK_OAUTH_PROVIDER: '1',

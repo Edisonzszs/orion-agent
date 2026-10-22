@@ -39,7 +39,10 @@ export function groupProviderModels(
 
   return [...groups.entries()]
     .map(([group, groupModels]) => ({ group, models: groupModels }))
-    .sort((a, b) => a.group.localeCompare(b.group, undefined, { sensitivity: 'base' }))
+    // An explicit locale keeps the group order identical on every machine; the
+    // default locale would sort CJK labels before or after Latin ones by host
+    // (pinyin order on zh systems puts 其他 ahead of xai).
+    .sort((a, b) => a.group.localeCompare(b.group, 'en', { sensitivity: 'base' }))
 }
 
 /**

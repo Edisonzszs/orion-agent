@@ -1190,7 +1190,7 @@ Row 9, all 8 cells: continuing from straight down, turning left through lower-le
   'settings.pets.collapsed': 'Start collapsed',
   'settings.pets.collapsedDescription': 'Show only the pet until you open its task panel.',
   'settings.pets.folderTitle': 'Custom pet folder',
-  'settings.pets.folderDescription': 'Custom pet packages are stored here: ${CLAUDE_CONFIG_DIR$CLAUDE_CONFIG_DIR:-~/.claude}/orion/pets',
+  'settings.pets.folderDescription': 'Custom pet packages are stored here: ${CLAUDE_CONFIG_DIR:-~/.claude}/orion/pets',
   'settings.pets.openFolder': 'Open folder',
   'settings.pets.openFolderError': 'The custom pet folder could not be opened.',
   'settings.pets.invalidCustom': '{count} custom pet folders were skipped because they are invalid.',

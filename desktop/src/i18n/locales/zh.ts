@@ -1189,7 +1189,7 @@ export const zh: Record<TranslationKey, string> = {
   'settings.pets.collapsed': '默认收起',
   'settings.pets.collapsedDescription': '默认只显示宠物，需要时再展开任务面板。',
   'settings.pets.folderTitle': '自定义宠物文件夹',
-  'settings.pets.folderDescription': '自定义宠物包存储在这里：${CLAUDE_CONFIG_DIR$CLAUDE_CONFIG_DIR:-~/.claude}/orion/pets',
+  'settings.pets.folderDescription': '自定义宠物包存储在这里：${CLAUDE_CONFIG_DIR:-~/.claude}/orion/pets',
   'settings.pets.openFolder': '打开文件夹',
   'settings.pets.openFolderError': '无法打开自定义宠物文件夹。',
   'settings.pets.invalidCustom': '有 {count} 个无效的自定义宠物文件夹已跳过。',

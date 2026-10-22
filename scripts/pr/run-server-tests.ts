@@ -115,7 +115,15 @@ async function runTestFile(file: string): Promise<TestFileResult> {
       evidenceComplete,
     }
   } finally {
-    rmSync(sandboxHome, { recursive: true, force: true })
+    // Windows keeps short-lived handles to just-written files (scanner, indexer)
+    // and a bare rmSync then throws EBUSY, aborting the whole run. Retries are
+    // built for exactly this; if it still fails, the sandbox is a temp dir —
+    // leak it rather than lose the remaining results.
+    try {
+      rmSync(sandboxHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    } catch {
+      process.stderr.write(`[server-tests] could not clean sandbox ${sandboxHome}\n`)
+    }
   }
 }
 

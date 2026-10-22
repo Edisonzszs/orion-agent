@@ -17,10 +17,11 @@ export function isInlineImagePath(pathOrName: string | undefined): boolean {
   return !!pathOrName && INLINE_IMAGE_EXTENSION_RE.test(pathOrName)
 }
 
+// The data directory can be relocated anywhere on disk, so match the product
+// folder name itself; the pre-rename directory still appears in old transcripts.
 const MANAGED_GENERATED_IMAGE_SEGMENTS = [
-  `/.claude/${PRODUCT.dataDirName}/generated-images/`,
-  // Transcripts written before the rename still reference the old directory.
-  `/.claude/${PRODUCT.legacyDataDirName}/generated-images/`,
+  `/${PRODUCT.dataDirName}/generated-images/`,
+  `/${PRODUCT.legacyDataDirName}/generated-images/`,
 ]
 
 /** Host-managed ImageGen results already render through their dedicated result card. */

@@ -1194,7 +1194,7 @@ export const kr: Record<TranslationKey, string> = {
   'settings.pets.collapsed': '접힌 상태로 시작',
   'settings.pets.collapsedDescription': '작업 패널을 열기 전에는 펫만 표시합니다.',
   'settings.pets.folderTitle': '사용자 지정 펫 폴더',
-  'settings.pets.folderDescription': '사용자 지정 펫 패키지는 여기에 저장됩니다: ${CLAUDE_CONFIG_DIR$CLAUDE_CONFIG_DIR:-~/.claude}/orion/pets',
+  'settings.pets.folderDescription': '사용자 지정 펫 패키지는 여기에 저장됩니다: ${CLAUDE_CONFIG_DIR:-~/.claude}/orion/pets',
   'settings.pets.openFolder': '폴더 열기',
   'settings.pets.openFolderError': '사용자 지정 펫 폴더를 열 수 없습니다.',
   'settings.pets.invalidCustom': '잘못된 사용자 지정 펫 폴더 {count}개를 건너뛰었습니다.',

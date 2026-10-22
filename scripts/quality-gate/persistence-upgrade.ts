@@ -34,8 +34,15 @@ const checks: Check[] = [
     command: ['bun', 'test', './src/utils/swarm/inProcessRunner.resume.test.ts', '--test-name-pattern', 'metadata written before'],
   },
   {
-    title: 'Session collaboration state migration and recovery',
-    command: ['bun', 'test', './src/server/services/sessionCollaborationService.test.ts', './src/server/services/sessionCollaborationService.delegation.test.ts', '--test-name-pattern', 'migrat|recover'],
+    // Two patterns instead of one 'migrat|recover' alternation: on Windows,
+    // Bun.spawn does not escape a '|' inside an argument, so the child command
+    // line would read it as a shell pipe.
+    title: 'Session collaboration state migration',
+    command: ['bun', 'test', './src/server/services/sessionCollaborationService.test.ts', './src/server/services/sessionCollaborationService.delegation.test.ts', '--test-name-pattern', 'migrat'],
+  },
+  {
+    title: 'Session collaboration state recovery',
+    command: ['bun', 'test', './src/server/services/sessionCollaborationService.test.ts', './src/server/services/sessionCollaborationService.delegation.test.ts', '--test-name-pattern', 'recover'],
   },
   {
     title: 'Connector installation state migrations',
@@ -101,6 +108,7 @@ async function runCheck(check: Check): Promise<number> {
 let failures = 0
 for (const check of checks) {
   const code = await runCheck(check)
+  console.log(`[persistence-upgrade] ${check.title}: exit ${code}`)
   if (code !== 0) {
     failures += 1
   }

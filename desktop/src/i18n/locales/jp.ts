@@ -1192,7 +1192,7 @@ export const jp: Record<TranslationKey, string> = {
   'settings.pets.collapsed': '最初は折りたたむ',
   'settings.pets.collapsedDescription': 'タスクパネルを開くまでペットだけを表示します。',
   'settings.pets.folderTitle': 'カスタムペットフォルダー',
-  'settings.pets.folderDescription': 'カスタムペットパッケージの保存先：${CLAUDE_CONFIG_DIR$CLAUDE_CONFIG_DIR:-~/.claude}/orion/pets',
+  'settings.pets.folderDescription': 'カスタムペットパッケージの保存先：${CLAUDE_CONFIG_DIR:-~/.claude}/orion/pets',
   'settings.pets.openFolder': 'フォルダーを開く',
   'settings.pets.openFolderError': 'カスタムペットフォルダーを開けませんでした。',
   'settings.pets.invalidCustom': '無効なカスタムペットフォルダー {count} 件をスキップしました。',

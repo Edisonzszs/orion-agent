@@ -218,8 +218,8 @@ describe('matchGitHubRef', () => {
   it('reads the owner/repo#123 form the prompt asks for', () => {
     // src/constants/prompts.ts:438 — "so they render as clickable links".
     expect(matchGitHubRef('Edisonzszs/orion-agent#1146')).toMatchObject({
-      owner: 'NanmiCoder',
-      repo: 'orion',
+      owner: 'Edisonzszs',
+      repo: 'orion-agent',
       number: 1146,
       url: 'https://github.com/Edisonzszs/orion-agent/issues/1146',
     })

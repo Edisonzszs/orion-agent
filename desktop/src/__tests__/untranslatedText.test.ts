@@ -43,7 +43,7 @@ const LANGUAGE_NEUTRAL: Record<string, string[]> = {
   'components/chat/MermaidRenderer.tsx': ['mermaid'], // the diagram language, as a code block labels it
   'components/chat/ToolCallBlock.tsx': ['bash', 'powershell'], // shell names, as a code block labels them
   'components/layout/H5ConnectionView.tsx': ['https://chat.example.com'], // example URL
-  'components/layout/Sidebar.tsx': ['cc-', 'haha', 'GitHub'], // wordmark, brand
+  'components/layout/Sidebar.tsx': ['orion', 'agent', 'GitHub'], // wordmark, brand
   'components/market/FrontmatterPanel.tsx': ['true', 'false'], // YAML values, shown as written
   'components/market/InstallConfirmDialog.tsx': ['…/skills/'], // a path
   'components/market/MarketSkillDetail.tsx': ['SKILL.md'], // a file name
@@ -54,8 +54,8 @@ const LANGUAGE_NEUTRAL: Record<string, string[]> = {
   'pages/Connectors.tsx': ['MCP', 'CLI'], // transport names
   'components/search/GlobalSearchModal.tsx': ['esc'], // the key, as printed on its keycap
   'pages/MemorySettings.tsx': ['Markdown'], // file format
-  'pages/settings/AboutSettings.tsx': [ // product, repository and author; example proxy
-    'Orion Agent', 'GitHub', 'Edisonzszs/orion-agent', '程序员阿江-Relakkes', 'http://127.0.0.1:7890',
+  'pages/settings/AboutSettings.tsx': [ // author credit and example proxy; the product name reads PRODUCT.name
+    'GitHub', '程序员阿江-Relakkes', 'http://127.0.0.1:7890',
   ],
   'pages/settings/ChatAppearanceSettings.tsx': ['px', '${}px'], // unit
   'pages/settings/GeneralSettings.tsx': ['http://127.0.0.1:7890', 'tvly-...'], // example proxy, key format
@@ -159,7 +159,8 @@ function findUntranslatedText(file: string, code: string): Finding[] {
 }
 
 const files = sourceFiles(srcRoot)
-const findings = files.flatMap((file) => findUntranslatedText(path.relative(srcRoot, file), readFileSync(file, 'utf8')))
+// path.relative yields backslashes on Windows; exemption keys are posix-style.
+const findings = files.flatMap((file) => findUntranslatedText(path.relative(srcRoot, file).replaceAll(path.sep, '/'), readFileSync(file, 'utf8')))
 
 function isExempt(finding: Finding): boolean {
   return [LANGUAGE_NEUTRAL, KNOWN_GAPS].some((exemptions) => exemptions[finding.file]?.includes(finding.text))

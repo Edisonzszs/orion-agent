@@ -20,8 +20,8 @@ describe('desktop persistence migrations', () => {
     localStorage.setItem('unrelated-user-key', 'keep')
     runDesktopPersistenceMigrations()
     expect(JSON.parse(localStorage.getItem(CHAT_APPEARANCE_STORAGE_KEY)!)).toEqual({ version: 1, ...DEFAULT_CHAT_APPEARANCE })
-    expect(localStorage.getItem('cc-haha-app-zoom')).toBe('1.25')
-    expect(localStorage.getItem('cc-haha-theme')).toBe('ink-blue')
+    expect(localStorage.getItem('orion-app-zoom')).toBe('1.25')
+    expect(localStorage.getItem('orion-theme')).toBe('ink-blue')
     expect(localStorage.getItem('unrelated-user-key')).toBe('keep')
     expect(runDesktopPersistenceMigrations().migratedKeys).not.toContain(CHAT_APPEARANCE_STORAGE_KEY)
   })
@@ -121,15 +121,15 @@ describe('desktop persistence migrations', () => {
       ],
       activeTabId: 'session-b',
     }
-    expect(JSON.parse(localStorage.getItem('cc-haha-open-tabs')!)).toEqual(expected)
-    expect(localStorage.getItem('cc-haha-active-settings-tab')).toBe('general')
-    expect(report.migratedKeys).toContain('cc-haha-active-settings-tab')
+    expect(JSON.parse(localStorage.getItem('orion-open-tabs')!)).toEqual(expected)
+    expect(localStorage.getItem('orion-active-settings-tab')).toBe('general')
+    expect(report.migratedKeys).toContain('orion-active-settings-tab')
     expect(localStorage.getItem(DESKTOP_PERSISTENCE_VERSION_KEY)).toBe(String(CURRENT_DESKTOP_PERSISTENCE_SCHEMA_VERSION))
 
     // Idempotent: a second launch leaves both keys alone.
     const second = runDesktopPersistenceMigrations()
-    expect(JSON.parse(localStorage.getItem('cc-haha-open-tabs')!)).toEqual(expected)
-    expect(second.migratedKeys).not.toContain('cc-haha-active-settings-tab')
+    expect(JSON.parse(localStorage.getItem('orion-open-tabs')!)).toEqual(expected)
+    expect(second.migratedKeys).not.toContain('orion-active-settings-tab')
   })
 
   test.each([
@@ -147,7 +147,7 @@ describe('desktop persistence migrations', () => {
 
     runDesktopPersistenceMigrations()
 
-    expect(JSON.parse(localStorage.getItem('cc-haha-open-tabs')!)).toEqual({
+    expect(JSON.parse(localStorage.getItem('orion-open-tabs')!)).toEqual({
       openTabs: [{ sessionId: 'session-a', title: 'Chat A', type: 'session' }],
       activeTabId: 'session-a',
     })

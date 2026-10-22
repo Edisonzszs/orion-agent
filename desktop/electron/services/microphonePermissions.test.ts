@@ -236,10 +236,13 @@ describe('createRendererUrlMatcher', () => {
     expect(matches('file:///index.html')).toBe(false)
   })
 
-  it('tolerates percent-encoding differences, and drive-letter case only on Windows', () => {
+  it('tolerates percent-encoding differences, and path case only on Windows', () => {
     const entry = '/Applications/My App/dist/index.html'
-    const encoded = 'file:///Applications/My%20App/dist/index.html'
-    const differentCase = 'file:///applications/my%20app/dist/index.html'
+    // Build the URL from the entry with pathToFileURL — the same encoding
+    // production uses — so the literal does not assume a macOS drive layout
+    // (on Windows pathToFileURL resolves the leading '/' against the cwd drive).
+    const encoded = pathToFileURL(entry).toString()
+    const differentCase = encoded.replace('/Applications/', '/applications/')
     expect(createRendererUrlMatcher(entry, 'darwin')(encoded)).toBe(true)
     expect(createRendererUrlMatcher(entry, 'darwin')(differentCase)).toBe(false)
     expect(createRendererUrlMatcher(entry, 'win32')(differentCase)).toBe(true)

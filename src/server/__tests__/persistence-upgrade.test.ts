@@ -252,10 +252,10 @@ describe('persistent storage upgrade migrations', () => {
   })
 
   test('keeps DeepSeek Account active and its model mapping across a provider index upgrade', async () => {
-    const ccHahaDir = path.join(tempDir, 'orion')
-    await fs.mkdir(ccHahaDir, { recursive: true })
+    const productDataDir = path.join(tempDir, 'orion')
+    await fs.mkdir(productDataDir, { recursive: true })
     await fs.writeFile(
-      path.join(ccHahaDir, 'providers.json'),
+      path.join(productDataDir, 'providers.json'),
       JSON.stringify({
         schemaVersion: 4,
         activeId: 'deepseek-account',
@@ -277,7 +277,7 @@ describe('persistent storage upgrade migrations', () => {
 
     expect(report.failures).toEqual([])
     const migrated = JSON.parse(
-      await fs.readFile(path.join(ccHahaDir, 'providers.json'), 'utf-8'),
+      await fs.readFile(path.join(productDataDir, 'providers.json'), 'utf-8'),
     ) as {
       activeId: string | null
       officialProviderModels: Record<string, { main: string }>
@@ -289,8 +289,8 @@ describe('persistent storage upgrade migrations', () => {
   })
 
   test('points a saved DeepSeek Account mapping at the flash model the account lists', async () => {
-    const ccHahaDir = path.join(tempDir, 'orion')
-    await fs.mkdir(ccHahaDir, { recursive: true })
+    const productDataDir = path.join(tempDir, 'orion')
+    await fs.mkdir(productDataDir, { recursive: true })
     const savedMapping = {
       main: 'deepseek-v4-pro[1m]',
       haiku: 'deepseek-v4-flash',
@@ -299,7 +299,7 @@ describe('persistent storage upgrade migrations', () => {
       futureSlot: 'keep-me',
     }
     await fs.writeFile(
-      path.join(ccHahaDir, 'providers.json'),
+      path.join(productDataDir, 'providers.json'),
       JSON.stringify({
         schemaVersion: 7,
         activeId: 'deepseek-account',
@@ -323,7 +323,7 @@ describe('persistent storage upgrade migrations', () => {
     expect(report.failures).toEqual([])
     expect(report.migratedEntries).toContain('orion/providers.json')
     const migrated = JSON.parse(
-      await fs.readFile(path.join(ccHahaDir, 'providers.json'), 'utf-8'),
+      await fs.readFile(path.join(productDataDir, 'providers.json'), 'utf-8'),
     ) as {
       schemaVersion: number
       officialProviderModels: Record<string, Record<string, string>>
@@ -337,16 +337,16 @@ describe('persistent storage upgrade migrations', () => {
       futureSlot: 'keep-me',
     })
     expect(migrated.officialProviderModels['openai-official']?.haiku).toBe('deepseek-v4-flash')
-    const backups = (await fs.readdir(ccHahaDir)).filter((name) =>
+    const backups = (await fs.readdir(productDataDir)).filter((name) =>
       name.startsWith('providers.json.bak-before-migration-'))
     expect(backups).toHaveLength(1)
-    expect(JSON.parse(await fs.readFile(path.join(ccHahaDir, backups[0]!), 'utf-8'))
+    expect(JSON.parse(await fs.readFile(path.join(productDataDir, backups[0]!), 'utf-8'))
       .officialProviderModels['deepseek-account']).toEqual(savedMapping)
   })
 
   test('leaves a DeepSeek Account mapping saved under the current schema as the user chose it', async () => {
-    const ccHahaDir = path.join(tempDir, 'orion')
-    await fs.mkdir(ccHahaDir, { recursive: true })
+    const productDataDir = path.join(tempDir, 'orion')
+    await fs.mkdir(productDataDir, { recursive: true })
     const current = {
       schemaVersion: CURRENT_PROVIDER_INDEX_SCHEMA_VERSION,
       activeId: 'deepseek-account',
@@ -361,12 +361,12 @@ describe('persistent storage upgrade migrations', () => {
         },
       },
     }
-    await fs.writeFile(path.join(ccHahaDir, 'providers.json'), JSON.stringify(current, null, 2), 'utf-8')
+    await fs.writeFile(path.join(productDataDir, 'providers.json'), JSON.stringify(current, null, 2), 'utf-8')
 
     const report = await ensurePersistentStorageUpgraded()
 
     expect(report.migratedEntries).not.toContain('orion/providers.json')
-    expect(JSON.parse(await fs.readFile(path.join(ccHahaDir, 'providers.json'), 'utf-8'))).toEqual(current)
+    expect(JSON.parse(await fs.readFile(path.join(productDataDir, 'providers.json'), 'utf-8'))).toEqual(current)
   })
 
   test('upgrades a version 2 provider fixture without inventing image credentials', async () => {
