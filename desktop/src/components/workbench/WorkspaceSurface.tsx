@@ -1,3 +1,6 @@
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { SideChatSurface } from '@/components/sideChat/SideChatSurface'
+import { openSideChat } from '@/lib/workspace/openSideChat'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useWorkspaceHeaderTarget } from '../layout/WorkspaceHeaderContext'
@@ -10,7 +13,8 @@ import { useWorkspaceBrowserStore } from '../../stores/workspaceBrowserStore'
 import { useWorkspaceContentStore } from '../../stores/workspaceContentStore'
 import { openWorkspaceTarget, workspaceOpen } from '../../lib/workspace/openTarget'
 import { subscribeWorkspaceBrowserEvents } from '../../lib/workspace/browserHost'
-import type { WorkspaceDock, WorkspaceTabKind } from '../../lib/workspace/types'
+import { forgetLostWorkspaceBrowserGuest } from '../../lib/workspace/browserGuests'
+import type { WorkspaceCloseScope, WorkspaceDock, WorkspaceTabKind } from '../../lib/workspace/types'
 import { WorkspaceTabStrip } from './WorkspaceTabStrip'
 import { WorkspaceLauncher } from './WorkspaceLauncher'
 import { WorkspaceAddMenu } from './WorkspaceAddMenu'
@@ -27,6 +31,8 @@ export type WorkspaceSurfaceProps = {
   cwd: string
   /** Reason the review entry is unavailable here, e.g. "not a Git repository". */
   reviewUnavailableReason?: string | null
+  /** False until the session has a conversation for a side chat to fork. */
+  sideChatAvailable?: boolean
   /**
    * Whether this dock is on screen. The bottom dock stays mounted while hidden
    * so xterm keeps its geometry, so "mounted" and "visible" are not the same
@@ -47,12 +53,14 @@ export function WorkspaceSurface({
   dock,
   cwd,
   reviewUnavailableReason = null,
+  sideChatAvailable = true,
   visible = true,
 }: WorkspaceSurfaceProps) {
   const t = useTranslation()
   const surfaceRef = useRef<HTMLDivElement>(null)
   const headerTarget = useWorkspaceHeaderTarget(surfaceRef, sessionId, dock === 'side' && visible)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [pendingClose, setPendingClose] = useState<{ sessionId: string; tabId: string; scope: WorkspaceCloseScope } | null>(null)
   const menuId = useId()
   const initialMenuFocus = useRef<'first' | 'last'>('first')
   const pendingMenuSelection = useRef<WorkspaceTabKind | null>(null)
@@ -84,6 +92,7 @@ export function WorkspaceSurface({
     // A chooser belongs to the dock and task where it was opened. A reused
     // surface must show the next task's content, not the previous task's menu.
     setMenuOpen(false)
+    setPendingClose(null)
     menuTriggerRef.current = null
     pendingMenuSelection.current = null
   }, [dock, sessionId, visible])
@@ -112,6 +121,9 @@ export function WorkspaceSurface({
     // A + action adds a resource; even an uncommitted browser page belongs
     // to its existing tab and must not be consumed as a blank placeholder.
     switch (kind) {
+      case 'side-chat':
+        void openSideChat(sessionId)
+        break
       case 'review':
         openWorkspaceTarget({ sessionId, target: { kind: 'review' } })
         break
@@ -150,6 +162,30 @@ export function WorkspaceSurface({
     setMenuOpen(false)
   }, [])
 
+  useEffect(() => {
+    if (!visible || dock !== 'side') return
+    const request = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId: string; tabId: string }>).detail
+      if (detail?.sessionId === sessionId && tabs.some(tab => tab.id === detail.tabId && tab.kind === 'side-chat')) {
+        setPendingClose({ sessionId, tabId: detail.tabId, scope: 'current' })
+      }
+    }
+    window.addEventListener('workspace-close-request', request)
+    return () => window.removeEventListener('workspace-close-request', request)
+  }, [dock, sessionId, tabs, visible])
+
+  const requestClose = (tabId: string, scope: WorkspaceCloseScope = 'current') => {
+    const index = tabs.findIndex(tab => tab.id === tabId)
+    const affected = tabs.filter((tab, position) => scope === 'all' ||
+      (scope === 'current' && tab.id === tabId) || (scope === 'others' && tab.id !== tabId) ||
+      (scope === 'left' && position < index) || (scope === 'right' && position > index))
+    if (affected.some(tab => tab.kind === 'side-chat')) {
+      setPendingClose({ sessionId, tabId, scope })
+      return
+    }
+    useWorkspaceStore.getState().closeTabs(sessionId, tabId, scope)
+  }
+
   const tabStrip = tabs.length > 0 ? (
       <WorkspaceTabStrip
         dock={dock}
@@ -163,8 +199,8 @@ export function WorkspaceSurface({
           useWorkspaceStore.getState().activateTab(sessionId, tabId)
         }}
         onPin={(tabId) => useWorkspaceStore.getState().pinTab(sessionId, tabId)}
-        onClose={(tabId) => useWorkspaceStore.getState().closeTab(sessionId, tabId)}
-        onCloseScope={(tabId, scope) => useWorkspaceStore.getState().closeTabs(sessionId, tabId, scope)}
+        onClose={(tabId) => requestClose(tabId)}
+        onCloseScope={requestClose}
         onReorder={(tabId, index) => useWorkspaceStore.getState().moveTab(sessionId, tabId, index)}
         onMoveDock={(tabId, nextDock) =>
           useWorkspaceStore.getState().moveTabToDock(sessionId, tabId, nextDock)}
@@ -204,8 +240,11 @@ export function WorkspaceSurface({
             onSelect={handleLauncherSelect}
             dock={dock}
             reviewUnavailableReason={reviewUnavailableReason}
+            sideChatAvailable={sideChatAvailable}
           />
-        ) : activeTab === null ? null : activeTab.kind === 'browser' ? (
+        ) : activeTab === null ? null : activeTab.kind === 'side-chat' ? (
+          <SideChatSurface parentSessionId={sessionId} sideChatId={activeTab.sideChatId} visible={visible} />
+        ) : activeTab.kind === 'browser' ? (
           <WorkspaceBrowserTab sessionId={sessionId} tab={activeTab} active={visible} />
         ) : activeTab.kind === 'terminal' ? (
           <WorkspaceTerminalTab sessionId={sessionId} tab={activeTab} active={visible} />
@@ -220,6 +259,13 @@ export function WorkspaceSurface({
           />
         )}
       </div>
+      <ConfirmDialog open={Boolean(pendingClose && pendingClose.sessionId === sessionId && visible)}
+        title={t('sideChat.closeTitle')} body={t('sideChat.closeBody')}
+        confirmLabel={t('common.close')} cancelLabel={t('common.cancel')}
+        onClose={() => setPendingClose(null)} onConfirm={() => {
+          if (pendingClose) useWorkspaceStore.getState().closeTabs(pendingClose.sessionId, pendingClose.tabId, pendingClose.scope)
+          setPendingClose(null)
+        }} />
       {menuOpen && visible ? (
         <WorkspaceAddMenu
           id={menuId}
@@ -227,6 +273,7 @@ export function WorkspaceSurface({
           dock={dock}
           initialFocus={initialMenuFocus.current}
           reviewUnavailableReason={reviewUnavailableReason}
+          sideChatAvailable={sideChatAvailable}
           onSelect={selectFromMenu}
           onClose={closeMenu}
         />
@@ -294,6 +341,9 @@ export function useWorkspaceBrowserEventBridge(enabled: boolean) {
           })
           break
         case 'destroyed':
+          // A crashed guest still exists and reloads in place. A closed one is
+          // gone, so its retry has to build a new page.
+          if (event.reason === 'closed') forgetLostWorkspaceBrowserGuest(event.tabId)
           store.updateBrowserTab(owner.sessionId, event.tabId, {
             // A reason code is not a message. It reaches the error overlay, so
             // it has to be a translated sentence in all five languages.

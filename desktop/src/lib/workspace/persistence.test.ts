@@ -471,11 +471,10 @@ describe('primary-window gate', () => {
     const { isPrimaryWorkspaceWindow } = await import('../../main')
 
     expect(isPrimaryWorkspaceWindow('')).toBe(true)
-    // Pet and trace windows share this origin and load the same entry. The
+    // The pet window shares this origin and loads the same entry. The
     // document is written whole, so a second writer would overwrite the main
     // window's state with whatever it hydrated when it opened.
     expect(isPrimaryWorkspaceWindow('?petWindow=1')).toBe(false)
-    expect(isPrimaryWorkspaceWindow('?traceWindow=1&traceSessionId=abc')).toBe(false)
   })
 
   it('discards legacy viewed marks without a comparison fingerprint', () => {
@@ -487,4 +486,31 @@ describe('primary-window gate', () => {
     expect(restored.bySession.s1?.tabs[0]).toMatchObject({ kind: 'review', viewedPaths: [] })
   })
 
+})
+
+
+it('omits temporary side chats and restores the existing workspace tab', () => {
+  const store = useWorkspaceStore.getState()
+  const fileId = store.openTarget('parent', { kind: 'file', path: '/repo/a.ts' })!
+  store.openTarget('parent', { kind: 'side-chat', sideChatId: 'side-child' })
+  store.openTarget('only-side', { kind: 'side-chat', sideChatId: 'side-only' })
+  const state = useWorkspaceStore.getState()
+  const saved = serializeWorkspace(state.bySession, state)
+  expect(JSON.stringify(saved)).not.toContain('side-child')
+  expect(saved.sessions['only-side']).toBeUndefined()
+  expect(saved.sessions.parent?.activeSideTabId).toBe(fileId)
+  const restored = hydrateWorkspace(saved, prefix => `${prefix}-restored`)
+  expect(restored.bySession.parent?.tabs.map(tab => tab.kind)).toEqual(['file'])
+})
+
+
+it('does not restore an empty side panel when only a temporary chat and bottom terminal were open', () => {
+  const store = useWorkspaceStore.getState()
+  store.openTarget('parent', { kind: 'terminal', dock: 'bottom', cwd: '/repo' })
+  store.openTarget('parent', { kind: 'side-chat', sideChatId: 'side-child' })
+  const state = useWorkspaceStore.getState()
+  const saved = serializeWorkspace(state.bySession, state)
+  expect(saved.sessions.parent?.layout).toBe('hidden')
+  expect(saved.sessions.parent?.bottomOpen).toBe(true)
+  expect(saved.sessions.parent?.activeSideTabId).toBeNull()
 })

@@ -8,7 +8,12 @@
 
 import { ProviderService } from './providerService.js'
 import { normalizeAnthropicBaseUrl } from '../../services/api/anthropicBaseUrl.js'
-import { getPresetAuthStrategy } from './providerRuntimeEnv.js'
+import {
+  getPresetAuthStrategy,
+  providerNeedsProxy,
+  resolveProviderApiFormat,
+} from './providerRuntimeEnv.js'
+import { handleProxyRequest } from '../proxy/handler.js'
 import {
   getNetworkProxyFetchOptions,
   loadNetworkSettings,
@@ -17,7 +22,12 @@ import {
 import { sessionService } from './sessionService.js'
 import { hahaOpenAIOAuthService } from './hahaOpenAIOAuthService.js'
 import { isOpenAIOfficialProviderId } from './openaiOfficialProvider.js'
+import {
+  isDeepSeekAccountProviderId,
+  resolveDeepSeekAccountRequestHeaders,
+} from './deepseekAccountProvider.js'
 import { OPENAI_CODEX_API_ENDPOINT } from '../../services/openaiAuth/client.js'
+import { deepSeekAccountFetchInit } from '../../services/deepseekAuth/client.js'
 import { resolveOpenAICodexModel } from '../../services/openaiAuth/models.js'
 import { anthropicToOpenaiResponses } from '../proxy/transform/anthropicToOpenaiResponses.js'
 import { openaiResponsesStreamToAnthropicResponse } from '../proxy/streaming/openaiResponsesStreamToAnthropicResponse.js'
@@ -26,7 +36,12 @@ import { extractConversationText, SESSION_TITLE_PROMPT } from '../../utils/sessi
 import type { ProviderAuthStrategy } from '../types/provider.js'
 
 const TITLE_MAX_LEN = 50
-const TITLE_MAX_OUTPUT_TOKENS = 100
+// Thinking models that ignore (or silently drop) `thinking: disabled` spend the
+// whole budget on reasoning: the text block comes back empty, parsing yields
+// null, and the session keeps the first-message placeholder forever (#1340).
+// 100 was only enough for a title with no reasoning in front of it; 2048 leaves
+// headroom for the thinking burn while staying trivial for a 3-7 word title.
+const TITLE_MAX_OUTPUT_TOKENS = 2048
 const TITLE_INPUT_MAX_LEN = 2000
 
 export type TitleLanguagePreference = {
@@ -162,6 +177,8 @@ export async function generateTitle(
   conversationText: string,
   providerId?: string | null,
   languagePreference?: TitleLanguagePreference | null,
+  /** Conversation the title belongs to; forwarded so gateways can route the call. */
+  sessionId?: string,
 ): Promise<string | null> {
   const trimmed = cleanSessionTitleSource(conversationText)
   if (!trimmed) return null
@@ -178,7 +195,7 @@ export async function generateTitle(
     if (!resolvedProvider) {
       const { activeId, providers } = await providerService.listProviders()
       resolvedProvider = activeId
-        ? isOpenAIOfficialProviderId(activeId)
+        ? isOpenAIOfficialProviderId(activeId) || isDeepSeekAccountProviderId(activeId)
           ? await providerService.getProvider(activeId)
           : providers.find((provider) => provider.id === activeId) ?? null
         : null
@@ -193,32 +210,44 @@ export async function generateTitle(
       )
     }
 
-    if (!resolvedProvider?.baseUrl || !resolvedProvider?.apiKey) return null
+    // The account route authenticates with its grant, not an API key.
+    const accountHeaders = resolvedProvider && isDeepSeekAccountProviderId(resolvedProvider.id)
+      ? await resolveDeepSeekAccountRequestHeaders()
+      : null
+    if (!resolvedProvider?.baseUrl) return null
+    if (!resolvedProvider.apiKey && !accountHeaders) return null
 
     const model = resolvedProvider.models.haiku || resolvedProvider.models.main
     const url = `${normalizeAnthropicBaseUrl(resolvedProvider.baseUrl.replace(/\/+$/, ''))}/v1/messages`
     const authStrategy = resolvedProvider.authStrategy ?? getPresetAuthStrategy(resolvedProvider.presetId)
-    const requestHeaders = buildAnthropicTitleRequestHeaders(resolvedProvider.apiKey, authStrategy)
+    const requestHeaders = accountHeaders ??
+      buildAnthropicTitleRequestHeaders(resolvedProvider.apiKey, authStrategy)
     const requestBody = {
       model,
       max_tokens: TITLE_MAX_OUTPUT_TOKENS,
       system: SESSION_TITLE_PROMPT,
     }
+    // Providers that need local request handling answer on their own wire format.
+    // Talking to them in Anthropic Messages would ignore the preset's per-model
+    // rules and the client headers some gateways require, so these go through the
+    // same proxy the CLI uses instead of a second, parallel code path.
+    const usesLocalProxy = providerNeedsProxy(
+      resolveProviderApiFormat(resolvedProvider),
+      resolvedProvider.supportsNestedToolResultMedia,
+    )
 
     return await generateTitleWithLanguageRetry(
       async (strictLanguage) => {
-        const response = await fetchAnthropicTitleResponse(
-          url,
-          requestHeaders,
-          {
-            ...requestBody,
-            messages: [{
-              role: 'user',
-              content: buildTitleUserPrompt(trimmed, languagePreference, strictLanguage),
-            }],
-          },
-          networkSettings,
-        )
+        const body = {
+          ...requestBody,
+          messages: [{
+            role: 'user',
+            content: buildTitleUserPrompt(trimmed, languagePreference, strictLanguage),
+          }],
+        }
+        const response = usesLocalProxy
+          ? await fetchProxiedTitleResponse(resolvedProvider.id, sessionId, body)
+          : await fetchAnthropicTitleResponse(url, requestHeaders, body, networkSettings)
         if (!response) return null
         return parseGeneratedTitleText(response)
       },
@@ -287,6 +316,41 @@ async function generateOpenAIOfficialTitle(
   )
 }
 
+/**
+ * Sends the title request through the in-process proxy, which owns the per-model
+ * protocol decision and the preset's upstream headers. Keeps the same
+ * disabled-thinking-then-retry shape as the direct path so both behave alike.
+ */
+async function fetchProxiedTitleResponse(
+  providerId: string,
+  sessionId: string | undefined,
+  requestBody: Record<string, unknown>,
+): Promise<string | null> {
+  const url = `http://127.0.0.1/proxy/providers/${encodeURIComponent(providerId)}/v1/messages`
+  const send = (body: Record<string, unknown>) => handleProxyRequest(
+    new Request(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(sessionId ? { 'x-claude-code-session-id': sessionId } : {}),
+      },
+      body: JSON.stringify(body),
+    }),
+    new URL(url),
+  )
+
+  let response = await send({ ...requestBody, thinking: { type: 'disabled' } })
+  if (!response.ok && response.status >= 400 && response.status < 500) {
+    response = await send(requestBody)
+  }
+  if (!response.ok) return null
+
+  const body = (await response.json()) as {
+    content?: Array<{ type: string; text?: string }>
+  }
+  return body.content?.find((block) => block.type === 'text')?.text ?? null
+}
+
 async function fetchAnthropicTitleResponse(
   url: string,
   requestHeaders: Record<string, string>,
@@ -302,6 +366,7 @@ async function fetchAnthropicTitleResponse(
     }),
     signal: AbortSignal.timeout(15_000),
     ...getNetworkProxyFetchOptions(networkSettings, url),
+    ...deepSeekAccountFetchInit(requestHeaders),
   })
 
   if (!response.ok && response.status >= 400 && response.status < 500) {
@@ -311,6 +376,7 @@ async function fetchAnthropicTitleResponse(
       body: JSON.stringify(requestBody),
       signal: AbortSignal.timeout(15_000),
       ...getNetworkProxyFetchOptions(networkSettings, url),
+      ...deepSeekAccountFetchInit(requestHeaders),
     })
   }
 

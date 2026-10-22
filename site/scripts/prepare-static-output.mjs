@@ -254,7 +254,7 @@ async function main() {
 
   await createRouteEntry('/en', shell, {
     alternate: '/',
-    description: 'A local-first desktop client for Claude Code. Sessions, diffs, agents and scheduled runs all sit in the open.',
+    description: 'Write code, work across apps, and review every change. Give Orion Agent a goal and put your ideas in motion.',
     path: '/en',
     title: 'Orion Agent — a local-first desktop AI agent workbench'
   })

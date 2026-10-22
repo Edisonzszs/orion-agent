@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 
 const { sendMock } = vi.hoisted(() => ({
   sendMock: vi.fn(),
@@ -27,11 +27,20 @@ vi.mock('../../api/sessions', () => ({
 }))
 
 import { AskUserQuestion } from './AskUserQuestion'
-import { useChatStore } from '../../stores/chatStore'
+import { useChatStore, type PerSessionState } from '../../stores/chatStore'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { useTabStore } from '../../stores/tabStore'
 
 const ACTIVE_TAB = 'active-tab'
+
+function patchSession(patch: Partial<PerSessionState>) {
+  useChatStore.setState((state) => ({
+    sessions: {
+      ...state.sessions,
+      [ACTIVE_TAB]: { ...state.sessions[ACTIVE_TAB]!, ...patch },
+    },
+  }))
+}
 
 describe('AskUserQuestion', () => {
   beforeEach(() => {
@@ -42,6 +51,9 @@ describe('AskUserQuestion', () => {
       tabs: [{ sessionId: ACTIVE_TAB, title: 'Test', type: 'session', status: 'idle' }],
     })
     useChatStore.setState({
+      // Drafts live outside `sessions`; without this they survive into the next
+      // test and a handed-off one would render every later card as terminal.
+      askUserQuestionDrafts: {},
       sessions: {
         [ACTIVE_TAB]: {
           messages: [],
@@ -76,6 +88,16 @@ describe('AskUserQuestion', () => {
         },
       },
     })
+  })
+
+  it('labels a completed timeout answer as automatic', () => {
+    render(<AskUserQuestion
+      toolUseId="tool-1"
+      input={{ question: 'Ship it?', options: [{ label: 'Yes' }, { label: 'No' }] }}
+      result={{ answers: { 'Ship it?': 'Yes' }, selectionSource: 'automatic' }}
+    />)
+
+    expect(screen.getByText('Answered automatically')).toBeTruthy()
   })
 
   // Regression: the "no questions" early return used to sit above two useMemo calls,
@@ -143,6 +165,57 @@ describe('AskUserQuestion', () => {
         },
       },
     })
+  })
+
+  it('reports the first user interaction once so the server cancels automatic answering', () => {
+    render(<AskUserQuestion
+      toolUseId="tool-1"
+      input={{ question: 'Ship it?', options: [{ label: 'Yes' }, { label: 'No' }] }}
+    />)
+
+    fireEvent.click(screen.getByRole('button', { name: /^Yes$/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^No$/ }))
+
+    expect(sendMock.mock.calls.filter(([, message]) => message.type === 'ask_user_question_activity'))
+      .toEqual([[ACTIVE_TAB, { type: 'ask_user_question_activity', requestId: 'perm-1' }]])
+  })
+
+  it('does not cancel the timeout when an empty custom response only receives focus', () => {
+    render(<AskUserQuestion
+      toolUseId="tool-1"
+      input={{ question: 'Ship it?', options: [{ label: 'Yes' }, { label: 'No' }] }}
+    />)
+    fireEvent.focus(screen.getByPlaceholderText(/type/i))
+    expect(sendMock.mock.calls.filter(([, message]) => message.type === 'ask_user_question_activity'))
+      .toHaveLength(0)
+  })
+
+  it('protects a draft selected before the permission request arrives', () => {
+    patchSession({ pendingPermission: null })
+    render(<AskUserQuestion
+      toolUseId="tool-1"
+      input={{ question: 'Ship it?', options: [{ label: 'Yes' }, { label: 'No' }] }}
+    />)
+    fireEvent.click(screen.getByRole('button', { name: /^Yes$/ }))
+    expect(sendMock.mock.calls.filter(([, message]) => message.type === 'ask_user_question_activity'))
+      .toHaveLength(0)
+    act(() => patchSession({ pendingPermission: {
+      requestId: 'perm-1', toolName: 'AskUserQuestion', toolUseId: 'tool-1',
+      input: { questions: [{ question: 'Ship it?', options: [{ label: 'Yes' }, { label: 'No' }] }] },
+    } }))
+    expect(sendMock.mock.calls.filter(([, message]) => message.type === 'ask_user_question_activity'))
+      .toEqual([[ACTIVE_TAB, { type: 'ask_user_question_activity', requestId: 'perm-1' }]])
+  })
+
+  it('removes a forged automatic marker from a manual response', () => {
+    render(<AskUserQuestion
+      toolUseId="tool-1"
+      input={{ questions: [{ question: 'Should we persist data?', options: [{ label: 'No' }, { label: 'Yes' }] }], metadata: { autoAnswered: true, source: 'remember' } }}
+    />)
+    fireEvent.click(screen.getByRole('button', { name: /^No$/ }))
+    fireEvent.click(screen.getByRole('button', { name: /submit/i }))
+    const response = sendMock.mock.calls.find(([, message]) => message.type === 'permission_response')?.[1]
+    expect(response.updatedInput.metadata).toEqual({ source: 'remember' })
   })
 
   it('allows multiple selections when a question is marked multiSelect', () => {
@@ -381,7 +454,7 @@ describe('AskUserQuestion', () => {
       target: { value: 'First restored context line\nSecond restored context line' },
     })
     fireEvent.keyDown(textarea, { key: 'Enter' })
-    expect(sendMock).not.toHaveBeenCalled()
+    expect(sendMock.mock.calls.filter(([, message]) => message.type === 'permission_response')).toHaveLength(0)
 
     fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true })
 
@@ -500,7 +573,7 @@ describe('AskUserQuestion', () => {
       fireEvent.click(screen.getByRole('button', { name: /^A1$/ }))
 
       expect(screen.getByText('Second question?')).toBeTruthy()
-      expect(sendMock).not.toHaveBeenCalled()
+      expect(sendMock.mock.calls.filter(([, message]) => message.type === 'permission_response')).toHaveLength(0)
     })
 
     it('stays put on a multi-select pick', () => {
@@ -653,7 +726,389 @@ describe('AskUserQuestion', () => {
       fireEvent.click(chatButton)
       fireEvent.click(chatButton)
 
+      expect(sendMock.mock.calls.filter(([, message]) => message.type === 'permission_response')).toHaveLength(1)
+    })
+  })
+
+  /**
+   * The card is rendered from the transcript, so it outlives the live permission
+   * request it belongs to. Before this, that state rendered a fully editable form
+   * whose Submit and Chat buttons were silently dead: a question nobody was
+   * waiting for any more, with no way to answer it and nothing saying why.
+   */
+  describe('question with no live request left', () => {
+    const SCOPE_INPUT = {
+      questions: [
+        {
+          question: 'Which scope?',
+          options: [{ label: 'Single page' }, { label: 'Tabs' }],
+        },
+      ],
+    }
+
+    const dropPendingRequest = (chatState: PerSessionState['chatState'] = 'idle') =>
+      patchSession({ pendingPermission: null, pendingPermissions: {}, chatState })
+
+    const submitButton = () => screen.getByRole('button', { name: /submit|send as new message/i })
+    const chatButton = () => screen.getByRole('button', { name: /chat about this/i })
+
+    // The accident's reverse guard: as long as the request is live, both actions
+    // must stay usable. If this ever goes red, the fix has swallowed the prompt
+    // it was supposed to protect.
+    it('keeps both actions usable while a live request is waiting', () => {
+      render(<AskUserQuestion toolUseId="tool-1" input={SCOPE_INPUT} />)
+
+      expect(chatButton()).toHaveProperty('disabled', false)
+      fireEvent.click(screen.getByRole('button', { name: /^Tabs$/ }))
+      expect(submitButton()).toHaveProperty('disabled', false)
+      expect(screen.queryByText(/no longer waiting/)).toBeNull()
+    })
+
+    it('says so, and sends the answers as a new message instead of answering', () => {
+      dropPendingRequest()
+      render(<AskUserQuestion toolUseId="tool-1" input={SCOPE_INPUT} />)
+
+      expect(screen.getByText(/no longer waiting/)).toBeTruthy()
+      expect(screen.getByText('Expired')).toBeTruthy()
+
+      fireEvent.click(screen.getByRole('button', { name: /^Single page$/ }))
+      fireEvent.click(submitButton())
+
       expect(sendMock).toHaveBeenCalledTimes(1)
+      expect(sendMock).toHaveBeenCalledWith(ACTIVE_TAB, expect.objectContaining({
+        type: 'user_message',
+        content: expect.stringContaining('- "Which scope?"\n  Answer: Single page'),
+      }))
+      expect(sendMock).not.toHaveBeenCalledWith(
+        ACTIVE_TAB,
+        expect.objectContaining({ type: 'permission_response' }),
+      )
+    })
+
+    it('hands the question back as a message when there is nothing to deny', () => {
+      dropPendingRequest()
+      render(<AskUserQuestion toolUseId="tool-1" input={SCOPE_INPUT} />)
+
+      fireEvent.click(chatButton())
+
+      expect(sendMock).toHaveBeenCalledTimes(1)
+      expect(sendMock).toHaveBeenCalledWith(ACTIVE_TAB, expect.objectContaining({
+        type: 'user_message',
+        content: expect.stringContaining('Start by asking them what they would like to clarify'),
+      }))
+    })
+
+    // The card renders as soon as the tool_use block is complete, which is before
+    // the can_use_tool request lands. Judging that window as expired would flash a
+    // bogus notice — and a click there would send a message that cancels the very
+    // turn waiting on the prompt.
+    it('stays neutral while the session is still mid-turn', () => {
+      dropPendingRequest('tool_executing')
+      render(<AskUserQuestion toolUseId="tool-1" input={SCOPE_INPUT} />)
+
+      expect(screen.queryByText(/no longer waiting/)).toBeNull()
+      expect(submitButton()).toHaveProperty('disabled', true)
+      expect(chatButton()).toHaveProperty('disabled', true)
+
+      fireEvent.click(chatButton())
+      expect(sendMock).not.toHaveBeenCalled()
+    })
+
+    // Server status messages can flip chatState to idle without touching the
+    // permission record, so `pendingRequest` — not chatState — decides the channel.
+    it('answers through the permission channel while a request still exists', () => {
+      patchSession({ chatState: 'idle' })
+      render(<AskUserQuestion toolUseId="tool-1" input={SCOPE_INPUT} />)
+
+      fireEvent.click(screen.getByRole('button', { name: /^Tabs$/ }))
+      fireEvent.click(submitButton())
+
+      expect(sendMock).toHaveBeenCalledWith(ACTIVE_TAB, {
+        type: 'permission_response',
+        requestId: 'perm-1',
+        allowed: true,
+        updatedInput: { ...SCOPE_INPUT, answers: { 'Which scope?': 'Tabs' } },
+      })
+    })
+
+    it('queues the message when a new turn started between render and click', () => {
+      dropPendingRequest()
+      render(
+        <AskUserQuestion toolUseId="tool-1" input={SCOPE_INPUT} supersededByUserMessage />,
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: /^Tabs$/ }))
+      // The user already spoke past this question, so it stays expired — but the
+      // session is busy again, and interrupting that turn would be worse.
+      act(() => patchSession({ chatState: 'thinking' }))
+      fireEvent.click(submitButton())
+
+      expect(sendMock).not.toHaveBeenCalled()
+      const queued = useChatStore.getState().sessions[ACTIVE_TAB]?.queuedUserMessages ?? []
+      expect(queued).toHaveLength(1)
+      expect(queued[0]?.content).toContain('Answer: Tabs')
+    })
+
+    it('reports the message as sent instead of leaving the form editable', () => {
+      dropPendingRequest()
+      render(<AskUserQuestion toolUseId="tool-1" input={SCOPE_INPUT} />)
+
+      fireEvent.click(screen.getByRole('button', { name: /^Tabs$/ }))
+      fireEvent.click(submitButton())
+
+      expect(screen.getByText(/Sent as a new message/)).toBeTruthy()
+      expect(screen.queryByPlaceholderText('Type your answer...')).toBeNull()
+      expect(screen.queryByRole('button', { name: /send as new message/i })).toBeNull()
+    })
+
+    // While reconnecting, the replayed permission snapshot may not have arrived
+    // yet: an empty pending map there means "unknown", not "expired".
+    it('stays neutral while the session is not connected', () => {
+      patchSession({
+        pendingPermission: null,
+        pendingPermissions: {},
+        chatState: 'idle',
+        connectionState: 'reconnecting',
+      })
+      render(<AskUserQuestion toolUseId="tool-1" input={SCOPE_INPUT} />)
+
+      expect(screen.queryByText(/no longer waiting/)).toBeNull()
+      expect(chatButton()).toHaveProperty('disabled', true)
+    })
+  })
+
+  /**
+   * Switching tabs unmounts the whole session page (ContentRouter renders only
+   * the active tab) and the virtualized message list unmounts cards that scroll
+   * out of its window. The answers are the user's work, so they live in the
+   * store while the card is gone.
+   */
+  describe('answers survive an unmount', () => {
+    const TWO_QUESTIONS = {
+      questions: [
+        {
+          header: 'Q1',
+          question: 'First question?',
+          options: [{ label: 'A1' }, { label: 'B1' }],
+        },
+        {
+          header: 'Q2',
+          question: 'Second question?',
+          options: [{ label: 'A2' }],
+        },
+      ],
+    }
+
+    const storedDraft = () =>
+      useChatStore.getState().askUserQuestionDrafts[ACTIVE_TAB]?.['tool-1']
+
+    it('restores picks, free text and the question on screen', () => {
+      const first = render(<AskUserQuestion toolUseId="tool-1" input={TWO_QUESTIONS} />)
+
+      fireEvent.click(screen.getByRole('button', { name: /^A1$/ }))
+      fireEvent.change(screen.getByPlaceholderText('Type your answer...'), {
+        target: { value: 'custom q2' },
+      })
+      first.unmount()
+
+      render(<AskUserQuestion toolUseId="tool-1" input={TWO_QUESTIONS} />)
+
+      // The single-select pick advanced to Q2 before the unmount; both the tab
+      // and the answer have to come back.
+      expect(screen.getByText('Second question?')).toBeTruthy()
+      expect((screen.getByPlaceholderText('Type your answer...') as HTMLTextAreaElement).value)
+        .toBe('custom q2')
+      fireEvent.click(screen.getByRole('button', { name: /Q1$/ }))
+      expect(screen.getByRole('button', { name: /^A1$/ }).getAttribute('aria-pressed')).toBe('true')
+    })
+
+    it('does not resurrect the form once the question was submitted', () => {
+      const first = render(<AskUserQuestion toolUseId="tool-1" input={TWO_QUESTIONS} />)
+
+      fireEvent.click(screen.getByRole('button', { name: /^A1$/ }))
+      fireEvent.click(screen.getByRole('button', { name: /^A2$/ }))
+      fireEvent.click(screen.getByRole('button', { name: /submit/i }))
+      first.unmount()
+
+      expect(storedDraft()).toBeUndefined()
+
+      render(<AskUserQuestion toolUseId="tool-1" input={TWO_QUESTIONS} result={{ answers: {
+        'First question?': 'A1',
+        'Second question?': 'A2',
+      } }} />)
+
+      expect(screen.queryByPlaceholderText('Type your answer...')).toBeNull()
+      expect(sendMock.mock.calls.filter(([, message]) => message.type === 'permission_response')).toHaveLength(1)
+    })
+
+    it('keeps the sent-as-message marker across a remount', () => {
+      patchSession({ pendingPermission: null, pendingPermissions: {}, chatState: 'idle' })
+      const first = render(<AskUserQuestion toolUseId="tool-1" input={TWO_QUESTIONS} />)
+
+      fireEvent.click(screen.getByRole('button', { name: /^A1$/ }))
+      fireEvent.click(screen.getByRole('button', { name: /^A2$/ }))
+      fireEvent.click(screen.getByRole('button', { name: /send as new message/i }))
+      first.unmount()
+
+      render(<AskUserQuestion toolUseId="tool-1" input={TWO_QUESTIONS} />)
+
+      expect(screen.getByText(/Sent as a new message/)).toBeTruthy()
+      expect(screen.queryByRole('button', { name: /send as new message/i })).toBeNull()
+      expect(sendMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves nothing behind when the card was never filled in', () => {
+      const first = render(<AskUserQuestion toolUseId="tool-1" input={TWO_QUESTIONS} />)
+
+      first.unmount()
+
+      expect(storedDraft()).toBeUndefined()
+    })
+  })
+
+  // Issue #1400. The input is whatever the model emitted. The server validates it and
+  // answers a bad call with InputValidationError, but the transcript keeps the
+  // tool_use as sent, so a card is rebuilt from it on every replay. One provider's
+  // tool-call parser turned "`rm <path>`" inside a description into an object
+  // ({ $text, path }); rendering that as a child threw React #31, which took the
+  // whole app down — again on every launch, since the open tab is restored.
+  describe('input the model got wrong', () => {
+    // The exact shape from the report: text around an inline <path> became an object.
+    const BROKEN_TEXT = {
+      path: '`（一次一个，不用 wildcard）。CLAUDE.md 禁止 wildcard 删多个文件。',
+      $text: '我会逐个执行 `rm ',
+    }
+    const INVALID_INPUT_RESULT =
+      '<tool_use_error>InputValidationError: AskUserQuestion failed due to the following issue:\n' +
+      'The parameter `questions[0].options[0].description` type is expected as `string` but provided as `object`</tool_use_error>'
+
+    function singleQuestion(question: Record<string, unknown>) {
+      return { questions: [{ question: 'Pick one?', ...question }] }
+    }
+
+    it('renders the rest of a question whose option description is an object', () => {
+      render(<AskUserQuestion toolUseId="tool-1" input={singleQuestion({
+        question: 'Delete these 5 files?',
+        header: 'Confirm',
+        options: [
+          { label: 'Delete all 5', description: BROKEN_TEXT },
+          { label: 'Wait', description: 'Back up first.' },
+        ],
+      })} />)
+
+      expect(screen.getByText('Delete these 5 files?')).toBeTruthy()
+      // The broken description is dropped with nothing rendered in its place.
+      expect(screen.getByRole('button', { name: /^Delete all 5$/ })).toBeTruthy()
+      // Its sound sibling keeps its own.
+      expect(screen.getByText('Back up first.')).toBeTruthy()
+    })
+
+    it('still answers a question that has a broken option, handing the original input back', () => {
+      const input = singleQuestion({
+        question: 'Delete these 5 files?',
+        options: [{ label: 'Delete all 5', description: BROKEN_TEXT }, { label: 'Wait' }],
+      })
+      render(<AskUserQuestion toolUseId="tool-1" input={input} />)
+
+      fireEvent.click(screen.getByRole('button', { name: /^Wait$/ }))
+      fireEvent.click(screen.getByRole('button', { name: /submit/i }))
+
+      // Only what is shown is cleaned up; the answer travels with the input untouched.
+      expect(sendMock).toHaveBeenCalledWith(ACTIVE_TAB, {
+        type: 'permission_response',
+        requestId: 'perm-1',
+        allowed: true,
+        updatedInput: { ...input, answers: { 'Delete these 5 files?': 'Wait' } },
+      })
+    })
+
+    it('shows a failed call from history together with its error result', () => {
+      render(<AskUserQuestion
+        toolUseId="tool-failed"
+        input={singleQuestion({
+          question: 'Delete these 5 files?',
+          options: [{ label: 'Delete all 5', description: BROKEN_TEXT }, { label: 'Wait' }],
+        })}
+        result={INVALID_INPUT_RESULT}
+      />)
+
+      expect(screen.getByText('Delete these 5 files?')).toBeTruthy()
+      expect(screen.getByText(/InputValidationError/)).toBeTruthy()
+    })
+
+    it('renders nothing for a question whose text is an object', () => {
+      const { container } = render(<AskUserQuestion toolUseId="tool-1" input={singleQuestion({
+        question: BROKEN_TEXT,
+        options: [{ label: 'Yes' }],
+      })} />)
+
+      expect(container.textContent).toBe('')
+    })
+
+    it('drops an option whose label is an object and keeps its siblings', () => {
+      render(<AskUserQuestion toolUseId="tool-1" input={singleQuestion({
+        options: [{ label: BROKEN_TEXT, description: 'goes with its label' }, { label: 'B' }],
+      })} />)
+
+      expect(screen.getByRole('button', { name: /^B$/ })).toBeTruthy()
+      expect(screen.queryByText('goes with its label')).toBeNull()
+    })
+
+    it.each([
+      ['a string', 'A or B'],
+      ['an object', { A: 'first', B: 'second' }],
+    ])('renders the question when options is %s instead of a list', (_shape, options) => {
+      render(<AskUserQuestion toolUseId="tool-1" input={singleQuestion({ options })} />)
+
+      expect(screen.getByText('Pick one?')).toBeTruthy()
+      expect(screen.getByRole('textbox')).toBeTruthy()
+    })
+
+    it('skips null and non-object entries among the options', () => {
+      render(<AskUserQuestion toolUseId="tool-1" input={singleQuestion({
+        options: [null, 'stray text', 7, { label: 'Real' }],
+      })} />)
+
+      expect(screen.getByRole('button', { name: /^Real$/ })).toBeTruthy()
+      expect(screen.queryByText('stray text')).toBeNull()
+    })
+
+    it('skips entries of questions that are not questions', () => {
+      render(<AskUserQuestion toolUseId="tool-1" input={{
+        questions: [null, 'stray text', { question: 'Real?', options: [{ label: 'Yes' }] }],
+      }} />)
+
+      expect(screen.getByText('Real?')).toBeTruthy()
+      // One question is left, so there is no tab strip to number.
+      expect(screen.queryByRole('button', { name: 'Q1' })).toBeNull()
+    })
+
+    it('numbers the tab of a question whose header is not text', () => {
+      render(<AskUserQuestion toolUseId="tool-1" input={{
+        questions: [
+          { question: 'First?', header: BROKEN_TEXT, options: [{ label: 'A' }] },
+          { question: 'Second?', header: 'Sound', options: [{ label: 'B' }] },
+        ],
+      }} />)
+
+      expect(screen.getByRole('button', { name: 'Q1' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Sound' })).toBeTruthy()
+    })
+
+    // chatStore rebuilds tool_use messages under a stable id, so a mounted card can be
+    // handed a repaired input after it was handed a broken one.
+    it('recovers when a broken input is replaced by a sound one while mounted', () => {
+      const { container, rerender } = render(<AskUserQuestion toolUseId="tool-1" input={singleQuestion({
+        question: BROKEN_TEXT,
+      })} />)
+      expect(container.textContent).toBe('')
+
+      rerender(<AskUserQuestion toolUseId="tool-1" input={singleQuestion({
+        question: 'Ship it?',
+        options: [{ label: 'Yes' }],
+      })} />)
+
+      expect(screen.getByText('Ship it?')).toBeTruthy()
     })
   })
 })

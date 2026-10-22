@@ -7,7 +7,7 @@ order: 0
 
 # Install and Run
 
-The CLI is the core of Orion Agent — every desktop session runs one underneath. If you only want the graphical app, installing that is enough; see [Download and install](../start/install.md). The steps below are for people who want a terminal workflow, `--print` automation, or a source checkout to read and contribute to.
+The CLI is the core of orion — every desktop session runs one underneath. If you only want the graphical app, installing that is enough; see [Download and install](../start/install.md). The steps below are for people who want a terminal workflow, `--print` automation, or a source checkout to read and contribute to.
 
 The CLI runs from source only. There is no separate installer for it.
 
@@ -17,7 +17,7 @@ Install [Git](https://git-scm.com/downloads) and [Bun](https://bun.sh) first, th
 
 ```bash
 git clone https://github.com/Edisonzszs/orion-agent.git
-cd orion-agent
+cd orion
 bun install
 ```
 
@@ -64,10 +64,10 @@ On macOS and Linux, add this to `~/.bashrc` or `~/.zshrc`:
 
 ```bash
 # Option 1: add to PATH (recommended)
-export PATH="$HOME/path/to/orion-agent/bin:$PATH"
+export PATH="$HOME/path/to/claude-code-haha/bin:$PATH"
 
 # Option 2: alias
-alias orion="$HOME/path/to/orion-agent/bin/orion"
+alias orion="$HOME/path/to/claude-code-haha/bin/orion"
 ```
 
 Reload the shell config:
@@ -79,7 +79,7 @@ source ~/.zshrc  # or source ~/.bashrc
 On Windows, add the same `PATH` line to `~/.bashrc` under Git Bash:
 
 ```bash
-export PATH="$HOME/path/to/orion-agent/bin:$PATH"
+export PATH="$HOME/path/to/claude-code-haha/bin:$PATH"
 ```
 
 To verify, start it from a different directory and ask what the current directory is:

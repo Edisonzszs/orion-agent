@@ -4,9 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 import type { Server, ServerWebSocket, WebSocketHandler } from 'bun'
 import { isLocalAccessAuthorized } from './localAccessAuth.js'
+import { setResponseHeaders } from './middleware/responseHeaders.js'
 import { remoteProviderRouteAllowed, remoteSettingsRouteAllowed, type ApiRequestContext } from './remoteBrowserPolicy.js'
 import type { WebSocketData } from './ws/handler.js'
-import { PRODUCT_DATA_DIR_NAME } from '../constants/orionProduct.js'
 
 const PREFIX = '/api/public-access'
 const COOKIE = '__Host-haha-remote'
@@ -46,13 +46,13 @@ export function isPublicBusinessPathAllowed(url: URL, method: string): boolean {
 }
 
 function secure(response: Response): Response {
-  const headers = new Headers(response.headers)
-  headers.set('Cache-Control', 'no-store')
-  headers.set('Referrer-Policy', 'no-referrer')
-  headers.set('X-Content-Type-Options', 'nosniff')
-  headers.set('X-Frame-Options', 'DENY')
-  headers.set('Content-Security-Policy', "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
-  return new Response(response.body, { status: response.status, headers })
+  return setResponseHeaders(response, {
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': "frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+  })
 }
 const json = (value: unknown, status = 200) => secure(Response.json(value, { status }))
 
@@ -81,7 +81,7 @@ export class PublicAccessServer {
 
   constructor(private deps: Dependencies) {
     this.now = deps.now ?? Date.now
-    this.storePath = deps.storePath ?? path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), PRODUCT_DATA_DIR_NAME, 'public-access-devices.json')
+    this.storePath = deps.storePath ?? path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'cc-haha', 'public-access-devices.json')
   }
 
   private load() {
@@ -298,7 +298,7 @@ export class PublicAccessServer {
         const response = await this.deps.handleApiRequest(request, url, { remoteBrowser: true })
         if (route === 'api/providers/auth-status' && response.ok) {
           const status = await response.json() as Record<string, unknown>
-          const sources = ['orion-provider', 'claude-oauth', 'openai-oauth', 'grok-oauth', 'original-settings', 'env', 'none']
+          const sources = ['cc-haha-provider', 'claude-oauth', 'openai-oauth', 'grok-oauth', 'deepseek-oauth', 'original-settings', 'env', 'none']
           return json({
             hasAuth: status.hasAuth === true,
             source: typeof status.source === 'string' && sources.includes(status.source) ? status.source : 'none',

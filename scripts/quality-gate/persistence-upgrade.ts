@@ -9,6 +9,35 @@ type Check = {
 const rootDir = process.cwd()
 const checks: Check[] = [
   {
+    title: 'Data directory relocation metadata and legacy attachment aliases',
+    command: ['bun', 'test', './src/utils/storageMigrationMetadata.test.ts', './src/utils/storageRelocations.test.ts'],
+  },
+  {
+    title: 'Desktop data migration journal recovery and credential namespace copy',
+    command: ['bun', 'run', 'test', '--', '--run', 'electron/services/dataMigration.test.ts', 'electron/services/migrationCredentials.test.ts'],
+    cwd: 'desktop',
+  },
+  {
+    title: 'Agent Teams plan sidecar compatibility and approval recovery',
+    command: ['bun', 'test', './src/utils/swarm/teamPlanStore.test.ts', './src/server/services/teamPlanService.test.ts'],
+  },
+  {
+    title: 'Agent Teams legacy mailbox migration to unread inbox plus history',
+    command: ['bun', 'test', './src/utils/teammateMailbox.test.ts', '--test-name-pattern', 'legacy inbox files'],
+  },
+  {
+    title: 'Agent Teams members recorded before deferred instructions rehydrate as already instructed',
+    command: ['bun', 'test', './src/server/services/teamPlanRuntime.supervisor.test.ts', '--test-name-pattern', 'written before deferred instructions'],
+  },
+  {
+    title: 'Agent Teams teammate resume from agent metadata written before the teammate fields',
+    command: ['bun', 'test', './src/utils/swarm/inProcessRunner.resume.test.ts', '--test-name-pattern', 'metadata written before'],
+  },
+  {
+    title: 'Session collaboration state migration and recovery',
+    command: ['bun', 'test', './src/server/services/sessionCollaborationService.test.ts', './src/server/services/sessionCollaborationService.delegation.test.ts', '--test-name-pattern', 'migrat|recover'],
+  },
+  {
     title: 'Connector installation state migrations',
     command: ['bun', 'test', './src/server/services/connectorsPersistence.test.ts'],
   },
@@ -31,6 +60,10 @@ const checks: Check[] = [
   {
     title: 'Legacy product data directory import',
     command: ['bun', 'test', './src/server/__tests__/legacy-data-dir-import.test.ts'],
+  },
+  {
+    title: 'Trace projection resource-window schema migrations',
+    command: ['bun', 'test', './src/server/services/localIndex/traceIndex.test.ts'],
   },
   {
     title: 'Server persistent JSON migrations',

@@ -21,6 +21,7 @@
  */
 
 import { getOpenAIPolicyError } from '../../../services/openaiAuth/policyError.js'
+import { isUpstreamRequestFailure } from '../transform/openaiResponsesTerminal.js'
 import type { OpenAIChatStreamChunk } from '../transform/types.js'
 import { stringifyOpenAIToolArguments } from '../transform/toolArguments.js'
 import { getChatResponseError, parseCompleteChatToolArguments } from '../transform/openaiChatToAnthropic.js'
@@ -137,7 +138,10 @@ export function openaiChatStreamToAnthropic(
             type: 'error',
             error: policyError
               ? { type: 'permission_error', ...policyError }
-              : { type: 'api_error', message: upstreamError || 'OpenAI Chat upstream reported an error' },
+              : {
+                  type: isUpstreamRequestFailure(chunk.error?.code) ? 'invalid_request_error' : 'api_error',
+                  message: upstreamError || 'OpenAI Chat upstream reported an error',
+                },
           })
           ended = true
           return
@@ -517,6 +521,8 @@ function handleFinishReason(
   if (finishReason !== 'length' && finishReason !== 'content_filter') {
     for (const block of state.toolBlocks.values()) {
       if (!block.id.trim() || !block.name.trim()) throw new Error('OpenAI Chat tool call is missing its id or function name')
+      // Syntax errors are tool input errors, not transport failures. Keep the
+      // original deltas so the CLI can return a matching error tool_result.
       parseCompleteChatToolArguments(block.argsBuffer)
     }
     if (stopReason === 'tool_use' && state.toolBlocks.size === 0) {

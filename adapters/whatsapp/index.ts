@@ -1,3 +1,5 @@
+import { adapterMigrationLifecycle, registerAdapterShutdown } from '../common/migration-lifecycle.js'
+import { waitForWhatsAppCredsSave } from './session.js'
 /**
  * WhatsApp Adapter for Claude Code Desktop
  *
@@ -29,7 +31,7 @@ import { SessionStore } from '../common/session-store.js'
 import { syncImPermissionState } from '../common/permission-sync.js'
 import { SessionSelectionController } from '../common/session-selection.js'
 import { createAdapterClient } from '../common/adapter-client.js'
-import { restoreStoredSessionBinding } from '../common/session-recovery.js'
+import { restoreStoredSessionBinding, SESSION_RECONNECT_NOTICE, type SessionRestoreResult } from '../common/session-recovery.js'
 import { isAllowedUser, tryPair } from '../common/pairing.js'
 import { AttachmentStore } from '../common/attachment/attachment-store.js'
 import { checkAttachmentLimit } from '../common/attachment/attachment-limits.js'
@@ -166,7 +168,7 @@ async function handlePermissionDecision(chatId: string, decision: PermissionDeci
   )
 }
 
-async function ensureExistingSession(chatId: string): Promise<{ sessionId: string; workDir: string } | null> {
+async function ensureExistingSession(chatId: string): Promise<SessionRestoreResult> {
   return await restoreStoredSessionBinding({
     chatId,
     bridge,
@@ -179,8 +181,10 @@ async function ensureExistingSession(chatId: string): Promise<{ sessionId: strin
 }
 
 async function buildStatusText(chatId: string): Promise<string> {
-  const stored = await ensureExistingSession(chatId)
-  if (!stored) return formatImStatus(null)
+  const result = await ensureExistingSession(chatId)
+  if (result.status === 'unavailable') return SESSION_RECONNECT_NOTICE
+  if (result.status === 'missing') return formatImStatus(null)
+  const stored = result.session
 
   const runtime = getRuntimeState(chatId)
   let projectName = path.basename(stored.workDir) || stored.workDir
@@ -206,8 +210,12 @@ async function buildStatusText(chatId: string): Promise<string> {
 }
 
 async function ensureSession(chatId: string): Promise<boolean> {
-  const stored = await ensureExistingSession(chatId)
-  if (stored) return true
+  const result = await ensureExistingSession(chatId)
+  if (result.status === 'restored') return true
+  if (result.status === 'unavailable') {
+    await sendWhatsAppText(chatId, SESSION_RECONNECT_NOTICE)
+    return false
+  }
 
   const workDir = defaultWorkDir
   if (workDir) {
@@ -461,9 +469,9 @@ async function routeUserMessage(
       return
     }
     if (command === '/stop') {
-      const stored = await ensureExistingSession(chatId)
-      if (!stored) {
-        await sendWhatsAppText(chatId, formatImStatus(null))
+      const result = await ensureExistingSession(chatId)
+      if (result.status !== 'restored') {
+        await sendWhatsAppText(chatId, result.status === 'unavailable' ? SESSION_RECONNECT_NOTICE : formatImStatus(null))
         return
       }
       bridge.sendStopGeneration(chatId)
@@ -475,9 +483,9 @@ async function routeUserMessage(
       return
     }
     if (command === '/clear') {
-      const stored = await ensureExistingSession(chatId)
-      if (!stored) {
-        await sendWhatsAppText(chatId, formatImStatus(null))
+      const result = await ensureExistingSession(chatId)
+      if (result.status !== 'restored') {
+        await sendWhatsAppText(chatId, result.status === 'unavailable' ? SESSION_RECONNECT_NOTICE : formatImStatus(null))
         return
       }
       clearTransientChatState(chatId)
@@ -599,16 +607,21 @@ export function useWhatsAppSocket(socket: WhatsAppSocket): void {
 }
 
 async function startSocket(): Promise<void> {
+  if (shuttingDown || adapterMigrationLifecycle.isQuiescing) return
   if (reconnectTimer) {
     clearTimeout(reconnectTimer)
     reconnectTimer = null
   }
   useWhatsAppSocket(await createWhatsAppSocket({ authDir }))
+  if (shuttingDown || adapterMigrationLifecycle.isQuiescing) {
+    closeWhatsAppSocket(sock, 'data migration')
+    return
+  }
 
   sock.ev.on('messages.upsert', ({ type, messages }) => {
-    if (type !== 'notify') return
+    if (type !== 'notify' || adapterMigrationLifecycle.isQuiescing) return
     for (const message of messages) {
-      void handleIncomingMessage(message)
+      void adapterMigrationLifecycle.track(handleIncomingMessage(message))
     }
   })
 
@@ -629,13 +642,14 @@ async function startSocket(): Promise<void> {
 }
 
 function scheduleReconnect(): void {
+  if (shuttingDown || adapterMigrationLifecycle.isQuiescing) return
   if (reconnectTimer) return
   const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** reconnectAttempts)
   reconnectAttempts += 1
   console.warn(`[WhatsApp] Connection closed. Reconnecting in ${delay}ms...`)
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null
-    startSocket().catch((err) => {
+    adapterMigrationLifecycle.track(startSocket()).catch((err) => {
       console.error('[WhatsApp] Reconnect failed:', err instanceof Error ? err.message : err)
       scheduleReconnect()
     })
@@ -649,14 +663,14 @@ console.log(`[WhatsApp] Allowed users: ${config.whatsapp.allowedUsers.length ===
 
 if (import.meta.main || process.argv.includes('--whatsapp')) await startSocket()
 
-if (import.meta.main || process.argv.includes('--whatsapp')) process.on('SIGINT', () => {
+if (import.meta.main || process.argv.includes('--whatsapp')) registerAdapterShutdown(async () => {
   console.log('[WhatsApp] Shutting down...')
   shuttingDown = true
   if (reconnectTimer) clearTimeout(reconnectTimer)
   closeWhatsAppSocket(sock, 'SIGINT')
   bridge.destroy()
   dedup.destroy()
-  process.exit(0)
+  await waitForWhatsAppCredsSave(authDir)
 })
 
 export { bridge, dedup, sessionStore, sessionSelectionController, handleServerMessage, getRuntimeState, clearTransientChatState, createSessionForChat, showProjectPicker, routeUserMessage, startNewSession }

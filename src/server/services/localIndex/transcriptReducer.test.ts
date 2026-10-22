@@ -57,6 +57,35 @@ function assistant(timestamp: string, extra: Record<string, unknown> = {}) {
 }
 
 describe('reduceTranscript', () => {
+  it('preserves Fast mode across old partial metadata and applies explicit false incrementally', () => {
+    const old = { type: 'session-meta', runtimeProviderId: 'openai-official', runtimeModelId: 'future-model' }
+    const enabled = { type: 'session-meta', openAIFastMode: true }
+    const disabled = { type: 'session-meta', openAIFastMode: false }
+    const first = reduceTranscript(completeChunks([old, enabled]), initialProjection())
+    expect(first.summary.openAIFastMode).toBe(true)
+    const next = reduceTranscript(completeChunks([disabled], first.indexedBytes), first)
+    expect(next.summary.openAIFastMode).toBe(false)
+    expect(reduceTranscript(completeChunks([old, enabled, disabled]), initialProjection()).summary.openAIFastMode).toBe(false)
+  })
+
+  it('clears inherited effort on full runtime replacements in complete and incremental projections', () => {
+    const oldSelection = { type: 'session-meta', runtimeProviderId: 'old-provider', runtimeModelId: 'old-model', effortLevel: 'high' }
+    const replacement = { type: 'session-meta', runtimeProviderId: 'new-provider', runtimeModelId: 'new-model' }
+    const first = reduceTranscript(completeChunks([oldSelection]), initialProjection())
+    expect(first.summary.effortLevel).toBe('high')
+    const incremental = reduceTranscript(completeChunks([replacement], first.indexedBytes), first)
+    const complete = reduceTranscript(completeChunks([oldSelection, replacement]), initialProjection())
+    for (const projection of [incremental, complete]) {
+      expect(projection.summary).toMatchObject({ runtimeProviderId: 'new-provider', runtimeModelId: 'new-model' })
+      expect(projection.summary.effortLevel).toBeUndefined()
+    }
+    const partial = reduceTranscript(completeChunks([
+      { type: 'session-meta', permissionMode: 'plan' },
+      { type: 'session-meta', runtimeModelId: 'historical-model' },
+    ], first.indexedBytes), first)
+    expect(partial.summary.effortLevel).toBe('high')
+  })
+
   it('projects the existing summary fields and title precedence from complete lines', () => {
     const repository = {
       requestedWorkDir: '/repo',
@@ -116,6 +145,7 @@ describe('reduceTranscript', () => {
     const result = reduceTranscript(chunks, initialProjection())
 
     expect(result.summary).toEqual({
+      agentProfile: 'standard',
       title: 'Pinned title',
       createdAt: '2026-01-01T00:00:00.000Z',
       modifiedAt: '2026-01-01T00:02:00.000Z',
@@ -380,6 +410,7 @@ describe('reduceTranscript', () => {
     const result = reduceTranscript(chunks, initialProjection())
 
     expect(result.summary).toEqual({
+      agentProfile: 'standard',
       title: 'Untitled Session',
       createdAt: birthtime,
       modifiedAt: mtime,

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { SearchField } from '@/components/ui/SearchField'
 import { Button } from '@/components/ui/Button'
@@ -9,6 +9,12 @@ import { useTranslation } from '../../i18n'
 import { EMPTY_WORKSPACE_TREE_VIEW, useWorkspaceContentStore } from '../../stores/workspaceContentStore'
 import { basenameOf } from '../../lib/workspace/types'
 import { useRovingTree } from './treeKeyboard'
+import { useWorkspaceChatContextStore } from '@/stores/workspaceChatContextStore'
+import { useDismissable } from '@/hooks/useDismissable'
+import { useAnchoredPosition } from '@/hooks/useAnchoredPosition'
+import { WorkspaceFileOpenWith } from '@/components/workspace/WorkspaceFileOpenWith'
+import { resolveAbsoluteOpenPath } from '@/lib/systemFileOpen'
+import { useMenuKeyboard } from '@/components/workbench/menuKeyboard'
 
 export type WorkspaceFileTreePaneProps = {
   sessionId: string
@@ -42,6 +48,26 @@ export function WorkspaceFileTreePane({
   autoFocus = false,
 }: WorkspaceFileTreePaneProps) {
   const t = useTranslation()
+  const [contextMenu, setContextMenu] = useState<{ sessionId: string; row: TreeRow; x: number; y: number } | null>(null)
+  const menu = contextMenu?.sessionId === sessionId ? contextMenu : null
+  const menuRef = useRef<HTMLDivElement>(null)
+  const menuTriggerRef = useRef<HTMLElement | null>(null)
+  const closeMenu = useCallback(() => setContextMenu(null), [])
+  useEffect(closeMenu, [closeMenu, sessionId])
+  useDismissable({ open: menu !== null, refs: [menuRef], onDismiss: closeMenu })
+  const handleMenuKeyDown = useMenuKeyboard({ open: menu !== null, menuRef, triggerRef: menuTriggerRef, onClose: closeMenu })
+  const menuPosition = useAnchoredPosition({
+    open: menu !== null,
+    anchorRect: { top: menu?.y ?? 0, bottom: menu?.y ?? 0, left: menu?.x ?? 0, right: menu?.x ?? 0 },
+    floatingRef: menuRef,
+    offset: 0,
+    clampHeight: true,
+  })
+  const workDir = useWorkspaceContentStore((state) => state.statusBySession[sessionId]?.workDir)
+  const loadStatus = useWorkspaceContentStore((state) => state.loadStatus)
+  useEffect(() => {
+    if (menu && !workDir) void loadStatus(sessionId)
+  }, [menu, workDir, loadStatus, sessionId])
   const treeView = useWorkspaceContentStore((state) => state.treeViewBySession[sessionId] ?? EMPTY_WORKSPACE_TREE_VIEW)
   const setTreeView = useWorkspaceContentStore((state) => state.setTreeView)
   const { filter } = treeView
@@ -60,6 +86,9 @@ export function WorkspaceFileTreePane({
   const selectedTreePath = candidatePath && !/^(?:[\\/]|[a-zA-Z]:)/.test(candidatePath)
     ? candidatePath.replaceAll('\\', '/') : null
   const revealedPath = useRef<string | null>(null)
+  // Search results may include a watched file parent with no cached listing,
+  // so refresh from the accepted watch event rather than tree object identity.
+  const watchRevision = useWorkspaceContentStore(state => state.watchRevisionBySession[sessionId] ?? 0)
 
   useEffect(() => {
     if (autoFocus && treeView.open) inputRef.current?.focus()
@@ -94,7 +123,7 @@ export function WorkspaceFileTreePane({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [filter, sessionId])
+  }, [filter, sessionId, watchRevision])
   const loadTree = useWorkspaceContentStore((state) => state.loadTree)
   const toggleDirectory = useWorkspaceContentStore((state) => state.toggleDirectory)
   const treeByKey = useWorkspaceContentStore((state) => state.treeByKey)
@@ -243,7 +272,7 @@ export function WorkspaceFileTreePane({
       data-testid="workspace-file-tree"
       className="flex h-full min-h-0 w-full flex-col border-l border-[var(--color-border)] bg-[var(--color-surface)]"
     >
-      <div className="shrink-0 px-2 pb-1 pt-2">
+      <div className="shrink-0 px-2 pb-2 pt-2.5">
         <SearchField
           ref={inputRef}
           data-workspace-autofocus={autoFocus && treeView.open ? '' : undefined}
@@ -255,7 +284,7 @@ export function WorkspaceFileTreePane({
           }}
           value={filter}
           onChange={setFilter}
-          size="md"
+          size="sm"
           label={t('workspace.files.filter')}
           placeholder={t('workspace.files.filter')}
           clearLabel={t('workspace.clearFilter')}
@@ -263,9 +292,9 @@ export function WorkspaceFileTreePane({
         />
       </div>
 
-      {searchError ? <p role="alert" className="px-2 text-xs text-[var(--color-error)]">{searchError}</p> : null}
-      {searching ? <p role="status" className="px-2 text-xs text-[var(--color-text-tertiary)]">{t('workspace.searching')}</p> : null}
-      {search?.truncated ? <p role="status" className="px-2 text-xs text-[var(--color-text-tertiary)]">{t('workspace.searchResultsTruncated', { count: search.entries.length })}</p> : null}
+      {searchError ? <p role="alert" className="px-3 pb-1 text-xs text-[var(--color-error)]">{searchError}</p> : null}
+      {searching ? <p role="status" className="px-3 pb-1 text-xs text-[var(--color-text-tertiary)]">{t('workspace.searching')}</p> : null}
+      {search?.truncated ? <p role="status" className="px-3 pb-1 text-xs text-[var(--color-text-tertiary)]">{t('workspace.searchResultsTruncated', { count: search.entries.length })}</p> : null}
       {treeFailures.length > 0 ? (
         <div className="max-h-[40%] shrink-0 overflow-y-auto px-2 py-1">
           {treeFailures.map((failure) => {
@@ -282,7 +311,7 @@ export function WorkspaceFileTreePane({
           })}
         </div>
       ) : null}
-      <div ref={scrollRef} onScroll={(event) => setTreeView(sessionId, { scrollTop: event.currentTarget.scrollTop })} className="min-h-0 flex-1 overflow-auto px-1 pb-2" role="tree" aria-label={t('workspace.files.tree')}>
+      <div ref={scrollRef} onScroll={(event) => setTreeView(sessionId, { scrollTop: event.currentTarget.scrollTop })} className="min-h-0 flex-1 overflow-auto px-2 pb-2" role="tree" aria-label={t('workspace.files.tree')}>
         {rootLoading && rows.length === 0 ? (
           <div className="flex items-center justify-center py-6">
             <Spinner size={16} label={t('common.loading')} />
@@ -312,12 +341,26 @@ export function WorkspaceFileTreePane({
                   handleActivate(row)
                 }}
                 onFocus={() => setFocusedPath(row.path)}
-                onKeyDown={(event) => handleKeyDown(event, row)}
+                onContextMenu={(event) => {
+                  event.preventDefault()
+                  menuTriggerRef.current = event.currentTarget
+                  setContextMenu({ sessionId, row, x: event.clientX, y: event.clientY })
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                    event.preventDefault()
+                    const rect = event.currentTarget.getBoundingClientRect()
+                    menuTriggerRef.current = event.currentTarget
+                    setContextMenu({ sessionId, row, x: rect.left, y: rect.bottom })
+                    return
+                  }
+                  handleKeyDown(event, row)
+                }}
                 style={{ paddingLeft: 6 + row.depth * 16 }}
                 className={[
-                  'relative flex h-[34px] cursor-default items-center gap-1.5 rounded-[var(--radius-sm)] pr-2 text-[14px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-border-focus)]',
+                  'relative flex h-7 cursor-default items-center gap-1.5 rounded-[var(--radius-sm)] pr-2 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-border-focus)]',
                   isSelected
-                    ? 'bg-[var(--color-surface-selected)] text-[var(--color-text-primary)]'
+                    ? 'bg-[var(--color-surface-selected)] font-medium text-[var(--color-text-primary)]'
                     : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)]',
                 ].join(' ')}
               >
@@ -327,8 +370,8 @@ export function WorkspaceFileTreePane({
                 <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center text-[var(--color-text-tertiary)]">
                   {row.isDirectory
                     ? row.expanded
-                      ? <ChevronDown size={14} strokeWidth={1.9} aria-hidden="true" />
-                      : <ChevronRight size={14} strokeWidth={1.9} aria-hidden="true" />
+                      ? <ChevronDown size={14} strokeWidth={1.75} aria-hidden="true" />
+                      : <ChevronRight size={14} strokeWidth={1.75} aria-hidden="true" />
                     : <WorkspaceFileIcon path={row.path} />}
                 </span>
                 <span className="min-w-0 flex-1 truncate" title={row.path}>
@@ -339,6 +382,36 @@ export function WorkspaceFileTreePane({
           })
         )}
       </div>
+      {menu ? (
+        <div
+          ref={menuRef}
+          role="menu"
+          aria-label={t('workspace.addSelectionToChat')}
+          onKeyDown={handleMenuKeyDown}
+          style={menuPosition.style}
+          className="fixed z-[var(--z-dropdown)] min-w-[160px] overflow-y-auto rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-container-lowest)] p-1 shadow-[var(--shadow-dropdown)]"
+        >
+          <Button role="menuitem" variant="ghost" size="sm" onClick={() => {
+            useWorkspaceChatContextStore.getState().addReference(sessionId, {
+              kind: 'file', path: menu.row.path, name: menu.row.name,
+              isDirectory: menu.row.isDirectory,
+            })
+            closeMenu()
+          }}>
+            {t('workspace.addSelectionToChat')}
+          </Button>
+          {workDir ? (
+            <WorkspaceFileOpenWith
+              absolutePath={resolveAbsoluteOpenPath(menu.row.path, workDir)}
+              sessionId={sessionId}
+              workspacePath={menu.row.path}
+              isDirectory={menu.row.isDirectory}
+              onPreview={() => onOpen(menu.row.path)}
+              onAfterSelect={closeMenu}
+            />
+          ) : null}
+        </div>
+      ) : null}
     </div>
   )
 }

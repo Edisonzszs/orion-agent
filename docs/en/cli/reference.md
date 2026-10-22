@@ -7,7 +7,7 @@ order: 1
 
 # Command Reference
 
-Orion Agent starts an interactive session by default. With `--print`, it can also run as a non-interactive agent in scripts, CI, or another program. The command in a source checkout is `./bin/orion`; the installed executable name depends on the installation method.
+orion starts an interactive session by default. With `--print`, it can also run as a non-interactive agent in scripts, CI, or another program. The command in a source checkout is `./bin/orion`; the installed executable name depends on the installation method.
 
 ```bash
 ./bin/orion --help

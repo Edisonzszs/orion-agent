@@ -9,6 +9,7 @@ import {
   type SubagentRunStatus,
 } from '../api/subagents'
 import { MessageList } from '../components/chat/MessageList'
+import type { AgentActivityTarget } from '../components/chat/ToolCallGroup'
 import { ChatInput } from '../components/chat/ChatInput'
 import { SessionChatHeader, SessionChatSurface } from '@/components/chat/SessionChatSurface'
 import { SessionActivityButton } from '../components/activity/SessionActivityButton'
@@ -149,11 +150,14 @@ export function SubagentRunPage({
     teamMember?.sessionId,
   ].filter((value): value is string => Boolean(value)))], [data?.agentId, teamMember])
   const activityProjectionMessages = useMemo(() => {
-    if (!data?.activityMessages) return undefined
-    return mapHistoryMessagesToUiMessages(data.activityMessages, {
+    // The server only sends `activityMessages` when it differs from `messages`
+    // (truncation); below that threshold `messages` is the same projection.
+    const projection = data?.activityMessages ?? data?.messages
+    if (!projection || data?.activityComplete === false) return undefined
+    return mapHistoryMessagesToUiMessages(projection, {
       includeTeammateMessages: true,
     })
-  }, [data?.activityMessages])
+  }, [data?.activityMessages, data?.messages, data?.activityComplete])
 
   const handleReturn = () => {
     const store = useTabStore.getState()
@@ -212,7 +216,7 @@ export function SubagentRunPage({
       data.activityMessages ?? data.messages,
       data.activityTaskNotifications ?? data.taskNotifications ?? [],
     )
-    useChatStore.setState((state) => {
+    useChatStore.getState().applyBoundedUpdate((state) => {
       const existing = state.sessions[tabId] ?? createDefaultSessionState()
       const localMessages = existing.messages.filter((message) => {
         if (message.type === 'error' && message.code === 'SUBAGENT_MESSAGE_FAILED') {
@@ -225,7 +229,10 @@ export function SubagentRunPage({
       const hasPendingMessage = localMessages.some((message) => (
         message.type === 'user_text' && message.pending === true
       ))
-      const mergedActivity = mergeReconstructedRunActivity({
+      const mergedActivity = data.activityComplete === false ? {
+        agentTaskNotifications: existing.agentTaskNotifications ?? {},
+        backgroundAgentTasks: existing.backgroundAgentTasks ?? {},
+      } : mergeReconstructedRunActivity({
         agentTaskNotifications: existing.agentTaskNotifications ?? {},
         backgroundAgentTasks: existing.backgroundAgentTasks ?? {},
       }, runActivity, {
@@ -241,7 +248,7 @@ export function SubagentRunPage({
           ...state.sessions,
           [tabId]: {
             ...existing,
-            messages: preserveLiveConversation
+            messages: preserveLiveConversation || (data.historyComplete === false && transcriptMessages.length === 0)
               ? existing.messages
               : [...transcriptMessages, ...localMessages],
             agentTaskNotifications: mergedActivity.agentTaskNotifications,
@@ -321,6 +328,7 @@ export function SubagentRunPage({
           <span>{t('subagentRun.agent')}: {data.agentId ?? t('subagentRun.unknown')}</span>
           {data.description ? <span>{data.description}</span> : null}
           {data.outputFile ? <span>{t('subagentRun.output')}: {data.outputFile}</span> : null}
+          {data.historyComplete === false ? <span role="status">{t('subagentRun.incompleteHistory')}</span> : null}
         </>
       ) : null}
       backLabel={t('subagentRun.backToParent')}
@@ -618,6 +626,7 @@ function AgentSessionView({
   const t = useTranslation()
   const isMobileLayout = useMobileViewport() && !isDesktopRuntime()
   const sessionState = useChatStore((state) => state.sessions[sessionId])
+  const runModel = useMemo(() => latestRunModel(sessionState?.messages), [sessionState?.messages])
   const isActivityPanelOpen = useActivityPanelStore((state) => state.isOpen(sessionId))
   const closeActivityPanel = useActivityPanelStore((state) => state.close)
   const dismissBackgroundTaskKeys = useActivityPanelStore((state) => state.dismissBackgroundTaskKeys)
@@ -717,6 +726,16 @@ function AgentSessionView({
       useActivityPanelStore.getState().open(targetSessionId)
     }
   }, [runAgentId, runToolUseId, sessionId, sourceSessionId])
+  // Cards rendered inside this page address their runs through the source
+  // session, not this tab's `subagent:*` id — and a nested card needs the same
+  // canonical parent prefix the "open" button uses.
+  const resolveAgentActivityTarget = useCallback(({ toolUseId, taskId }: AgentActivityTarget) => ({
+    sessionId: sourceSessionId,
+    toolUseId: runAgentId && runToolUseId
+      ? (toolUseId.includes('/') ? `${runToolUseId}/${toolUseId}` : `${runToolUseId}/${runAgentId}/${toolUseId}`)
+      : toolUseId,
+    taskId,
+  }), [runAgentId, runToolUseId, sourceSessionId])
   const handleClearFinishedBackgroundTasks = useCallback((taskKeys: string[]) => {
     dismissBackgroundTaskKeys(sessionId, taskKeys)
   }, [dismissBackgroundTaskKeys, sessionId])
@@ -751,28 +770,47 @@ function AgentSessionView({
       ) : null}
     >
       <SessionChatHeader
+        mobileLayout={isMobileLayout}
         title={title}
         compact={isMobileLayout}
-        leading={(
+        // On a phone the shell's top bar already carries Back (and the system
+        // back gesture drives it); a second one here said the same thing twice.
+        leading={isMobileLayout ? undefined : (
           <Button
             variant="ghost"
-            size="base"
+            size="sm"
             onClick={onBack}
-            icon={<ArrowLeft size={15} strokeWidth={2} aria-hidden="true" />}
-            className="shrink-0"
+            icon={<ArrowLeft size={14} strokeWidth={1.75} aria-hidden="true" />}
+            className="mt-px shrink-0"
           >
             {backLabel}
           </Button>
         )}
-        titleAddon={status ? <StatusBadge status={status} t={t} /> : null}
+        titleAddon={(
+          <>
+            {status ? <StatusBadge status={status} t={t} /> : null}
+            {runModel ? (
+              <Badge
+                tone="neutral"
+                size="xs"
+                bordered
+                mono
+                title={t('subagentRun.model')}
+                aria-label={`${t('subagentRun.model')}: ${runModel}`}
+              >
+                {runModel}
+              </Badge>
+            ) : null}
+          </>
+        )}
         actions={(
           <>
             {hasVisibleActivity ? <SessionActivityButton sessionId={sessionId} /> : null}
             <IconButton
-              icon={<RefreshCw size={15} strokeWidth={2.2} aria-hidden="true" className={loading ? 'animate-spin' : undefined} />}
+              icon={<RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" className={loading ? 'animate-spin' : undefined} />}
               label={refreshLabel}
               showTooltip={false}
-              size="md"
+              size="sm"
               tone="muted"
               onClick={onRefresh}
               disabled={loading}
@@ -785,7 +823,7 @@ function AgentSessionView({
         }]}
       >
         {details ? (
-          <p className="mt-1 flex min-w-0 flex-wrap gap-x-2 text-[11px] text-[var(--color-text-tertiary)]">
+          <p className="mt-1 flex min-w-0 flex-wrap gap-x-2 text-xs text-[var(--color-text-tertiary)]">
             {details}
           </p>
         ) : null}
@@ -795,7 +833,7 @@ function AgentSessionView({
         <div role="status" className="flex flex-1 items-center justify-center text-sm text-[var(--color-text-tertiary)]">{loadingLabel}</div>
       ) : null}
       {error ? (
-        <div role="alert" className="mx-5 mt-4 rounded-[var(--radius-md)] border border-[var(--color-error)] bg-[var(--color-error-container)] px-3 py-2 text-sm text-[var(--color-on-error-container)]">
+        <div role="alert" className="mx-auto mt-4 w-[calc(100%-40px)] max-w-[var(--chat-content-max-width)] rounded-[var(--radius-md)] bg-[var(--color-error-container)] px-3 py-2 text-[13px] text-[var(--color-on-error-container)]">
           {error}
         </div>
       ) : null}
@@ -805,6 +843,7 @@ function AgentSessionView({
             sessionId={sessionId}
             mobileLayout={isMobileLayout}
             onOpenAgentRun={handleOpenSubagent}
+            resolveAgentActivityTarget={resolveAgentActivityTarget}
           />
         </div>
       ) : null}
@@ -812,13 +851,29 @@ function AgentSessionView({
       {ready && !canSendMessage ? (
         <p
           data-testid={readOnlyTestId}
-          className="shrink-0 border-t border-[var(--color-border)] px-5 py-3 text-center text-[11.5px] text-[var(--color-text-tertiary)]"
+          className="shrink-0 border-t border-[var(--color-border)] px-5 py-3 text-center text-xs text-[var(--color-text-tertiary)]"
         >
           {readOnlyLabel}
         </p>
       ) : null}
     </SessionChatSurface>
   )
+}
+
+/**
+ * The model a run executed on, read from the newest transcript turn that
+ * reported one. Assistant messages carry whatever the provider actually
+ * served, which is the only place the resolved model survives: the Agent tool
+ * input records an override only, and the runtime discards the model it
+ * resolved for an inheriting run. A run that has not answered yet has nothing
+ * to show, so the header renders no badge rather than guessing.
+ */
+function latestRunModel(messages: UIMessage[] | undefined): string | undefined {
+  for (let index = (messages?.length ?? 0) - 1; index >= 0; index -= 1) {
+    const message = messages?.[index]
+    if (message?.type === 'assistant_text' && message.model) return message.model
+  }
+  return undefined
 }
 
 function StatusBadge({ status, t }: { status: SubagentRunStatus; t: TranslationFn }) {
@@ -832,7 +887,8 @@ function StatusBadge({ status, t }: { status: SubagentRunStatus; t: TranslationF
 function statusTone(status: SubagentRunStatus): BadgeTone {
   if (status === 'completed') return 'success'
   if (status === 'failed' || status === 'stopped') return 'danger'
-  if (status === 'running') return 'brand'
+  // Running is a state, and states are never the brand colour (spec §1).
+  if (status === 'running') return 'info'
   return 'neutral'
 }
 

@@ -42,10 +42,13 @@ const CONTAINERS: Record<string, Classification> = {
   activeAgentTasks: { kind: 'cleared' },
   activeBackgroundTaskIds: { kind: 'cleared' },
   activeCliRuns: { kind: 'cleared' },
+  cliRunsAwaitingBackgroundTasks: { kind: 'cleared' },
   activeNonAgentTasks: { kind: 'cleared' },
   activeUserTurns: { kind: 'cleared' },
   agentStopRequestedSessions: { kind: 'cleared' },
+  nonAgentStopRequestedSessions: { kind: 'cleared' },
   authoritativeStoppedTaskIds: { kind: 'cleared' },
+  backgroundTaskCleanupTimers: { kind: 'cleared' },
   deferredPermissionModes: { kind: 'cleared' },
   deferredRuntimeRestarts: { kind: 'cleared' },
   interruptedSessionChats: { kind: 'cleared' },
@@ -55,15 +58,20 @@ const CONTAINERS: Record<string, Classification> = {
   prewarmIdleTimers: { kind: 'cleared' },
   prewarmPendingSessions: { kind: 'cleared' },
   prewarmedSessions: { kind: 'cleared' },
+  rejectedRuntimeConfigs: { kind: 'cleared' },
   runtimeExitStoppedSessions: { kind: 'cleared' },
+  runtimeExitFailedSessions: { kind: 'cleared' },
   runtimeOverrides: { kind: 'cleared' },
+  strictCollaborationRuntimeSessions: { kind: 'cleared' },
   runtimeTransitionPromises: { kind: 'cleared' },
   sessionDisconnectWatchers: { kind: 'cleared' },
   sessionSlashCommands: { kind: 'cleared' },
   sessionStartupPromises: { kind: 'cleared' },
+  startupDeferredDisconnectCleanups: { kind: 'cleared' },
   sessionStopRequested: { kind: 'cleared' },
   sessionStreamStates: { kind: 'cleared' },
   sessionTitleState: { kind: 'cleared' },
+  sessionTurnObservers: { kind: 'cleared' },
   taskNotificationPersistence: { kind: 'cleared' },
   terminalSessionChatStates: { kind: 'cleared' },
 
@@ -209,6 +217,12 @@ describe('handler session-state cleanup', () => {
       if (value.kind === 'cleared') continue
       expect(value.reason.length, `${name} needs a reason a reader can evaluate`).toBeGreaterThan(40)
     }
+  })
+
+  test('unregisters turn observers from the runtime on cleanup and reset', () => {
+    expect(functionBody('clearSessionTurnObserver')).toContain('conversationService.removeOutputCallback(sessionId, callback)')
+    expect(functionBody('__resetWebSocketHandlerStateForTests')).toContain('conversationService.removeOutputCallback(sessionId, callback)')
+    expect(functionBody('bindSessionTurnObserver')).toContain('sessionTurnObservers.get(sessionId) === callback')
   })
 
   test('keeps the test-only reset aligned with the cleanup closure', () => {

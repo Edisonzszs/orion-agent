@@ -1,14 +1,21 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import type Anthropic from '@anthropic-ai/sdk'
-import { APIConnectionError, APIError } from '@anthropic-ai/sdk'
+import { APIConnectionError, APIError, APIUserAbortError } from '@anthropic-ai/sdk'
+import { clearFastModeCooldown, getFastModeRuntimeState } from '../../utils/fastMode.js'
 import { _resetKeepAliveForTesting, getProxyFetchOptions } from '../../utils/proxy.js'
+import { StreamEndedEarlyError } from './streamFallback.js'
+import { createStreamWatchdogState } from './streamWatchdog.js'
 import {
+  BASE_DELAY_MS,
+  getRetryDelay,
   CannotRetryError,
+  getMaxStreamRetries,
   getMaxStreamTransientRetries,
+  getStreamRetryKind,
+  isProxyStreamTransportError,
   isRetryableStreamError,
   isRetryableStreamTransportError,
   RetriableStreamError,
-  shouldRetryStreamAfterTransportDisconnect,
   withRetry,
 } from './withRetry.js'
 
@@ -195,6 +202,63 @@ describe('context overflow wrapped in 401 (#1162)', () => {
   })
 })
 
+describe('withRetry shared API attempt budget', () => {
+  test('gives up when the shared budget is spent even with retries left', async () => {
+    _resetKeepAliveForTesting()
+    let attempts = 0
+    const budget = { remaining: 2 }
+    const connectionError = new APIConnectionError({ message: 'Connection error.' })
+    const generator = withRetry(
+      async () => ({} as Anthropic),
+      async () => {
+        attempts += 1
+        throw connectionError
+      },
+      {
+        model: 'claude-opus-4-7',
+        thinkingConfig: { type: 'disabled' },
+        maxRetries: 10,
+        apiAttemptBudget: budget,
+      },
+    )
+
+    let thrown: unknown
+    try {
+      for (;;) {
+        const next = await generator.next()
+        if (next.done) break
+      }
+    } catch (error) {
+      thrown = error
+    }
+
+    expect(thrown).toBeInstanceOf(CannotRetryError)
+    expect((thrown as CannotRetryError).originalError).toBe(connectionError)
+    expect(attempts).toBe(2)
+    expect(budget.remaining).toBe(0)
+    _resetKeepAliveForTesting()
+  })
+
+  test('makes no request when another layer already spent the budget', async () => {
+    let attempts = 0
+    const generator = withRetry(
+      async () => ({} as Anthropic),
+      async () => {
+        attempts += 1
+        return 'ok'
+      },
+      {
+        model: 'claude-opus-4-7',
+        thinkingConfig: { type: 'disabled' },
+        apiAttemptBudget: { remaining: 0 },
+      },
+    )
+
+    await expect(generator.next()).rejects.toBeInstanceOf(CannotRetryError)
+    expect(attempts).toBe(0)
+  })
+})
+
 describe('isRetryableStreamError', () => {
   // The SDK embeds the serialized error body in `error.message`; mirror that so
   // the matcher sees the same shape it does in production.
@@ -309,55 +373,186 @@ describe('isRetryableStreamTransportError', () => {
   })
 })
 
-describe('shouldRetryStreamAfterTransportDisconnect', () => {
+/** An SSE `error` event exactly as the SDK raises it mid-stream (no status). */
+function sseErrorEvent(type: string, message = 'fixture'): APIError {
+  const body = { type: 'error', error: { type, message } }
+  return new APIError(undefined, body, undefined, undefined)
+}
+
+describe('isProxyStreamTransportError', () => {
+  test('matches the truncation and transport errors the provider proxy emits', () => {
+    expect(isProxyStreamTransportError(sseErrorEvent(
+      'stream_truncated',
+      'OpenAI Chat upstream stream ended without finish_reason',
+    ))).toBe(true)
+    expect(isProxyStreamTransportError(sseErrorEvent('stream_error', 'socket hang up'))).toBe(true)
+  })
+
+  test('does not match provider verdicts on the request', () => {
+    for (const type of [
+      'api_error',
+      'overloaded_error',
+      'invalid_request_error',
+      'authentication_error',
+      'permission_error',
+      'billing_error',
+      'rate_limit_error',
+      'not_found_error',
+    ]) {
+      expect(isProxyStreamTransportError(sseErrorEvent(type))).toBe(false)
+    }
+  })
+
+  test('only applies to status-less stream events and never to policy rejections', () => {
+    const body = { type: 'error', error: { type: 'stream_error', message: 'x' } }
+    expect(isProxyStreamTransportError(new APIError(502, body, undefined, undefined))).toBe(false)
+    expect(isProxyStreamTransportError(new Error('{"type":"stream_truncated"}'))).toBe(false)
+    expect(isProxyStreamTransportError(new APIError(undefined, {
+      type: 'error', error: { type: 'stream_error', code: 'cyber_policy', message: 'Rejected' },
+    }, undefined, undefined))).toBe(false)
+  })
+})
+
+describe('getStreamRetryKind', () => {
   const disconnect = Object.assign(new Error('socket closed'), {
     code: 'ECONNRESET',
   })
-  const clean = {
-    error: disconnect,
-    hasCrossedSideEffectBoundary: false,
+  const replayable = {
+    error: disconnect as unknown,
+    canReplay: true,
     streamIdleAborted: false,
     signalAborted: false,
+    nonStreamingFallbackAvailable: false,
+    transientRetryAllowed: true,
   }
 
-  test('recovers a disconnect while the attempt is still side-effect-free', () => {
-    expect(shouldRetryStreamAfterTransportDisconnect(clean)).toBe(true)
+  test('re-sends a dead socket as a transport failure', () => {
+    expect(getStreamRetryKind(replayable)).toBe('transport')
+    expect(getStreamRetryKind({ ...replayable, nonStreamingFallbackAvailable: true })).toBe('transport')
   })
 
-  test('refuses once a tool block completed — a re-send would run it twice', () => {
-    expect(
-      shouldRetryStreamAfterTransportDisconnect({
-        ...clean,
-        hasCrossedSideEffectBoundary: true,
-      }),
-    ).toBe(false)
+  test('re-sends proxy truncations, clean EOF and empty streams when no fallback takes them', () => {
+    for (const error of [
+      sseErrorEvent('stream_truncated'),
+      sseErrorEvent('stream_error'),
+      new StreamEndedEarlyError('incomplete'),
+      new StreamEndedEarlyError('no_events'),
+    ]) {
+      expect(getStreamRetryKind({ ...replayable, error })).toBe('transport')
+    }
   })
 
-  test('leaves watchdog aborts to their own retry path', () => {
-    expect(
-      shouldRetryStreamAfterTransportDisconnect({
-        ...clean,
-        streamIdleAborted: true,
-      }),
-    ).toBe(false)
+  test('leaves truncations the non-streaming fallback recovers to it, except a response cut off mid-way', () => {
+    const withFallback = { ...replayable, nonStreamingFallbackAvailable: true }
+    expect(getStreamRetryKind({ ...withFallback, error: sseErrorEvent('stream_truncated') })).toBeNull()
+    expect(getStreamRetryKind({ ...withFallback, error: sseErrorEvent('stream_error') })).toBeNull()
+    expect(getStreamRetryKind({ ...withFallback, error: new StreamEndedEarlyError('no_events') })).toBeNull()
+    expect(getStreamRetryKind({ ...withFallback, error: new StreamEndedEarlyError('incomplete') })).toBe('transport')
   })
 
-  test('never fights a user abort', () => {
-    expect(
-      shouldRetryStreamAfterTransportDisconnect({
-        ...clean,
-        signalAborted: true,
-      }),
-    ).toBe(false)
+  test('refuses once the attempt committed output or started server-side work', () => {
+    for (const error of [
+      disconnect,
+      sseErrorEvent('stream_truncated'),
+      new StreamEndedEarlyError('incomplete'),
+      sseErrorEvent('api_error'),
+    ]) {
+      expect(getStreamRetryKind({ ...replayable, error, canReplay: false })).toBeNull()
+    }
   })
 
-  test('ignores non-transport stream errors', () => {
-    expect(
-      shouldRetryStreamAfterTransportDisconnect({
-        ...clean,
-        error: new Error('Stream ended without receiving any events'),
-      }),
-    ).toBe(false)
+  test('keeps upstream-reported errors on the transient budget, only where allowed', () => {
+    expect(getStreamRetryKind({ ...replayable, error: sseErrorEvent('api_error') })).toBe('transient')
+    expect(getStreamRetryKind({ ...replayable, error: sseErrorEvent('overloaded_error') })).toBe('transient')
+    expect(getStreamRetryKind({
+      ...replayable,
+      error: sseErrorEvent('api_error'),
+      transientRetryAllowed: false,
+    })).toBeNull()
+  })
+
+  test('keeps provider rejections and unknown faults non-retryable', () => {
+    for (const error of [
+      sseErrorEvent('invalid_request_error', 'prompt is too long'),
+      sseErrorEvent('authentication_error'),
+      sseErrorEvent('permission_error'),
+      sseErrorEvent('billing_error'),
+      new APIError(400, { type: 'error', error: { type: 'invalid_request_error', message: 'bad' } }, undefined, undefined),
+      new RangeError('Content block not found'),
+      new Error('boom'),
+    ]) {
+      expect(getStreamRetryKind({ ...replayable, error })).toBeNull()
+    }
+  })
+
+  test('retries only an idle watchdog stall, on its own budget', () => {
+    const state = createStreamWatchdogState()
+    state.recordEvent({ type: 'message_start' })
+    state.recordEvent({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use' } })
+    state.recordEvent({ type: 'content_block_stop', index: 0 })
+    const stalled = { ...replayable, streamIdleAborted: true }
+    expect(getStreamRetryKind({ ...stalled, error: state.createTimeoutError('idle', 240_000) })).toBe('watchdog')
+    expect(getStreamRetryKind({ ...stalled, error: state.createTimeoutError('max_duration', 600_000) })).toBeNull()
+    expect(getStreamRetryKind({ ...stalled, error: state.createTimeoutError('tool_input_duration', 120_000) })).toBeNull()
+    // A watchdog abort is never mistaken for the socket fault it causes.
+    expect(getStreamRetryKind({ ...stalled, error: disconnect })).toBeNull()
+  })
+
+  test('never fights a user abort or a policy rejection', () => {
+    expect(getStreamRetryKind({ ...replayable, signalAborted: true })).toBeNull()
+    const policy = Object.assign(new Error('Disconnected'), {
+      code: 'ECONNRESET',
+      cause: { error: { code: 'cyber_policy' } },
+    })
+    expect(getStreamRetryKind({ ...replayable, error: policy })).toBeNull()
+  })
+})
+
+describe('getMaxStreamRetries', () => {
+  const TRANSIENT_ENV = 'CLAUDE_STREAM_TRANSIENT_RETRY_MAX'
+  const API_ENV = 'CLAUDE_CODE_MAX_RETRIES'
+
+  function withEnv(values: Record<string, string | undefined>, run: () => void) {
+    const saved = { [TRANSIENT_ENV]: process.env[TRANSIENT_ENV], [API_ENV]: process.env[API_ENV] }
+    try {
+      for (const [key, value] of Object.entries(values)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+      run()
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+  }
+
+  test('gives transport and upstream-reported failures the API retry budget, stalls the small one', () => {
+    withEnv({ [TRANSIENT_ENV]: undefined, [API_ENV]: undefined }, () => {
+      expect(getMaxStreamRetries('transport')).toBe(10)
+      expect(getMaxStreamRetries('transient')).toBe(10)
+      expect(getMaxStreamRetries('watchdog')).toBe(2)
+    })
+    withEnv({ [TRANSIENT_ENV]: undefined, [API_ENV]: '4' }, () => {
+      expect(getMaxStreamRetries('transport')).toBe(4)
+      expect(getMaxStreamRetries('transient')).toBe(4)
+    })
+    withEnv({ [TRANSIENT_ENV]: undefined, [API_ENV]: 'abc' }, () => {
+      expect(getMaxStreamRetries('transport')).toBe(10)
+    })
+  })
+
+  test('an explicit transient override still caps transport retries, so 0 disables them', () => {
+    withEnv({ [TRANSIENT_ENV]: '0', [API_ENV]: undefined }, () => {
+      expect(getMaxStreamRetries('transport')).toBe(0)
+      expect(getMaxStreamRetries('transient')).toBe(0)
+    })
+    withEnv({ [TRANSIENT_ENV]: '3', [API_ENV]: '1' }, () => {
+      expect(getMaxStreamRetries('transport')).toBe(1)
+      expect(getMaxStreamRetries('transient')).toBe(1)
+      expect(getMaxStreamRetries('watchdog')).toBe(3)
+    })
   })
 })
 
@@ -397,6 +592,8 @@ describe('RetriableStreamError', () => {
     expect(wrapped.originalError).toBe(original)
     expect(wrapped.name).toBe('RetriableStreamError')
     expect(wrapped.message).toContain('boom')
+    expect(wrapped.kind).toBe('transient')
+    expect(new RetriableStreamError(original, [], 'transport').kind).toBe('transport')
   })
 })
 
@@ -427,5 +624,149 @@ describe('policy rejection retry boundaries', () => {
     }
     const error = Object.assign(new Error('Disconnected'), { code: 'ECONNRESET', cause: { error: { code: 'cyber_policy' } } })
     expect(isRetryableStreamTransportError(error)).toBe(false)
+  })
+})
+
+describe('Retry-After minimum backoff', () => {
+  test('zero seconds cannot bypass the ordinary retry backoff floor', () => {
+    expect(getRetryDelay(1, '0')).toBeGreaterThanOrEqual(BASE_DELAY_MS)
+  })
+})
+
+
+describe('Retry-After compatibility and retry loop boundaries', () => {
+  test('preserves positive seconds, missing/invalid/date fallback, jitter and cap', () => {
+    const random = spyOn(Math, 'random').mockReturnValue(0.2)
+    try {
+      expect(getRetryDelay(1, '2')).toBe(2000)
+      expect(getRetryDelay(1, '60')).toBe(60000)
+      expect(getRetryDelay(1, '-1')).toBe(BASE_DELAY_MS)
+      expect(getRetryDelay(1, '0.5')).toBe(BASE_DELAY_MS)
+      for (const header of [undefined, null, '', 'invalid', 'Wed, 21 Oct 2037 07:28:00 GMT']) {
+        // HTTP dates were not interpreted by this retry layer; retain its backoff.
+        expect(getRetryDelay(2, header)).toBe(1050)
+      }
+      expect(getRetryDelay(20)).toBe(33600)
+    } finally {
+      random.mockRestore()
+    }
+  })
+
+  for (const fastMode of [false, true]) {
+    for (const status of [429, 529]) {
+      test(`${fastMode ? 'fast' : 'ordinary'} HTTP ${status} zero hint sleeps before retry and remains bounded`, async () => {
+        const savedDisable = process.env.CLAUDE_CODE_DISABLE_FAST_MODE
+        delete process.env.CLAUDE_CODE_DISABLE_FAST_MODE
+        clearFastModeCooldown()
+        const delays: number[] = []
+        const nativeTimeout = globalThis.setTimeout
+        const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) => {
+          if (ms <= BASE_DELAY_MS) {
+            delays.push(ms)
+            queueMicrotask(() => callback(...args))
+            return 0
+          }
+          return nativeTimeout(callback, ms, ...args)
+        }) as typeof setTimeout)
+        let attempts = 0
+        const error = new APIError(status, {}, 'capacity', new Headers({ 'retry-after': '0' }))
+        const generator = withRetry(
+          async () => ({} as Anthropic),
+          async () => { attempts++; throw error },
+          { model: 'claude-sonnet-4-6', thinkingConfig: { type: 'disabled' }, fastMode, maxRetries: 1 },
+        )
+        let caught: unknown
+        try {
+          try { while (!(await generator.next()).done) {} } catch (error) { caught = error }
+          expect(caught).toBeInstanceOf(CannotRetryError)
+          expect((caught as CannotRetryError).originalError).toBe(error)
+          expect(attempts).toBe(2)
+          expect(delays.length).toBeGreaterThanOrEqual(1)
+          expect(delays.every(delay => delay === BASE_DELAY_MS)).toBe(true)
+          expect(getFastModeRuntimeState().status).toBe('active')
+        } finally {
+          timer.mockRestore()
+          if (savedDisable === undefined) delete process.env.CLAUDE_CODE_DISABLE_FAST_MODE
+          else process.env.CLAUDE_CODE_DISABLE_FAST_MODE = savedDisable
+          clearFastModeCooldown()
+        }
+      })
+    }
+
+    test(`${fastMode ? 'fast' : 'ordinary'} zero-hint backoff is abortable`, async () => {
+      const savedDisable = process.env.CLAUDE_CODE_DISABLE_FAST_MODE
+      delete process.env.CLAUDE_CODE_DISABLE_FAST_MODE
+      clearFastModeCooldown()
+      const controller = new AbortController()
+      const nativeTimeout = globalThis.setTimeout
+      const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) => {
+        const handle = nativeTimeout(callback, ms, ...args)
+        if (ms <= BASE_DELAY_MS) queueMicrotask(() => controller.abort())
+        return handle
+      }) as typeof setTimeout)
+      let attempts = 0
+      const generator = withRetry(
+        async () => ({} as Anthropic),
+        async () => {
+          attempts++
+          throw new APIError(429, {}, 'capacity', new Headers({ 'retry-after': '0' }))
+        },
+        { model: 'claude-sonnet-4-6', thinkingConfig: { type: 'disabled' }, fastMode, maxRetries: 2, signal: controller.signal },
+      )
+      let caught: unknown
+      try {
+        try { while (!(await generator.next()).done) {} } catch (error) { caught = error }
+        expect(caught).toBeInstanceOf(APIUserAbortError)
+        expect(attempts).toBe(1)
+      } finally {
+        timer.mockRestore()
+        if (savedDisable === undefined) delete process.env.CLAUDE_CODE_DISABLE_FAST_MODE
+        else process.env.CLAUDE_CODE_DISABLE_FAST_MODE = savedDisable
+        clearFastModeCooldown()
+      }
+    })
+  }
+})
+
+describe('fast Retry-After compatibility', () => {
+  test.each([
+    ['2', true, 2000],
+    ['60', false, null],
+    ['invalid', false, null],
+    ['Wed, 21 Oct 2037 07:28:00 GMT', false, null],
+  ] as const)('preserves fast-mode decision for %s', async (header, expectedFast, expectedDelay) => {
+    const savedDisable = process.env.CLAUDE_CODE_DISABLE_FAST_MODE
+    delete process.env.CLAUDE_CODE_DISABLE_FAST_MODE
+    clearFastModeCooldown()
+    const delays: number[] = []
+    const nativeTimeout = globalThis.setTimeout
+    const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) => {
+      if (ms === 2000) {
+        delays.push(ms)
+        queueMicrotask(() => callback(...args))
+        return 0
+      }
+      return nativeTimeout(callback, ms, ...args)
+    }) as typeof setTimeout)
+    const seenFast: Array<boolean | undefined> = []
+    const generator = withRetry(
+      async () => ({} as Anthropic),
+      async (_client, attempt, context) => {
+        seenFast.push(context.fastMode)
+        if (attempt === 1) throw new APIError(429, {}, 'capacity', new Headers({ 'retry-after': header }))
+        return 'ok'
+      },
+      { model: 'claude-sonnet-4-6', thinkingConfig: { type: 'disabled' }, fastMode: true, maxRetries: 1 },
+    )
+    try {
+      expect(await generator.next()).toEqual({ done: true, value: 'ok' })
+      expect(seenFast).toEqual([true, expectedFast])
+      expect(delays).toEqual(expectedDelay === null ? [] : [expectedDelay])
+    } finally {
+      timer.mockRestore()
+      if (savedDisable === undefined) delete process.env.CLAUDE_CODE_DISABLE_FAST_MODE
+      else process.env.CLAUDE_CODE_DISABLE_FAST_MODE = savedDisable
+      clearFastModeCooldown()
+    }
   })
 })

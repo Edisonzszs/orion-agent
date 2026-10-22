@@ -21,6 +21,13 @@ const perform = vi.fn(async () => {})
 beforeEach(() => { vi.clearAllMocks(); mocks.translations = null; useConnectorStore.setState({ items: [item], loading: false, error: null, pending: {}, refresh, act: perform }) })
 afterEach(() => { cleanup(); vi.useRealTimers() })
 describe('Connectors', () => {
+  it('opens the detail of the connector the composer menu pointed at', () => {
+    const handled = vi.fn()
+    render(<Connectors focusConnectorId="feishu" onFocusHandled={handled} />)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'connectors.action.authenticate' })).toBeInTheDocument()
+    expect(handled).toHaveBeenCalledTimes(1)
+  })
   it('explains shared credentials and requires confirmation before account connection', () => {
     render(<Connectors />)
     fireEvent.click(screen.getByRole('button', { name: 'connectors.details' }))
@@ -273,11 +280,12 @@ it('shows loaded skills and prepares an unsent ordinary task for tool plugins', 
   expect(mocks.draft).toHaveBeenCalledWith('skill-task', { input: 'Use this skill', attachments: [] })
 })
 
-it('renders the complete catalog as 49 plugins and five pure skills without duplicated tool packages', () => {
+it('renders Remotion in the plugin catalog without duplicating it among pure skills', () => {
   useConnectorStore.setState({ items: ALL_CONNECTORS.map(definition => ({ ...definition, supported: true, installed: false, enabled: false, connection: 'disconnected', runtime: 'missing', status: 'not-installed' })) })
   const view = render(<Connectors />)
   const rows = () => view.container.querySelectorAll('img').length
-  expect(rows()).toBe(49)
+  expect(rows()).toBe(50)
+  expect(screen.getByRole('button', { name: 'Remotion' })).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'extensions.filter' }))
   fireEvent.change(screen.getByRole('combobox', { name: 'connectors.region' }), { target: { value: 'china' } })
   expect(rows()).toBe(22)
@@ -285,6 +293,7 @@ it('renders the complete catalog as 49 plugins and five pure skills without dupl
   expect(rows()).toBe(24)
   view.rerender(<Connectors mode="skills" />)
   expect(rows()).toBe(5)
+  expect(screen.queryByRole('button', { name: 'Remotion' })).not.toBeInTheDocument()
   for (const category of ['development', 'design']) expect(screen.getByRole('option', { name: `connectors.category.${category}` })).toBeInTheDocument()
   for (const category of ['office', 'search', 'maps', 'data', 'finance', 'legal', 'productivity']) expect(screen.queryByRole('option', { name: `connectors.category.${category}` })).not.toBeInTheDocument()
 })
@@ -400,4 +409,22 @@ it('distinguishes a management search miss from having no installed packages', (
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'missing-service' } })
   expect(screen.getByText('connectors.emptySearch')).toBeInTheDocument()
   expect(screen.queryByText('connectors.emptyAdded')).not.toBeInTheDocument()
+})
+
+it('colors each card status with the shared status vocabulary, never the brand', () => {
+  // Usable = success, needs the user = warning, broken = danger, working = info.
+  const cases: Array<[Partial<ConnectorDto>, string]> = [
+    [{ status: 'ready', connection: 'connected' }, 'success'],
+    [{ status: 'needs-auth' }, 'warning'],
+    [{ status: 'error' }, 'error'],
+    [{ status: 'authorizing', operation: { id: 'op', kind: 'authenticate', phase: 'waiting', startedAt: '' } }, 'info'],
+  ]
+  for (const [patch, tone] of cases) {
+    useConnectorStore.setState({ items: [{ ...item, ...patch } as ConnectorDto] })
+    const view = render(<Connectors />)
+    const status = screen.getByText(`connectors.status.${patch.status}`)
+    expect(status.className).toContain(`bg-[var(--color-${tone}-container)]`)
+    expect(status.className).not.toContain('brand')
+    view.unmount()
+  }
 })

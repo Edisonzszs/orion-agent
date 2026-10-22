@@ -1,17 +1,28 @@
+import { isInlineImagePath } from '@/lib/attachmentImages'
+import { isSideChatSession } from '@/lib/sideChatSessions'
+import { CHAT_HISTORY_CACHE_BYTES, historyCacheBytes } from '../lib/chatHistoryCache'
+import { normalizeSessionReferences, splitSessionReferenceContext } from '@/lib/sessionReferences'
 import { create } from 'zustand'
+import { boundActivityText, CHAT_TERMINAL_ACTIVITY_MAX_PER_SESSION, CHAT_TERMINAL_ACTIVITY_MAX_TOTAL } from '../lib/chatHistoryBudget'
 import { wsManager } from '../api/websocket'
-import { sessionsApi } from '../api/sessions'
+import { sessionsApi, type SessionHistoryPage } from '../api/sessions'
+import { ApiResponseParseError } from '../api/client'
 import { subagentsApi } from '../api/subagents'
+import { useTeamPlanStore } from './teamPlanStore'
 import { useTeamStore } from './teamStore'
 import { useSessionStore } from './sessionStore'
-import { useCLITaskStore } from './cliTaskStore'
+import { useCLITaskStore, type CLITaskSnapshot } from './cliTaskStore'
 import { useWorkflowStore } from './workflowStore'
 import { useSessionRuntimeStore } from './sessionRuntimeStore'
 import { useProviderStore } from './providerStore'
-import { resolveActiveProviderRuntimeSelection, resolveProviderRuntimeModelId } from '../lib/runtimeSelection'
+import { reconcileRuntimeSelection, resolveActiveProviderRuntimeSelection } from '../lib/runtimeSelection'
+import { useSettingsStore } from './settingsStore'
+import { isModelReasoningEffort } from '../../../src/shared/modelReasoning'
+import { OPENAI_OFFICIAL_PROVIDER_ID } from '../constants/openaiOfficialProvider'
 import { useTabStore } from './tabStore'
 import { randomSpinnerVerb } from '../config/spinnerVerbs'
 import { notifyDesktop } from '../lib/desktopNotifications'
+import { createAsyncRefreshCoalescer } from '../lib/asyncRefreshCoalescer'
 import { deriveSessionTitle, isPlaceholderSessionTitle } from '../lib/sessionTitle'
 import { t } from '../i18n'
 import {
@@ -23,6 +34,7 @@ import { AGENT_LIFECYCLE_TYPES } from '../types/team'
 import type { ComposerAttachment } from '../lib/composerAttachments'
 import type { ComposerMention } from '../lib/composerMentions'
 import type { MessageEntry } from '../types/session'
+import { stripAgentTeamRequest } from '../lib/agentTeamRequest'
 import type { PermissionMode } from '../types/settings'
 import type { RuntimeSelection } from '../types/runtime'
 import type {
@@ -33,6 +45,7 @@ import type {
   BackgroundAgentTask,
   BackgroundAgentTaskUsage,
   ChatState,
+  CompactProgress,
   ComputerUsePermissionRequest,
   ComputerUsePermissionResponse,
   GoalEventAction,
@@ -52,11 +65,15 @@ import type {
 
 type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting'
 
-function reconcileProviderRuntimeSelection(selection: RuntimeSelection): RuntimeSelection {
-  const provider = useProviderStore.getState().providers.find((entry) => entry.id === selection.providerId)
-  if (!provider) return selection
-  const modelId = resolveProviderRuntimeModelId(provider, selection.modelId)
-  return modelId === selection.modelId ? selection : { ...selection, modelId }
+function reconcileProviderRuntimeSelection(sessionId: string, selection: RuntimeSelection): RuntimeSelection {
+  const providers = useProviderStore.getState()
+  const settings = useSettingsStore.getState()
+  return reconcileRuntimeSelection(selection, {
+    ...providers,
+    hasLoadedProviders: providers.hasLoadedProviders && !isSideChatSession(sessionId),
+    currentModelId: settings.currentModel?.id,
+    defaultEffortLevel: settings.effortLevel,
+  })
 }
 type ToolCall = Extract<UIMessage, { type: 'tool_use' }>
 type CompactSummaryMessage = Extract<UIMessage, { type: 'compact_summary' }>
@@ -72,9 +89,17 @@ export type RepositoryLaunchDraftState = {
   workDir: string
   branch: string | null
   useWorktree: boolean
+  /**
+   * `branch` is one the launch controls chose on their own, not the user's pick.
+   * The controls are mounted again whenever the user returns to the chat, so
+   * this is what lets them keep following the checkout instead of launching a
+   * branch that has gone stale. Memory only, like the rest of the draft.
+   */
+  branchAutomatic?: boolean
 }
 
 export type QueuedUserMessage = {
+  sessionReferences?: Array<{ sessionId: string }>
   id: string
   content: string
   attachments?: AttachmentRef[]
@@ -119,6 +144,14 @@ export type PerSessionState = {
   messages: UIMessage[]
   chatState: ChatState
   /**
+   * The CLI's own run state (`session_state_changed`). A run stays `running`
+   * while it waits on background tasks and through the replies their
+   * notifications trigger; it turns `idle` only when nothing is left to do.
+   * Undefined until this connection has seen one.
+   */
+  cliRunState?: 'running' | 'idle'
+  permissionMode?: PermissionMode
+  /**
    * The first prompt is waiting for an empty placeholder session to be
    * replaced with its selected branch/worktree session. This is UI-only turn
    * state: no request has been sent to the old session.
@@ -131,6 +164,12 @@ export type PerSessionState = {
   /** True once durable transcript history has been applied for this lifecycle. */
   historyHydrated?: boolean
   historyError?: string | null
+  historyPage?: SessionHistoryPage['page']
+  /** True while the server's byte budget left older rows unloaded. */
+  historyWindowed?: boolean
+  /** An explicit "load earlier" page request is in flight. */
+  historyPageLoading?: boolean
+  historyRecoveryStatus?: 'loading' | 'ready' | 'incomplete' | 'error'
   streamingText: string
   streamingToolInput: string
   activeToolUseId: string | null
@@ -180,7 +219,6 @@ export type PerSessionState = {
   historyMutationEpoch?: number
   /** Changes when a directed child stream starts or settles. */
   agentStreamRevision?: number
-  suppressNextTaskNotificationResponse?: boolean
   replaceHistoryOnCompletion?: boolean
   activeGoal?: ActiveGoalState | null
   activeGoalRevision?: number
@@ -188,6 +226,7 @@ export type PerSessionState = {
   composerPrefill?: {
     text: string
     attachments?: UIAttachment[]
+    sessionReferences?: Array<{ sessionId: string }>
     mode?: ComposerPrefillMode
     nonce: number
   } | null
@@ -234,7 +273,6 @@ const DEFAULT_SESSION_STATE: PerSessionState = {
   historyBootstrapDisabled: false,
   historyMutationEpoch: 0,
   agentStreamRevision: 0,
-  suppressNextTaskNotificationResponse: false,
   replaceHistoryOnCompletion: false,
   activeGoal: null,
   activeGoalRevision: 0,
@@ -310,6 +348,19 @@ export function listPendingPermissions(
   return session ? Object.values(getPendingPermissionRecord(session)) : []
 }
 
+/**
+ * Whether this session is blocked on an AskUserQuestion the user has to answer.
+ * The composer and the question card both read this: while it is true, the card
+ * is the only way forward, because nothing else can reach the model until the
+ * tool call resolves.
+ */
+export function hasPendingAskUserQuestion(
+  session: Pick<PerSessionState, 'pendingPermission' | 'pendingPermissions'> | undefined,
+): boolean {
+  return listPendingPermissions(session)
+    .some((permission) => permission.toolName === 'AskUserQuestion')
+}
+
 export function getPendingPermission(
   session: Pick<PerSessionState, 'pendingPermission' | 'pendingPermissions'> | undefined,
   requestId: string,
@@ -322,9 +373,42 @@ export function getPendingPermission(
   )
 }
 
-type ChatStore = {
-  sessions: Record<string, PerSessionState>
+/**
+ * What the user had filled into an AskUserQuestion card, kept so switching tabs
+ * (which unmounts the whole session page) or scrolling the card out of the
+ * virtualized window does not throw the answers away.
+ *
+ * Deliberately a top-level store slice rather than part of `PerSessionState`:
+ * MessageList and ChatInput both subscribe to the whole session object, so a
+ * write there would re-render the message list on every keystroke.
+ */
+export type AskUserQuestionDraft = {
+  activeTab: number
+  selections: Record<number, string[]>
+  freeTexts: Record<number, string>
+  /**
+   * Terminal states only this renderer knows about. The server records neither,
+   * so without them a remount would resurrect an answerable form — and let the
+   * same answer be delivered twice.
+   */
+  sentAsMessage?: boolean
+  handedOff?: boolean
+}
 
+type ChatStore = {
+  applyBoundedUpdate: (update: (state: ChatStore) => Partial<ChatStore>) => void
+  /** Test-only: register fixture rows as durable so eviction can exercise them. */
+  markHistoryRowsDurable: (sessionId: string, rows: UIMessage[]) => void
+  sessions: Record<string, PerSessionState>
+  /** sessionId → toolUseId → draft. In-memory, like `composerDraft`. */
+  askUserQuestionDrafts: Record<string, Record<string, AskUserQuestionDraft>>
+
+  setAskUserQuestionDraft: (
+    sessionId: string,
+    toolUseId: string,
+    draft: AskUserQuestionDraft,
+  ) => void
+  clearAskUserQuestionDraft: (sessionId: string, toolUseId: string) => void
   getSession: (sessionId: string) => PerSessionState
   connectToSession: (
     sessionId: string,
@@ -334,12 +418,17 @@ type ChatStore = {
       minimalBootstrap?: boolean
     },
   ) => void
-  disconnectSession: (sessionId: string) => void
+  /**
+   * Closes the session's socket. `keepTranscript` keeps the cached
+   * conversation (marked disconnected) for a session that is still open but
+   * off screen, so coming back to it redraws at once and only backfills.
+   */
+  disconnectSession: (sessionId: string, options?: { keepTranscript?: boolean }) => void
   sendMessage: (
     sessionId: string,
     content: string,
     attachments?: AttachmentRef[],
-    options?: { displayContent?: string; displayAttachments?: AttachmentRef[]; hideDisplayContent?: boolean },
+    options?: { sessionReferences?: Array<{ sessionId: string }>; displayContent?: string; displayAttachments?: AttachmentRef[]; hideDisplayContent?: boolean },
   ) => void
   respondToPermission: (
     sessionId: string,
@@ -350,8 +439,11 @@ type ChatStore = {
       updatedInput?: Record<string, unknown>
       denyMessage?: string
       permissionUpdates?: PermissionUpdate[]
+      /** Execution-model switch applied together with an ExitPlanMode approval. */
+      runtimeOverride?: RuntimeSelection
     },
   ) => void
+  recordAskUserQuestionActivity: (sessionId: string, requestId: string) => void
   respondToComputerUsePermission: (
     sessionId: string,
     requestId: string,
@@ -365,16 +457,27 @@ type ChatStore = {
     sessionId: string,
     options?: { mode?: 'terminal-reconnect' },
   ) => Promise<void>
+  /** Load the next older page when the server's byte budget cut history short. */
+  loadOlderHistory: (sessionId: string) => Promise<void>
   reloadHistory: (
     sessionId: string,
     guard?: {
       messages: UIMessage[]
       backgroundAgentTasks?: Record<string, BackgroundAgentTask>
     },
+    /** Reject errors and skipped/incomplete reloads after a destructive rewind. */
+    options?: { requireApplied?: boolean },
   ) => Promise<void>
   queueComposerPrefill: (
     sessionId: string,
-    prefill: { text: string; attachments?: UIAttachment[]; mode?: ComposerPrefillMode },
+    prefill: {
+      text: string
+      attachments?: UIAttachment[]
+      sessionReferences?: Array<{ sessionId: string }>
+      mode?: ComposerPrefillMode
+    },
+    /** Retain an edit after its committed rewind outlives the source tab. */
+    options?: { restoreMissingSession?: boolean },
   ) => void
   clearComposerPrefill: (sessionId: string, nonce?: number) => void
   queueComposerInsertion: (
@@ -401,6 +504,12 @@ type ChatStore = {
 const TASK_TOOL_NAMES = new Set(['TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'TodoWrite'])
 const TASK_STOP_TOOL_NAMES = new Set(['TaskStop', 'KillShell'])
 const pendingTaskToolUseIdsBySession = new Map<string, Set<string>>()
+/**
+ * What the task bar showed before a live TodoWrite from a stream attempt that
+ * has not committed. A `stream_retry` re-sends the whole request, so a write
+ * the discarded attempt applied never happened and is put back.
+ */
+const taskBarBeforeAttemptBySession = new Map<string, CLITaskSnapshot>()
 const pendingToolParentUseIdsBySession = new Map<string, Map<string, string>>()
 type OwnedTaskRouteRegistration = {
   count: number
@@ -619,7 +728,7 @@ function retireAgentStream(sessionId: string, streamId: string): void {
 }
 
 function advanceAgentStreamRevision(sessionId: string): void {
-  useChatStore.setState((state) => ({
+  useChatStore.getState().applyBoundedUpdate((state) => ({
     sessions: {
       ...state.sessions,
       [sessionId]: {
@@ -785,13 +894,28 @@ function consumePendingTaskToolUseId(sessionId: string, toolUseId: string): bool
 
 function clearPendingTaskToolUseIds(sessionId: string): void {
   pendingTaskToolUseIdsBySession.delete(sessionId)
+  taskBarBeforeAttemptBySession.delete(sessionId)
 }
 
 function consumeAllPendingTaskToolUseIds(sessionId: string): boolean {
   const hasPendingTaskTools =
     (pendingTaskToolUseIdsBySession.get(sessionId)?.size ?? 0) > 0
   pendingTaskToolUseIdsBySession.delete(sessionId)
+  taskBarBeforeAttemptBySession.delete(sessionId)
   return hasPendingTaskTools
+}
+
+/** Remember the task bar once, before the attempt's first live TodoWrite changes it. */
+function rememberTaskBarBeforeAttempt(sessionId: string): void {
+  if (taskBarBeforeAttemptBySession.has(sessionId)) return
+  const taskStore = useCLITaskStore.getState()
+  if (taskStore.sessionId !== sessionId) return
+  taskBarBeforeAttemptBySession.set(sessionId, {
+    sessionId,
+    tasks: taskStore.tasks,
+    completedAndDismissed: taskStore.completedAndDismissed,
+    dismissedCompletionKey: taskStore.dismissedCompletionKey,
+  })
 }
 
 function rememberPendingToolParentUseId(
@@ -1146,6 +1270,9 @@ function appendOrUpdateTailCompactSummary(
       title: update.title ?? existing.title,
       timestamp: existing.timestamp,
     }
+    // Live progress belongs to a running compaction only; a finished divider
+    // must not keep showing how far the summary had streamed.
+    if (next.phase !== 'compacting') delete next.outputChars
     return [
       ...messages.slice(0, existingIndex),
       next,
@@ -1159,6 +1286,43 @@ function appendOrUpdateTailCompactSummary(
       id: nextId(),
       type: 'compact_summary',
       title: update.title ?? 'Context compacted',
+      ...update,
+      timestamp,
+    },
+  ]
+}
+
+function normalizeCompactOutputChars(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined
+}
+
+/**
+ * Starts or refreshes the tail "compacting" divider from a `status` event.
+ * The divider's timestamp is the compaction start, so a status that continues
+ * a running compaction updates it in place, while any other tail (including a
+ * divider of an already finished compaction) gets a fresh divider. A status
+ * without progress keeps the last known count of the running compaction.
+ */
+function upsertCompactingSummaryFromStatus(
+  messages: UIMessage[],
+  progress: CompactProgress | undefined,
+  timestamp: number,
+): UIMessage[] {
+  const tail = messages[messages.length - 1]
+  const continuing = tail?.type === 'compact_summary' && tail.phase === 'compacting'
+  const outputChars = normalizeCompactOutputChars(progress?.outputChars)
+    ?? (continuing ? tail.outputChars : undefined)
+  const update = {
+    title: 'Context compacted',
+    phase: 'compacting' as const,
+    ...(outputChars !== undefined ? { outputChars } : {}),
+  }
+  if (continuing) return appendOrUpdateTailCompactSummary(messages, update, timestamp)
+  return [
+    ...messages,
+    {
+      id: nextId(),
+      type: 'compact_summary',
       ...update,
       timestamp,
     },
@@ -1257,15 +1421,6 @@ function isCancellableSubagentTask(task: BackgroundAgentTask): boolean {
   return task.status === 'running' && (
     task.taskType === 'local_agent' || task.taskType === 'remote_agent'
   )
-}
-
-function shouldSuppressTaskNotificationResponse(session: PerSessionState): boolean {
-  if (session.chatState !== 'idle') return false
-  const lastMessage = session.messages[session.messages.length - 1]
-  const hasVisibleActiveOutput =
-    session.streamingText.trim().length > 0 ||
-    Boolean(session.activeToolUseId)
-  return !hasVisibleActiveOutput && lastMessage?.type !== 'user_text'
 }
 
 function mergeRestoredTerminalGoalEvents(
@@ -1389,6 +1544,24 @@ function dropDuplicateTranscriptTextMessages(messages: UIMessage[]): UIMessage[]
   }
 
   return changed ? deduped : messages
+}
+
+function collapseDuplicateStoppedStatuses(messages: UIMessage[]): UIMessage[] {
+  let changed = false
+  const collapsed: UIMessage[] = []
+  for (const message of messages) {
+    const previous = collapsed.at(-1)
+    if (message.type === 'system' && message.generationStopped &&
+      previous?.type === 'system' && previous.generationStopped) {
+      changed = true
+      if (message.transcriptMessageId && !previous.transcriptMessageId) {
+        collapsed[collapsed.length - 1] = message
+      }
+      continue
+    }
+    collapsed.push(message)
+  }
+  return changed ? collapsed : messages
 }
 
 type ParentLinkedToolMessage = Extract<
@@ -1521,7 +1694,7 @@ function mergeRestoredHistoryIntoLiveMessages(
   messages: UIMessage[],
   restoredMessages: UIMessage[],
 ): UIMessage[] {
-  return mergeRestoredTerminalGoalEvents(
+  return collapseDuplicateStoppedStatuses(mergeRestoredTerminalGoalEvents(
     mergeRestoredParentToolMessages(
       dropDuplicateTranscriptTextMessages(
         mergeRestoredTranscriptMessageIds(messages, restoredMessages),
@@ -1529,7 +1702,7 @@ function mergeRestoredHistoryIntoLiveMessages(
       restoredMessages,
     ),
     restoredMessages,
-  )
+  ))
 }
 
 function nonEmptyHistoryIdentityPart(value: string | undefined): string | undefined {
@@ -1809,6 +1982,88 @@ function overlayLiveHistoryMessage(
   return restoredMessage
 }
 
+type CoalescibleProseMessage = Extract<UIMessage, { type: 'thinking' | 'assistant_text' | 'user_text' }>
+
+function isCoalescibleProse(message: UIMessage): message is CoalescibleProseMessage {
+  return message.type === 'thinking' ||
+    message.type === 'assistant_text' ||
+    message.type === 'user_text'
+}
+
+function sameRestoredProse(live: CoalescibleProseMessage, restored: UIMessage): boolean {
+  if (restored.type !== live.type) return false
+  // Live thinking concatenates consecutive streamed blocks while history joins
+  // them with blank lines, so only the non-whitespace text identifies it.
+  if (live.type === 'thinking') {
+    return live.content.replace(/\s+/g, '') === restored.content.replace(/\s+/g, '')
+  }
+  return live.content.trim() === restored.content.trim()
+}
+
+/**
+ * Thinking has no durable identity, and live text only carries a transcript id
+ * once an unchanged cache was hydrated. Without this pass a cold merge keeps
+ * the live copy beside its durable copy (issue #1476). A live row is the same
+ * output only when both lists put it in the same gap between shared rows and
+ * the same number of user turns away from that shared row; equal prose with no
+ * shared anchor may still be a genuine newer reply and stays separate.
+ */
+function coalesceAnchoredLiveProse(
+  merged: UIMessage[],
+  liveIndexes: number[],
+  restoredCount: number,
+): void {
+  const claimed = new Set(liveIndexes.filter((index) => index < restoredCount))
+  const countUserRows = (rows: UIMessage[]) =>
+    rows.reduce((count, row) => count + (row.type === 'user_text' ? 1 : 0), 0)
+  const liveRowsBetween = (from: number, to: number) =>
+    liveIndexes.slice(from, to).map((index) => merged[index]!)
+
+  let previousAnchorOffset = -1
+  for (let offset = 0; offset < liveIndexes.length; offset++) {
+    const index = liveIndexes[offset]!
+    if (index < restoredCount) {
+      previousAnchorOffset = offset
+      continue
+    }
+    const liveMessage = merged[index]!
+    if (!isCoalescibleProse(liveMessage)) continue
+
+    let nextAnchorOffset = offset + 1
+    while (
+      nextAnchorOffset < liveIndexes.length &&
+      liveIndexes[nextAnchorOffset]! >= restoredCount
+    ) nextAnchorOffset++
+    const hasNextAnchor = nextAnchorOffset < liveIndexes.length
+    if (previousAnchorOffset < 0 && !hasNextAnchor) continue
+
+    const lowerBound = previousAnchorOffset < 0 ? -1 : liveIndexes[previousAnchorOffset]!
+    const upperBound = hasNextAnchor ? liveIndexes[nextAnchorOffset]! : restoredCount
+    if (upperBound <= lowerBound) continue
+
+    // Count user turns from the preceding shared row when there is one,
+    // otherwise back from the following shared row.
+    const liveTurnDistance = previousAnchorOffset >= 0
+      ? countUserRows(liveRowsBetween(previousAnchorOffset + 1, offset))
+      : countUserRows(liveRowsBetween(offset + 1, nextAnchorOffset))
+    let matchedIndex: number | undefined
+    for (let candidate = lowerBound + 1; candidate < upperBound; candidate++) {
+      if (claimed.has(candidate) || !sameRestoredProse(liveMessage, merged[candidate]!)) continue
+      const restoredTurnDistance = previousAnchorOffset >= 0
+        ? countUserRows(merged.slice(lowerBound + 1, candidate))
+        : countUserRows(merged.slice(candidate + 1, upperBound))
+      if (restoredTurnDistance !== liveTurnDistance) continue
+      matchedIndex = candidate
+      break
+    }
+    if (matchedIndex === undefined) continue
+
+    claimed.add(matchedIndex)
+    liveIndexes[offset] = matchedIndex
+    previousAnchorOffset = offset
+  }
+}
+
 function mergeColdRestoredHistoryIntoLiveMessages(
   restoredMessages: UIMessage[],
   liveMessages: UIMessage[],
@@ -1819,6 +2074,7 @@ function mergeColdRestoredHistoryIntoLiveMessages(
   // with stable identities. Equal id-less prose may be a genuine newer turn,
   // so a temporary duplicate is safer than dropping user-visible output.
   const merged = [...restoredMessages]
+  const liveIndexes: number[] = []
   const messageIndexesByIdentity = new Map<string, number | null>()
   const recordIdentity = (identity: string, index: number) => {
     if (!messageIndexesByIdentity.has(identity)) {
@@ -1852,12 +2108,14 @@ function mergeColdRestoredHistoryIntoLiveMessages(
 
     if (matchedIndex === undefined) {
       const appendedIndex = merged.push(liveMessage) - 1
+      liveIndexes.push(appendedIndex)
       for (const identity of identities) {
         recordIdentity(identity, appendedIndex)
       }
       continue
     }
 
+    liveIndexes.push(matchedIndex)
     const overlaidMessage = overlayLiveHistoryMessage(
       merged[matchedIndex]!,
       liveMessage,
@@ -1873,7 +2131,47 @@ function mergeColdRestoredHistoryIntoLiveMessages(
     }
   }
 
-  return merged
+  const restoredCount = restoredMessages.length
+  coalesceAnchoredLiveProse(merged, liveIndexes, restoredCount)
+
+  // A bounded REST page is only a suffix of the transcript. Unmatched live
+  // rows can be an older cached prefix, not just new output. Place them by
+  // shared identities while leaving the durable page's order untouched.
+  const earliestTimestamp = restoredMessages.reduce((earliest, message) =>
+    Number.isFinite(message.timestamp) ? Math.min(earliest, message.timestamp) : earliest, Infinity)
+  const olderPrefix = new Set<number>()
+  for (const index of liveIndexes) {
+    const timestamp = merged[index]!.timestamp
+    if (index < restoredCount || !Number.isFinite(earliestTimestamp) ||
+      !Number.isFinite(timestamp) || timestamp >= earliestTimestamp) break
+    olderPrefix.add(index)
+  }
+  const beforeRows = new Map<number, UIMessage[]>()
+  const placed = new Set<number>()
+  let nextAnchor = restoredCount
+  for (let offset = liveIndexes.length - 1; offset >= 0; offset--) {
+    const index = liveIndexes[offset]!
+    if (index < restoredCount) {
+      nextAnchor = Math.min(nextAnchor, index)
+      continue
+    }
+    if (placed.has(index)) continue
+    placed.add(index)
+    const message = merged[index]!
+    // Only a disconnected leading prefix can use timestamps as a fallback.
+    // Shared anchors take precedence over clocks, and a later cache row must
+    // never jump ahead of an earlier one because its clock moved backwards.
+    const before = nextAnchor === restoredCount && olderPrefix.has(index) ? 0 : nextAnchor
+    const bucket = beforeRows.get(before) ?? []
+    bucket.push(message)
+    beforeRows.set(before, bucket)
+  }
+  const ordered: UIMessage[] = []
+  for (let index = 0; index <= restoredCount; index++) {
+    ordered.push(...(beforeRows.get(index)?.reverse() ?? []))
+    if (index < restoredCount) ordered.push(merged[index]!)
+  }
+  return collapseDuplicateStoppedStatuses(ordered)
 }
 
 function needsTranscriptIdHydrationRetry(session: PerSessionState | undefined): boolean {
@@ -1921,6 +2219,27 @@ function refreshCompletedTranscriptHistory(
       void get().loadHistory(sessionId)
     }, 750)
   })
+}
+
+const collaborationHistoryRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const refreshCollaborationSessionList = createAsyncRefreshCoalescer(
+  () => useSessionStore.getState().fetchSessions(),
+)
+
+/** Debounced idle-only transcript refetch for collaboration deliveries. */
+function scheduleCollaborationHistoryRefresh(sessionId: string): void {
+  if (collaborationHistoryRefreshTimers.has(sessionId)) return
+  collaborationHistoryRefreshTimers.set(sessionId, setTimeout(() => {
+    collaborationHistoryRefreshTimers.delete(sessionId)
+    const store = useChatStore.getState()
+    const session = store.sessions[sessionId]
+    if (!session || session.chatState !== 'idle') return
+    if (session.historyBootstrapDisabled === true || session.awaitingReconnectSync === true) return
+    void store.reloadHistory(sessionId, {
+      messages: session.messages,
+      backgroundAgentTasks: session.backgroundAgentTasks,
+    })
+  }, 1200))
 }
 
 function reconcileCompletedTranscriptHistory(
@@ -2131,19 +2450,50 @@ function sessionOwnedActivityToolUseIds(session: PerSessionState | undefined): S
   return ids
 }
 
+/**
+ * A parse failure on a 200 has no status to show, and its raw text
+ * ("Unexpected end of JSON input") says nothing a reader can act on. Say what
+ * actually happened instead.
+ */
+function describeHistoryLoadError(error: unknown): string {
+  if (error instanceof ApiResponseParseError) {
+    return error.tooLarge ? t('session.historyTooLarge') : t('session.historyLoadFailed')
+  }
+  return error instanceof Error ? error.message : String(error)
+}
+
 async function fetchAndMapSessionHistory(
   sessionId: string,
   existingOwnedToolUseIds = new Set<string>(),
+  signal?: AbortSignal,
 ) {
-  const { messages, taskNotifications } = await sessionsApi.getMessages(sessionId)
-  const uiMessages = mapHistoryMessagesToUiMessages(messages)
+  const response = await sessionsApi.getFullHistory(sessionId, { signal })
+  const { page } = response
+  const historyComplete = !page || page.historyComplete
+  const messages = historyComplete ? response.messages : []
+  const taskNotifications = historyComplete ? response.taskNotifications : []
+  const uiMessages = mapHistoryMessagesToUiMessages(response.messages)
   // Session history intentionally joins child tool activity back into the
   // parent transcript for the conversation timeline. Activity ownership is
   // narrower: restoring from that joined stream would put a child's shell
   // jobs and notifications into the parent rail after every reload.
   const rootRunMessages = messages.filter((message) => !message.parentToolUseId)
   const rootToolUseIds = transcriptToolUseIds(rootRunMessages)
-  const rootRunNotifications = (taskNotifications ?? []).filter(
+  const rootShellTasks = reconstructBackgroundShellTasks(rootRunMessages)
+  const rootRunNotifications = (taskNotifications ?? []).map((notification) => {
+    // After a server restart, a late Stop can only persist the task ID as its
+    // tool anchor. Recover the real anchor from this root run's Bash result so
+    // the terminal survives cold history loading and links to the right tool.
+    const rootShellTask = rootShellTasks[notification.taskId]
+    if (
+      !notification.ownerAgentId &&
+      notification.toolUseId === notification.taskId &&
+      rootShellTask?.toolUseId
+    ) {
+      return { ...notification, toolUseId: rootShellTask.toolUseId }
+    }
+    return notification
+  }).filter(
     (notification) => (
       !notification.ownerAgentId && (
         // workflow_run_id predates owner_agent_id. Keep restoring those
@@ -2160,9 +2510,10 @@ async function fetchAndMapSessionHistory(
     rootRunMessages,
     rootRunNotifications,
   )
-  const restoredGoalState = deriveActiveGoalStateFromMessages(uiMessages)
+  const restoredGoalState = deriveActiveGoalStateFromMessages(historyComplete ? uiMessages : [])
   return {
-    rawMessages: messages,
+    page,
+    historyComplete,
     uiMessages,
     activeGoal: restoredGoalState.activeGoal,
     hasRestoredGoalState: restoredGoalState.hasStateEvidence,
@@ -2174,7 +2525,63 @@ async function fetchAndMapSessionHistory(
   }
 }
 
+function recoveryMatchesHistorySource(pageVersion: string, recoveryVersion: string): boolean {
+  if (pageVersion === recoveryVersion) return true
+  const page = pageVersion.split(':')
+  const recovery = recoveryVersion.split(':')
+  // A newer append-only snapshot can restore an older page. Equal-size
+  // rewrites and inode replacements must never restore stale session state.
+  return page.length === 4 && recovery.length === 4 && page[0] === recovery[0] && page[1] === recovery[1]
+    && Number.isFinite(Number(page[2])) && Number(recovery[2]) > Number(page[2])
+}
+
+async function recoverSessionHistory(sessionId: string, sourceVersion: string): Promise<void> {
+  historyRecoveryControllers.get(sessionId)?.abort()
+  const controller = new AbortController()
+  historyRecoveryControllers.set(sessionId, controller)
+  const lifecycle = currentHistoryLifecycle(sessionId)
+  const baseline = useChatStore.getState().sessions[sessionId]
+  if (!baseline) return
+  const taskBaseline = useCLITaskStore.getState()
+  useChatStore.getState().applyBoundedUpdate((state) => ({ sessions: updateSessionIn(state.sessions, sessionId, () => ({ historyRecoveryStatus: 'loading' })) }))
+  try {
+    const recovery = await sessionsApi.getHistoryRecovery(sessionId, { signal: controller.signal, timeout: 120_000 })
+    if (controller.signal.aborted || !isCurrentHistoryLifecycle(sessionId, lifecycle)) return
+    if (!recoveryMatchesHistorySource(sourceVersion, recovery.sourceVersion)) {
+      useChatStore.getState().applyBoundedUpdate((state) => ({ sessions: updateSessionIn(state.sessions, sessionId, () => ({ historyRecoveryStatus: 'incomplete' })) }))
+      return
+    }
+    const complete = recovery.completeness ?? { goal: recovery.status === 'ready', todos: recovery.status === 'ready', activity: recovery.status === 'ready', usage: recovery.status === 'ready' }
+    const rootMessages = recovery.messages.filter((message) => !message.parentToolUseId)
+    const goal = deriveActiveGoalStateFromMessages(mapHistoryMessagesToUiMessages(rootMessages))
+    const activity = reconstructRunActivityFromTranscript(rootMessages, (recovery.taskNotifications ?? []).filter((item) => !item.ownerAgentId))
+    useChatStore.getState().applyBoundedUpdate((state) => ({ sessions: updateSessionIn(state.sessions, sessionId, (current) => ({
+      historyRecoveryStatus: recovery.status,
+      activeGoal: complete.goal && current.activeGoalRevision === baseline.activeGoalRevision ? goal.activeGoal : current.activeGoal,
+      tokenUsage: complete.usage && current.tokenUsage === baseline.tokenUsage ? recovery.tokenUsage ?? current.tokenUsage : current.tokenUsage,
+      backgroundAgentTasks: complete.activity && current.backgroundAgentTasks === baseline.backgroundAgentTasks
+        ? mergeBackgroundAgentTaskRecords(current.backgroundAgentTasks ?? {}, activity.backgroundAgentTasks)
+        : current.backgroundAgentTasks,
+      agentTaskNotifications: complete.activity && current.agentTaskNotifications === baseline.agentTaskNotifications
+        ? mergeAgentTaskNotificationRecords(current.agentTaskNotifications, activity.agentTaskNotifications, current.backgroundAgentTasks ?? {})
+        : current.agentTaskNotifications,
+    })) }))
+    const taskCurrent = useCLITaskStore.getState()
+    if (complete.todos && taskCurrent.sessionId === taskBaseline.sessionId && taskCurrent.tasks === taskBaseline.tasks) {
+      taskCurrent.setTasksFromTodos(extractLastTodoWriteFromHistory(rootMessages) ?? [], sessionId)
+      if (hasUserMessagesAfterTaskCompletion(rootMessages)) taskCurrent.markCompletedAndDismissed(sessionId)
+    }
+  } catch {
+    if (!controller.signal.aborted && isCurrentHistoryLifecycle(sessionId, lifecycle)) {
+      useChatStore.getState().applyBoundedUpdate((state) => ({ sessions: updateSessionIn(state.sessions, sessionId, () => ({ historyRecoveryStatus: 'error' })) }))
+    }
+  } finally {
+    if (historyRecoveryControllers.get(sessionId) === controller) historyRecoveryControllers.delete(sessionId)
+  }
+}
+
 type HistoryLoadInFlight = {
+  controller: AbortController
   lifecycleGeneration: number
   promise: Promise<void>
 }
@@ -2205,6 +2612,24 @@ type TerminalReconnectHistoryBoundary = {
 }
 
 const historyLoadsInFlight = new Map<string, HistoryLoadInFlight>()
+const historyRecoveryControllers = new Map<string, AbortController>()
+const historyPageControllers = new Map<string, AbortController>()
+// Rows produced by the most recent durable history load, per session. Idle-tab
+// eviction only drops a transcript whose every row is still one of these
+// objects; anything else may be live state REST has not caught up with yet.
+const durableHistoryRows = new Map<string, WeakSet<UIMessage>>()
+/** Test-only: register fixture rows as durable so eviction can exercise them. */
+function markHistoryRowsDurable(sessionId: string, rows: UIMessage[]) {
+  durableHistoryRows.set(sessionId, new WeakSet(rows))
+}
+// Older-than-budget history is loaded on explicit request only. The timeline
+// mounts one array, so every page is prepended to `session.messages` directly.
+async function fetchOlderHistoryPage(sessionId: string, cursor: string, signal: AbortSignal): Promise<{ messages: UIMessage[]; page: SessionHistoryPage['page'] }> {
+  const response = await sessionsApi.getHistoryPage(sessionId, { cursor }, { signal })
+  return { messages: mapHistoryMessagesToUiMessages(response.messages), page: response.page }
+}
+
+const historyReloadControllers = new Map<string, AbortController>()
 const historyReloadGenerations = new Map<string, number>()
 const historyReloadCompletionGenerations = new Map<string, number>()
 const historyLifecycleGenerations = new Map<string, number>()
@@ -2220,7 +2645,14 @@ function currentHistoryLifecycle(sessionId: string): number {
 function advanceHistoryLifecycle(sessionId: string): number {
   const nextGeneration = currentHistoryLifecycle(sessionId) + 1
   historyLifecycleGenerations.set(sessionId, nextGeneration)
+  historyLoadsInFlight.get(sessionId)?.controller.abort()
   historyLoadsInFlight.delete(sessionId)
+  historyReloadControllers.get(sessionId)?.abort()
+  historyReloadControllers.delete(sessionId)
+  historyRecoveryControllers.get(sessionId)?.abort()
+  historyRecoveryControllers.delete(sessionId)
+  historyPageControllers.get(sessionId)?.abort()
+  historyPageControllers.delete(sessionId)
   terminalReconnectHistoryBoundaries.delete(sessionId)
   return nextGeneration
 }
@@ -2562,17 +2994,171 @@ function activeGoalAfterHistoryLoad(
   return session.activeGoal ?? null
 }
 
+async function loadOlderHistoryPage(
+  sessionId: string,
+  get: () => ChatStore,
+  set: (update: (state: ChatStore) => Partial<ChatStore>) => void,
+) {
+  const session = get().sessions[sessionId]
+  const cursor = session?.historyPage?.nextCursor
+  if (!session || !cursor || session.historyPageLoading) return
+  const lifecycle = currentHistoryLifecycle(sessionId)
+  const controller = new AbortController()
+  historyPageControllers.get(sessionId)?.abort()
+  historyPageControllers.set(sessionId, controller)
+  set(state => ({ sessions: updateSessionIn(state.sessions, sessionId, () => ({ historyPageLoading: true, historyError: null })) }))
+  try {
+    const result = await fetchOlderHistoryPage(sessionId, cursor, controller.signal)
+    if (controller.signal.aborted || !isCurrentHistoryLifecycle(sessionId, lifecycle)) return
+    set(state => ({ sessions: updateSessionIn(state.sessions, sessionId, current => {
+      // Prepend into the single mounted array. Rows already present (a live
+      // message that has since been persisted) keep their existing object.
+      const known = new Set(current.messages.flatMap(strongHistoryMessageIdentities))
+      const older = result.messages.filter(message => !strongHistoryMessageIdentities(message).some(identity => known.has(identity)))
+      const messages = older.length ? [...older, ...current.messages] : current.messages
+      const page = result.page && current.historyPage
+        ? { ...current.historyPage, nextCursor: result.page.nextCursor, hasMore: result.page.hasMore,
+            historyComplete: result.page.historyComplete && current.historyPage.previousCursor == null,
+            omittedOversizedEntries: (current.historyPage.omittedOversizedEntries ?? 0) + (result.page.omittedOversizedEntries ?? 0) }
+        : current.historyPage
+      return {
+        messages,
+        historyPage: page,
+        historyWindowed: page ? !page.historyComplete : false,
+        ...(older.length && current.streamAttemptStartIndex !== undefined
+          ? { streamAttemptStartIndex: current.streamAttemptStartIndex + older.length } : {}),
+      }
+    }) }))
+  } catch (error) {
+    if (controller.signal.aborted || !isCurrentHistoryLifecycle(sessionId, lifecycle)) return
+    set(state => ({ sessions: updateSessionIn(state.sessions, sessionId, () => ({ historyError: describeHistoryLoadError(error) })) }))
+  } finally {
+    if (historyPageControllers.get(sessionId) === controller) {
+      historyPageControllers.delete(sessionId)
+      set(state => ({ sessions: updateSessionIn(state.sessions, sessionId, () => ({ historyPageLoading: false })) }))
+    }
+  }
+}
+
 function shouldPrewarmSession(sessionId: string): boolean {
   const knownSession = useSessionStore.getState().sessions.find((session) => session.id === sessionId)
   return knownSession?.messageCount === 0
 }
 
-export const useChatStore = create<ChatStore>((set, get) => ({
+export const useChatStore = create<ChatStore>((setState, get) => {
+  let lastViewedSessionId: string | null = null
+  useTabStore.subscribe((tabState, previousTabState) => {
+    if (tabState.activeTabId === previousTabState.activeTabId) return
+    const previousTab = previousTabState.tabs.find(tab => tab.sessionId === previousTabState.activeTabId)
+    if (previousTab?.type === 'session') lastViewedSessionId = previousTab.sessionId
+  })
+  const set = (update: Partial<ChatStore> | ((state: ChatStore) => Partial<ChatStore>)) => {
+    setState((previous) => {
+      const patch = typeof update === 'function' ? update(previous) : update
+      if (patch === previous || !patch.sessions) return patch
+      let sessions = patch.sessions
+      const sessionCount = Math.max(1, Object.keys(sessions).length)
+      const budget = Math.min(2 * 1024 * 1024, Math.floor(16 * 1024 * 1024 / sessionCount))
+      const terminalLimit = Math.min(CHAT_TERMINAL_ACTIVITY_MAX_PER_SESSION, Math.floor(CHAT_TERMINAL_ACTIVITY_MAX_TOTAL / (2 * sessionCount)))
+      for (const [id, session] of Object.entries(sessions)) {
+        // Only activity projections are trimmed here. The transcript is one
+        // array the timeline mounts whole; rows are never evicted from under a
+        // visible tab — that eviction is what produced the scroll jumps.
+        const activityBudget = Math.floor(budget / 8)
+        const tasks = boundActivityText(session.backgroundAgentTasks, activityBudget, terminalLimit)
+        const notifications = boundActivityText(session.agentTaskNotifications, activityBudget, terminalLimit)!
+        if (tasks === session.backgroundAgentTasks && notifications === session.agentTaskNotifications) continue
+        if (sessions === patch.sessions) sessions = { ...sessions }
+        sessions[id] = { ...session, backgroundAgentTasks: tasks, agentTaskNotifications: notifications }
+      }
+      // Bound the aggregate across tabs. Evict oldest-inserted idle caches;
+      // re-entry uses the ordinary cold history path on the existing
+      // connection and preserves runtime state.
+      const tabState = useTabStore.getState()
+      const activeTab = tabState.tabs.find(tab => tab.sessionId === tabState.activeTabId)
+      const activeIds = new Set([tabState.activeTabId, activeTab?.sourceSessionId, activeTab?.workbenchSessionId, activeTab?.teamLeadSessionId])
+      // Keep the chat the user just left warm while a non-chat page is open.
+      // Other idle tabs remain eligible, and closing this tab releases it.
+      if (activeTab?.type !== 'session' && tabState.tabs.some(tab => tab.type === 'session' && tab.sessionId === lastViewedSessionId)) {
+        activeIds.add(lastViewedSessionId)
+      }
+      const cacheSizes = new Map(Object.entries(sessions).map(([id, session]) => [id, historyCacheBytes(session)]))
+      let retainedBytes = [...cacheSizes.values()].reduce((total, bytes) => total + bytes, 0)
+      if (retainedBytes > CHAT_HISTORY_CACHE_BYTES) {
+        for (const [id, session] of Object.entries(sessions)) {
+          if (retainedBytes <= CHAT_HISTORY_CACHE_BYTES) break
+          if (activeIds.has(id) || session.chatState !== 'idle' || session.historyHydrated !== true || session.historyStatus !== 'ready' ||
+            session.historyBootstrapDisabled || session.historyPageLoading || session.historyRecoveryStatus === 'loading' ||
+            session.awaitingReconnectSync || session.preHydrationSocketGapPending || session.isPreparingTurn ||
+            session.streamingText || session.streamingToolInput || session.activeToolUseId || session.activeThinkingId ||
+            session.pendingPermission || session.pendingComputerUsePermission ||
+            Object.keys(session.pendingPermissions ?? {}).length || Object.keys(session.pendingComputerUsePermissions ?? {}).length ||
+            session.queuedUserMessages?.length ||
+            Object.values(session.backgroundAgentTasks ?? {}).some(task => task.status === 'running')) continue
+          const prior = previous.sessions[id]
+          if ((historyLoadsInFlight.has(id) || historyReloadControllers.has(id)) && session.messages === prior?.messages) continue
+          // historyHydrated can describe an earlier turn. message_complete
+          // marks idle before REST has caught up, so only evict rows that are
+          // still the exact durable objects the last history load produced.
+          const durable = durableHistoryRows.get(id)
+          if (!durable || session.messages.some(message => !durable.has(message))) continue
+          if (!cacheSizes.get(id)) continue
+          if (sessions === patch.sessions) sessions = { ...sessions }
+          sessions[id] = {
+            ...session,
+            messages: [], historyPage: undefined,
+            historyHydrated: false, historyStatus: 'idle', historyError: null,
+            historyWindowed: false,
+          }
+          durableHistoryRows.delete(id)
+          retainedBytes -= cacheSizes.get(id)!
+        }
+      }
+      return sessions === patch.sessions ? patch : { ...patch, sessions }
+    })
+  }
+  return ({
+  applyBoundedUpdate: set,
+  markHistoryRowsDurable,
   sessions: {},
+  askUserQuestionDrafts: {},
+
+  setAskUserQuestionDraft: (sessionId, toolUseId, draft) => {
+    set((state) => {
+      const forSession = { ...(state.askUserQuestionDrafts[sessionId] ?? {}) }
+      // The card writes on every mount, so an unfinished card must not leave an
+      // entry behind for every question the user never touched.
+      const isEmpty = Object.keys(draft.selections).length === 0 &&
+        Object.keys(draft.freeTexts).length === 0 &&
+        !draft.sentAsMessage &&
+        !draft.handedOff
+      if (isEmpty) {
+        delete forSession[toolUseId]
+      } else {
+        forSession[toolUseId] = draft
+      }
+      return {
+        askUserQuestionDrafts: { ...state.askUserQuestionDrafts, [sessionId]: forSession },
+      }
+    })
+  },
+
+  clearAskUserQuestionDraft: (sessionId, toolUseId) => {
+    set((state) => {
+      const forSession = state.askUserQuestionDrafts[sessionId]
+      if (!forSession || !(toolUseId in forSession)) return {}
+      const next = { ...forSession }
+      delete next[toolUseId]
+      return {
+        askUserQuestionDrafts: { ...state.askUserQuestionDrafts, [sessionId]: next },
+      }
+    })
+  },
 
   getSession: (sessionId) => get().sessions[sessionId] ?? createDefaultSessionState(),
 
   connectToSession: (sessionId, options) => {
+    if (isSideChatSession(sessionId)) options = { ...options, minimalBootstrap: true }
     if (!options?.minimalBootstrap) {
       void useCLITaskStore.getState().fetchSessionTasks(sessionId)
     }
@@ -2620,12 +3206,14 @@ export const useChatStore = create<ChatStore>((set, get) => ({
           // A new connection lifecycle may have durable transcript rows that
           // were persisted while this renderer was offline. Keep the visible
           // cache, but require one lossless durable backfill for this lifecycle.
-          historyHydrated: false,
+          historyHydrated: isSideChatSession(sessionId),
+          ...(isSideChatSession(sessionId) ? { historyStatus: 'ready' as const } : {}),
           awaitingReconnectSync: false,
           preHydrationSocketGapPending: false,
           historyBootstrapDisabled: options?.minimalBootstrap === true,
           activeGoal: existing?.activeGoal ?? null,
           composerDraft: existing?.composerDraft ?? null,
+          composerPrefill: existing?.composerPrefill ?? null,
           repositoryLaunchDraft: existing?.repositoryLaunchDraft ?? null,
           queuedUserMessages: existing?.queuedUserMessages ?? [],
           backgroundAgentTasks: existing?.backgroundAgentTasks ?? {},
@@ -2795,8 +3383,8 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       wsManager.send(sessionId, { type: 'prewarm_session' })
     }
 
-    if (!options?.minimalBootstrap) {
-      get().loadHistory(sessionId)
+    if (!options?.minimalBootstrap || isSideChatSession(sessionId)) {
+      if (!options?.minimalBootstrap) get().loadHistory(sessionId)
       sessionsApi.getSlashCommands(sessionId)
         .then(({ commands }) => {
           if (get().sessions[sessionId]) {
@@ -2811,7 +3399,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     }
   },
 
-  disconnectSession: (sessionId) => {
+  disconnectSession: (sessionId, options) => {
     const session = get().sessions[sessionId]
     if (session?.elapsedTimer) clearInterval(session.elapsedTimer)
     if (pendingDeltaBySession.has(sessionId)) {
@@ -2823,9 +3411,21 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     clearPendingToolParentUseIds(sessionId)
     advanceHistoryLifecycle(sessionId)
     wsManager.disconnect(sessionId)
+    if (options?.keepTranscript) {
+      // connectToSession reopens a disconnected session on top of this cache.
+      set((s) => ({
+        sessions: updateSessionIn(s.sessions, sessionId, () => ({
+          connectionState: 'disconnected',
+          connectionSnapshotReady: false,
+          elapsedTimer: null,
+        })),
+      }))
+      return
+    }
     set((s) => {
       const { [sessionId]: _, ...rest } = s.sessions
-      return { sessions: rest }
+      const { [sessionId]: _drafts, ...remainingDrafts } = s.askUserQuestionDrafts
+      return { sessions: rest, askUserQuestionDrafts: remainingDrafts }
     })
   },
 
@@ -2859,6 +3459,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
             hunkId: a.hunkId,
             note: a.note,
             quote: a.quote,
+            referenceKind: a.referenceKind,
             selectionNumber: a.selectionNumber,
           }))
         : undefined
@@ -2878,6 +3479,9 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       updateOptimisticSessionTitle(sessionId, userFacingContent || content.trim())
     }
 
+    // An explicit send returns to the live conversation; background events do not.
+    historyPageControllers.get(sessionId)?.abort()
+    historyPageControllers.delete(sessionId)
     set((s) => {
       const session = s.sessions[sessionId] ?? createDefaultSessionState()
       const bufferedDelta = consumePendingDelta(sessionId)
@@ -2898,11 +3502,12 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       newMessages.push({
         id: nextId(),
         type: 'user_text',
+        ...(options?.sessionReferences?.length ? { sessionReferences: options.sessionReferences } : {}),
         content: userFacingContent,
         ...(userFacingContent !== modelFacingContent ? { modelContent: modelFacingContent } : {}),
         attachments: isDirectAgentSession ? undefined : uiAttachments,
         timestamp: now,
-        ...(isDirectAgentSession ? { pending: true } : {}),
+        ...(isDirectAgentSession ? { pending: true } : { awaitingReplay: true }),
       })
 
       if (!isDirectAgentSession && session.elapsedTimer) clearInterval(session.elapsedTimer)
@@ -2919,11 +3524,11 @@ export const useChatStore = create<ChatStore>((set, get) => ({
           [sessionId]: {
             ...session,
             messages: newMessages,
+            historyPageLoading: false,
             chatState: 'thinking',
             isPreparingTurn: false,
             historyMutationEpoch: (session.historyMutationEpoch ?? 0) + 1,
             elapsedSeconds: 0,
-            suppressNextTaskNotificationResponse: false,
             replaceHistoryOnCompletion: false,
             streamingText: '',
             streamingResponseChars: 0,
@@ -3000,19 +3605,23 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 
     const selection = useSessionRuntimeStore.getState().selections[sessionId]
     if (selection) {
-      const reconciled = reconcileProviderRuntimeSelection(selection)
+      const reconciled = reconcileProviderRuntimeSelection(sessionId, selection)
       if (reconciled !== selection) get().setSessionRuntime(sessionId, selection)
     } else {
       const providers = useProviderStore.getState()
-      const defaultSelection = resolveActiveProviderRuntimeSelection(
-        providers.activeId, null, providers.providers, undefined,
+      const settings = useSettingsStore.getState()
+      const configuredDefault = resolveActiveProviderRuntimeSelection(
+        providers.activeId, settings.activeProviderName, providers.providers, settings.currentModel?.id,
       )
-      if (defaultSelection) {
+      if (configuredDefault) {
+        const defaultSelection = reconcileProviderRuntimeSelection(sessionId, {
+          ...configuredDefault, effortLevel: settings.effortLevel,
+        })
         useSessionRuntimeStore.getState().setSelection(sessionId, defaultSelection)
         get().setSessionRuntime(sessionId, defaultSelection)
       }
     }
-    wsManager.send(sessionId, { type: 'user_message', content, attachments })
+    wsManager.send(sessionId, { type: 'user_message', content, attachments, ...(options?.sessionReferences?.length ? { sessionReferences: options.sessionReferences } : {}) })
   },
 
   respondToPermission: (sessionId, requestId, allowed, options) => {
@@ -3024,6 +3633,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       ...(options?.updatedInput ? { updatedInput: options.updatedInput } : {}),
       ...(options?.denyMessage ? { denyMessage: options.denyMessage } : {}),
       ...(options?.permissionUpdates?.length ? { permissionUpdates: options.permissionUpdates } : {}),
+      ...(options?.runtimeOverride ? { runtimeOverride: options.runtimeOverride } : {}),
     })
     set((s) => ({
       sessions: updateSessionIn(s.sessions, sessionId, (session) => {
@@ -3041,6 +3651,10 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         }
       }),
     }))
+  },
+
+  recordAskUserQuestionActivity: (sessionId, requestId) => {
+    wsManager.send(sessionId, { type: 'ask_user_question_activity', requestId })
   },
 
   respondToComputerUsePermission: (sessionId, requestId, response) => {
@@ -3071,7 +3685,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
   },
 
   setSessionRuntime: (sessionId, selection) => {
-    const reconciled = reconcileProviderRuntimeSelection(selection)
+    const reconciled = reconcileProviderRuntimeSelection(sessionId, selection)
     if (reconciled !== selection) {
       useSessionRuntimeStore.getState().setSelection(sessionId, reconciled)
     }
@@ -3109,12 +3723,21 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       const messagesWithFlushedText = pendingAssistantText.trim()
         ? appendAssistantTextMessage(session.messages, pendingAssistantText, Date.now())
         : session.messages
+      const stoppedMessages = pendingAssistantText.trim()
+        ? [...messagesWithFlushedText, {
+            id: nextId(),
+            type: 'system' as const,
+            content: t('chat.generationStopped'),
+            generationStopped: true,
+            timestamp: Date.now(),
+          }]
+        : messagesWithFlushedText
       return {
         sessions: {
           ...s.sessions,
           [sessionId]: {
             ...session,
-            messages: markPendingToolUseMessagesStopped(messagesWithFlushedText),
+            messages: markPendingToolUseMessagesStopped(stoppedMessages),
             chatState: 'idle',
             activeToolUseId: null,
             activeToolName: null,
@@ -3128,7 +3751,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
             pendingComputerUsePermissions: {},
             apiRetry: null,
             streamingFallback: null,
-            suppressNextTaskNotificationResponse: false,
             stoppingBackgroundTaskIds,
             stopAllSubagentsRequested: true,
             elapsedTimer: null,
@@ -3156,12 +3778,27 @@ export const useChatStore = create<ChatStore>((set, get) => ({
   },
 
   loadHistory: async (sessionId, options) => {
+    if (isSideChatSession(sessionId)) {
+      set((state) => ({ sessions: updateSessionIn(state.sessions, sessionId, () => ({ historyStatus: 'ready', historyHydrated: true })) }))
+      return
+    }
+    if (historyPageControllers.has(sessionId)) {
+      historyPageControllers.get(sessionId)?.abort()
+      historyPageControllers.delete(sessionId)
+      set((state) => ({ sessions: updateSessionIn(state.sessions, sessionId, () => ({ historyPageLoading: false })) }))
+    }
     const lifecycleGeneration = currentHistoryLifecycle(sessionId)
     const existingLoad = historyLoadsInFlight.get(sessionId)
     if (existingLoad?.lifecycleGeneration === lifecycleGeneration) {
       return existingLoad.promise
     }
-    if (existingLoad) historyLoadsInFlight.delete(sessionId)
+    if (existingLoad) {
+      existingLoad.controller.abort()
+      historyLoadsInFlight.delete(sessionId)
+    }
+    const controller = new AbortController()
+    historyRecoveryControllers.get(sessionId)?.abort()
+    historyRecoveryControllers.delete(sessionId)
 
     // Workflow runs are rebuilt from disk alongside the transcript. Without
     // this, reopening a session that ran a workflow showed no trace of it —
@@ -3247,6 +3884,8 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         })
         const {
           uiMessages,
+          page,
+          historyComplete,
           activeGoal,
           hasRestoredGoalState,
           restoredNotifications,
@@ -3257,7 +3896,9 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         } = await fetchAndMapSessionHistory(
           sessionId,
           sessionOwnedActivityToolUseIds(get().sessions[sessionId]),
+          controller.signal,
         )
+        durableHistoryRows.set(sessionId, new WeakSet(uiMessages))
         let historyApplied = false
         set((state) => {
           if (!isCurrentHistoryLifecycle(sessionId, lifecycleGeneration)) return state
@@ -3398,6 +4039,9 @@ export const useChatStore = create<ChatStore>((set, get) => ({
               )
               return {
                 historyStatus: 'ready',
+                historyPage: page,
+                historyWindowed: !historyComplete,
+                historyRecoveryStatus: historyComplete ? 'ready' : 'loading',
                 historyHydrated: true,
                 historyError: null,
                 ...(shouldBackfillColdHistory ? {
@@ -3412,7 +4056,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
                   requestedActiveGoalRevision,
                   activeGoal,
                   hasRestoredGoalState,
-                  discardBaselineMessages,
+                  discardBaselineMessages && historyComplete,
                 ),
                 agentTaskNotifications,
                 backgroundAgentTasks,
@@ -3483,6 +4127,9 @@ export const useChatStore = create<ChatStore>((set, get) => ({
             )
             return {
               historyStatus: 'ready',
+              historyPage: page,
+              historyWindowed: !historyComplete,
+              historyRecoveryStatus: historyComplete ? 'ready' : 'loading',
               historyHydrated: true,
               historyError: null,
               ...(shouldBackfillColdHistory ? {
@@ -3497,7 +4144,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
                 requestedActiveGoalRevision,
                 activeGoal,
                 hasRestoredGoalState,
-                discardBaselineMessages,
+                discardBaselineMessages && historyComplete,
               ),
               agentTaskNotifications,
               backgroundAgentTasks,
@@ -3511,6 +4158,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
           }) }
         })
         if (!historyApplied) return
+        if (!historyComplete && page) void recoverSessionHistory(sessionId, page.sourceVersion)
         if (
           terminalReconnectBoundary &&
           !terminalReconnectBoundary.preHydrationGap &&
@@ -3522,7 +4170,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         const taskStoreChangedWhileLoading =
           currentTaskStore.sessionId !== requestedTaskStoreSessionId ||
           currentTaskStore.tasks !== requestedTasks
-        if (!taskStoreChangedWhileLoading) {
+        if (historyComplete && !taskStoreChangedWhileLoading) {
           if (lastTodos && lastTodos.length > 0) {
             if (
               currentTaskStore.sessionId === sessionId &&
@@ -3581,7 +4229,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
           return {
             sessions: updateSessionIn(state.sessions, sessionId, () => ({
               historyStatus: 'error',
-              historyError: error instanceof Error ? error.message : String(error),
+              historyError: describeHistoryLoadError(error),
               ...pendingFailureUpdate,
             })),
           }
@@ -3597,14 +4245,31 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       }
     })()
 
-    historyLoadsInFlight.set(sessionId, { lifecycleGeneration, promise: load })
+    historyLoadsInFlight.set(sessionId, { lifecycleGeneration, promise: load, controller })
     return load
   },
 
-  reloadHistory: async (sessionId, guard) => {
+  loadOlderHistory: async (sessionId) => {
+    if (isSideChatSession(sessionId)) return
+    await loadOlderHistoryPage(sessionId, get, set)
+  },
+
+  reloadHistory: async (sessionId, guard, options) => {
+    const skipReload = () => {
+      if (options?.requireApplied) throw new Error('History reload was not applied')
+    }
+    if (isSideChatSession(sessionId)) return skipReload()
+    if (historyPageControllers.has(sessionId)) {
+      historyPageControllers.get(sessionId)?.abort()
+      historyPageControllers.delete(sessionId)
+      set((state) => ({ sessions: updateSessionIn(state.sessions, sessionId, () => ({ historyPageLoading: false })) }))
+    }
     const lifecycleGeneration = currentHistoryLifecycle(sessionId)
     const reloadGeneration = (historyReloadGenerations.get(sessionId) ?? 0) + 1
     historyReloadGenerations.set(sessionId, reloadGeneration)
+    historyReloadControllers.get(sessionId)?.abort()
+    const controller = new AbortController()
+    historyReloadControllers.set(sessionId, controller)
     try {
       const sessionAtReloadStart = get().sessions[sessionId]
       const requestedMutationEpoch = sessionAtReloadStart?.historyMutationEpoch ?? 0
@@ -3612,7 +4277,9 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       if (pendingLoad?.lifecycleGeneration === lifecycleGeneration) {
         await pendingLoad.promise
       }
-      if (!isCurrentHistoryLifecycle(sessionId, lifecycleGeneration)) return
+      if (!isCurrentHistoryLifecycle(sessionId, lifecycleGeneration) || controller.signal.aborted) return skipReload()
+      historyRecoveryControllers.get(sessionId)?.abort()
+      historyRecoveryControllers.delete(sessionId)
       // A reload can queue behind a cold load. Capture snapshot baselines only
       // after that load settles so its REST state is not mistaken for a live
       // mutation that should override the newer reload response.
@@ -3630,6 +4297,8 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       )
       const {
         uiMessages,
+        page,
+        historyComplete,
         activeGoal,
         restoredNotifications,
         restoredBackgroundTasks,
@@ -3639,12 +4308,17 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       } = await fetchAndMapSessionHistory(
         sessionId,
         sessionOwnedActivityToolUseIds(get().sessions[sessionId]),
+        controller.signal,
       )
+      // A partial reload merges existing rows. It cannot prove that a rewound
+      // turn disappeared, so strict callers must keep their draft for retry.
+      if (options?.requireApplied && !historyComplete) return skipReload()
+      durableHistoryRows.set(sessionId, new WeakSet(uiMessages))
 
       if (
         !isCurrentHistoryLifecycle(sessionId, lifecycleGeneration) ||
         historyReloadGenerations.get(sessionId) !== reloadGeneration
-      ) return
+      ) return skipReload()
 
       if (guard) {
         const current = get().sessions[sessionId]
@@ -3653,7 +4327,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
           current.chatState !== 'idle' ||
           (current.historyMutationEpoch ?? 0) !== requestedMutationEpoch
         ) {
-          return
+          return skipReload()
         }
       }
 
@@ -3678,7 +4352,19 @@ export const useChatStore = create<ChatStore>((set, get) => ({
           !requestedGoalEventIds.has(message.id))
         const tokenUsageChangedWhileLoading =
           session.tokenUsage !== requestedTokenUsage
-        const reloadedMessages = liveGoalEventsWhileLoading.length > 0
+        // A bounded read may omit oversized records (including tool calls).
+        // It cannot authoritatively delete rows already received over the live
+        // connection when a stopped turn is reconciled with its transcript.
+        const reloadedMessages = !historyComplete
+          ? mergeColdRestoredHistoryIntoLiveMessages(
+              uiMessages,
+              session.messages === sessionAtFetchStart?.messages
+                ? dropDuplicateTranscriptTextMessages(
+                    mergeRestoredTranscriptMessageIds(session.messages, uiMessages),
+                  )
+                : session.messages,
+            )
+          : liveGoalEventsWhileLoading.length > 0
           ? mergeColdRestoredHistoryIntoLiveMessages(
               uiMessages,
               liveGoalEventsWhileLoading,
@@ -3710,9 +4396,12 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         return {
           sessions: updateSessionIn(state.sessions, sessionId, () => ({
             historyStatus: 'ready',
+            historyPage: page,
+            historyWindowed: !historyComplete,
+            historyRecoveryStatus: historyComplete ? 'ready' : 'loading',
             historyHydrated: true,
             historyError: null,
-            activeGoal: activeGoalChangedWhileLoading
+            activeGoal: activeGoalChangedWhileLoading || !historyComplete
               ? session.activeGoal ?? null
               : activeGoal,
             agentTaskNotifications,
@@ -3741,7 +4430,8 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         }
       })
 
-      if (!historyApplied) return
+      if (!historyApplied) return skipReload()
+      if (!historyComplete && page) void recoverSessionHistory(sessionId, page.sourceVersion)
       const terminalReconnectBoundary = terminalReconnectHistoryBoundaries.get(sessionId)
       if (
         terminalReconnectBoundary?.lifecycleGeneration === lifecycleGeneration &&
@@ -3789,7 +4479,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       const taskStoreChangedWhileReloading =
         currentTaskStore.sessionId !== requestedTaskStoreSessionId ||
         currentTaskStore.tasks !== requestedTasks
-      if (!taskStoreChangedWhileReloading) {
+      if (historyComplete && !taskStoreChangedWhileReloading) {
         if (lastTodos && lastTodos.length > 0) {
           currentTaskStore.setTasksFromTodos(lastTodos, sessionId)
         } else {
@@ -3804,7 +4494,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
           requestedTasks,
         )
       }
-    } catch {
+    } catch (error) {
       // A stop failure can arrive before the task history that identifies it.
       // If that history request fails, surface the failure instead of leaving it
       // cached forever waiting for a reconciliation that may never happen.
@@ -3826,20 +4516,34 @@ export const useChatStore = create<ChatStore>((set, get) => ({
             )),
         }
       })
+      if (options?.requireApplied) throw error
+    } finally {
+      if (historyReloadControllers.get(sessionId) === controller) historyReloadControllers.delete(sessionId)
     }
   },
 
-  queueComposerPrefill: (sessionId, prefill) => {
-    set((state) => ({
-      sessions: updateSessionIn(state.sessions, sessionId, () => ({
-        composerPrefill: {
-          text: prefill.text,
-          attachments: prefill.attachments,
-          mode: prefill.mode,
-          nonce: Date.now(),
+  queueComposerPrefill: (sessionId, prefill, options) => {
+    set((state) => {
+      const session = state.sessions[sessionId] ?? (
+        options?.restoreMissingSession ? createDefaultSessionState() : undefined
+      )
+      if (!session) return state
+      return {
+        sessions: {
+          ...state.sessions,
+          [sessionId]: {
+            ...session,
+            composerPrefill: {
+              text: prefill.text,
+              attachments: prefill.attachments,
+              ...(prefill.sessionReferences ? { sessionReferences: prefill.sessionReferences } : {}),
+              mode: prefill.mode,
+              nonce: Date.now(),
+            },
+          },
         },
-      })),
-    }))
+      }
+    })
   },
 
   clearComposerPrefill: (sessionId, nonce) => {
@@ -3986,6 +4690,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         queuedMessage.content,
         queuedMessage.attachments,
         {
+          sessionReferences: queuedMessage.sessionReferences,
           displayContent: queuedMessage.displayContent,
           displayAttachments: queuedMessage.displayAttachments,
         },
@@ -4005,7 +4710,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
           queuedUserMessages: (currentSession.queuedUserMessages ?? [])
             .filter((message) => message.id !== messageId),
           ...(pendingText.trim() ? { streamingText: '' } : {}),
-          suppressNextTaskNotificationResponse: false,
           replaceHistoryOnCompletion: false,
         }
       }),
@@ -4015,6 +4719,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       type: 'user_message',
       content: queuedMessage.content,
       attachments: queuedMessage.attachments,
+      ...(queuedMessage.sessionReferences?.length ? { sessionReferences: queuedMessage.sessionReferences } : {}),
     })
   },
 
@@ -4039,7 +4744,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       preHydrationSocketGapPending: false,
       apiRetry: null,
       streamingFallback: null,
-      suppressNextTaskNotificationResponse: false,
       replaceHistoryOnCompletion: false,
       queuedUserMessages: [],
     })) }))
@@ -4076,6 +4780,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 
     switch (msg.type) {
       case 'connected':
+        void useTeamPlanStore.getState().refresh(sessionId)
         // Team lifecycle broadcasts are transition-only. A reconnect must
         // reconcile against the durable workbench so missed update/delete or
         // same-name recreate events cannot leave a live cache authoritative.
@@ -4316,6 +5021,9 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       }
 
       case 'status':
+        // A new attempt only starts once the previous one committed or was
+        // retried, so its task bar change is no longer undoable.
+        if (msg.attemptStart) taskBarBeforeAttemptBySession.delete(sessionId)
         update((session) => {
           const pendingText = `${session.streamingText}${consumePendingDelta(sessionId)}`
           const hasPendingStreamText =
@@ -4331,12 +5039,9 @@ export const useChatStore = create<ChatStore>((set, get) => ({
             nextMessages = appendAssistantTextMessage(nextMessages, pendingText, Date.now())
           }
           if (msg.state === 'compacting') {
-            nextMessages = appendOrUpdateTailCompactSummary(
+            nextMessages = upsertCompactingSummaryFromStatus(
               nextMessages,
-              {
-                title: 'Context compacted',
-                phase: 'compacting',
-              },
+              msg.compactProgress,
               Date.now(),
             )
           } else {
@@ -4376,13 +5081,25 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 
       case 'runtime_config_applied': {
         const selected = useSessionRuntimeStore.getState().selections[sessionId]
-        const matchesCurrentSelection = Boolean(selected) &&
-          (selected?.providerId ?? null) === msg.providerId &&
-          selected?.modelId === msg.modelId &&
-          selected?.effortLevel === msg.effortLevel
-        if (matchesCurrentSelection) {
+        const matchesSelection = (runtime: { providerId: string | null; modelId: string; effortLevel?: string; openAIFastMode?: boolean }) =>
+          Boolean(selected) && selected?.providerId === runtime.providerId &&
+          selected?.modelId === runtime.modelId && selected?.effortLevel === runtime.effortLevel &&
+          (selected?.openAIFastMode ?? false) === (runtime.openAIFastMode ?? false)
+        const matchesCurrentSelection = matchesSelection(msg)
+        const correctsCurrentSelection = msg.requestedConfig && matchesSelection(msg.requestedConfig)
+        if (matchesCurrentSelection || correctsCurrentSelection) {
+          if (correctsCurrentSelection && !matchesCurrentSelection) {
+            useSessionRuntimeStore.getState().setSelection(sessionId, {
+              providerId: msg.providerId, modelId: msg.modelId,
+              ...(msg.effortLevel && isModelReasoningEffort(msg.effortLevel) ? { effortLevel: msg.effortLevel } : {}),
+              ...(msg.providerId === OPENAI_OFFICIAL_PROVIDER_ID && msg.openAIFastMode !== undefined
+                ? { openAIFastMode: msg.openAIFastMode } : {}),
+            })
+          }
+          useSessionRuntimeStore.getState().settleSelection(sessionId)
           update((session) => ({
             runtimeConfigReadyCount: (session.runtimeConfigReadyCount ?? 0) + 1,
+            messages: session.messages.filter((message) => message.type !== 'error' || message.code !== 'RUNTIME_CONFIG_INVALID'),
           }))
         }
         break
@@ -4395,6 +5112,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         // 选择器拿到无法渲染的值。
         const KNOWN_MODES: PermissionMode[] = ['default', 'acceptEdits', 'auto', 'plan', 'bypassPermissions', 'dontAsk']
         if (KNOWN_MODES.includes(msg.mode)) {
+          update(() => ({ permissionMode: msg.mode }))
           useSessionStore.getState().updateSessionPermissionMode(sessionId, msg.mode)
         }
         break
@@ -4403,18 +5121,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       case 'content_start': {
         const session = get().sessions[sessionId]
         if (!session) break
-        if (session.suppressNextTaskNotificationResponse && msg.blockType === 'text') {
-          consumePendingDelta(sessionId)
-          update(() => ({
-            streamingText: '',
-            activeThinkingId: null,
-            statusVerb: '',
-          }))
-          break
-        }
-        if (session.suppressNextTaskNotificationResponse) {
-          update(() => ({ suppressNextTaskNotificationResponse: false }))
-        }
         // The server keeps a stopped-turn fence until it attributes a replay
         // (or a pure local command's first output) to the replacement turn.
         // Mirror that boundary instead of clearing the SubAgent stop latch on
@@ -4497,6 +5203,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 
       case 'streaming_fallback': {
         if (msg.cause === 'stream_retry') {
+          const taskBarBeforeAttempt = taskBarBeforeAttemptBySession.get(sessionId)
           consumePendingDelta(sessionId)
           clearPendingToolInputDelta(sessionId)
           clearPendingTaskToolUseIds(sessionId)
@@ -4509,12 +5216,22 @@ export const useChatStore = create<ChatStore>((set, get) => ({
                 session.messages.length,
               ),
             )
+            const resolvedToolUseIds = new Set(session.messages.flatMap((message) => (
+              message.type === 'tool_result' ? [message.toolUseId] : []
+            )))
             const messages = [
               ...session.messages.slice(0, startIndex),
               ...session.messages.slice(startIndex).filter((message) =>
                 message.type !== 'assistant_text' &&
                 message.type !== 'thinking' &&
-                !(message.type === 'tool_use' && message.isPending)),
+                !(message.type === 'tool_use' && (
+                  message.isPending ||
+                  // The retry re-sends the whole request, so none of the
+                  // attempt's own calls ran, even one the server already
+                  // completed at its block stop. Only the root request is
+                  // retried here; a sub-agent's call may still be running.
+                  (!message.parentToolUseId && !resolvedToolUseIds.has(message.toolUseId))
+                ))),
             ]
             return {
               messages,
@@ -4533,6 +5250,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
               statusVerb: '',
             }
           })
+          if (taskBarBeforeAttempt) useCLITaskStore.getState().restoreTasks(taskBarBeforeAttempt)
           ensureElapsedTimer()
           useTabStore.getState().updateTabStatus(sessionId, 'running')
           break
@@ -4556,10 +5274,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       }
 
       case 'content_delta':
-        if (get().sessions[sessionId]?.suppressNextTaskNotificationResponse) {
-          consumePendingDelta(sessionId)
-          break
-        }
         let receivedLiveDelta = false
         if (msg.text !== undefined) {
           if (!get().sessions[sessionId]) break
@@ -4620,15 +5334,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         break
 
       case 'thinking': {
-        if (get().sessions[sessionId]?.suppressNextTaskNotificationResponse) {
-          consumePendingDelta(sessionId)
-          update(() => ({
-            streamingText: '',
-            activeThinkingId: null,
-            statusVerb: '',
-          }))
-          break
-        }
         // 重放/空块都不该冒出一个新的「已思考」气泡，也不该把会话拖回 thinking 态
         // 或者启动计时器 —— 那正是"打开一个早就结束的会话，它自己开始输出"的观感。
         let skippedThinkingBlock = false
@@ -4637,9 +5342,13 @@ export const useChatStore = create<ChatStore>((set, get) => ({
           const base = pendingText.trim()
             ? appendAssistantTextMessage(s.messages, pendingText, Date.now())
             : s.messages
+          const lastIndex = findStreamMergeTargetIndex(base)
+          const last = lastIndex >= 0 ? base[lastIndex] : undefined
           // 服务端两个 thinking 发射点都做了非空过滤，但 `&& delta.thinking` 是真值
           // 判断，纯空白仍能漏过来，落到下面就是一个点开什么都没有的空壳气泡。
-          if (!msg.text.trim()) {
+          // 只挡整块空白和会新开气泡的空白；正在流式的思考里，单独的空格/换行
+          // 增量是正文的一部分，丢掉它会让实时内容和 transcript 对不上（#1476）。
+          if (!msg.text.trim() && (msg.complete === true || last?.type !== 'thinking')) {
             skippedThinkingBlock = true
             return { messages: base, streamingText: '' }
           }
@@ -4651,8 +5360,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
             skippedThinkingBlock = true
             return { messages: base, streamingText: '' }
           }
-          const lastIndex = findStreamMergeTargetIndex(base)
-          const last = lastIndex >= 0 ? base[lastIndex] : undefined
           if (last && last.type === 'thinking') {
             const updated = [...base]
             updated[lastIndex] = {
@@ -4721,6 +5428,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
           }
         })
         if (!parentToolUseId && toolName === 'TodoWrite' && Array.isArray((msg.input as any)?.todos)) {
+          rememberTaskBarBeforeAttempt(sessionId)
           useCLITaskStore.getState().setTasksFromTodos((msg.input as any).todos, sessionId)
         } else if (!parentToolUseId && TASK_TOOL_NAMES.has(toolName)) {
           const useId = msg.toolUseId || session?.activeToolUseId
@@ -4957,39 +5665,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
             void cliTaskStore.refreshTasks(sessionId)
           }
         }
-        if (session.suppressNextTaskNotificationResponse) {
-          consumePendingDelta(sessionId)
-          clearPendingToolInputDelta(sessionId)
-          if (session.elapsedTimer) clearInterval(session.elapsedTimer)
-          const hasRunningBackgroundAgents = hasRunningBackgroundTasks(session.backgroundAgentTasks)
-          update((current) => ({
-            tokenUsage: msg.usage,
-            chatState: 'idle',
-            activeThinkingId: null,
-            pendingPermission: null,
-            pendingPermissions: {},
-            pendingComputerUsePermission: null,
-            pendingComputerUsePermissions: {},
-            elapsedTimer: null,
-            apiRetry: null,
-            streamingFallback: null,
-            streamingText: '',
-            streamingToolInput: '',
-            suppressNextTaskNotificationResponse: false,
-            replaceHistoryOnCompletion: false,
-            historyMutationEpoch: (current.historyMutationEpoch ?? 0) + 1,
-          }))
-          useTabStore.getState().updateTabStatus(sessionId, hasRunningBackgroundAgents ? 'running' : 'idle')
-          reconcileCompletedTranscriptHistory(
-            get,
-            sessionId,
-            session.replaceHistoryOnCompletion === true,
-          )
-          for (const queuedMessage of get().sessions[sessionId]?.queuedUserMessages ?? []) {
-            get().sendQueuedUserMessage(sessionId, queuedMessage.id)
-          }
-          break
-        }
         const completedAt = Date.now()
         const wasAgentRunning = session.chatState !== 'idle'
         const text = `${session.streamingText}${consumePendingDelta(sessionId)}`
@@ -5053,10 +5728,9 @@ export const useChatStore = create<ChatStore>((set, get) => ({
             ? appendAssistantTextMessage(session.messages, pendingText, Date.now())
             : session.messages
           return {
-            messages: appendReplayedUserMessage(baseMessages, msg.content, Date.now()),
+            messages: appendReplayedUserMessage(baseMessages, msg.content, Date.now(), msg.sessionReferences, msg.collaboration),
             ...(pendingText.trim() ? { streamingText: '' } : {}),
             activeThinkingId: null,
-            suppressNextTaskNotificationResponse: false,
             replaceHistoryOnCompletion: false,
             stopAllSubagentsRequested: false,
             historyMutationEpoch: (session.historyMutationEpoch ?? 0) + 1,
@@ -5066,6 +5740,10 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       }
 
       case 'error': {
+        if (msg.code === 'RUNTIME_CONFIG_INVALID' || msg.code === 'CLI_RESTART_FAILED') {
+          // Let a fresh server snapshot reconcile a rejected optimistic choice.
+          useSessionRuntimeStore.getState().settleSelection(sessionId)
+        }
         const errorMessage: Extract<UIMessage, { type: 'error' }> = {
           id: nextId(),
           type: 'error',
@@ -5100,7 +5778,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
             pendingComputerUsePermissions: {},
             apiRetry: null,
             streamingFallback: null,
-            suppressNextTaskNotificationResponse: false,
             historyMutationEpoch: (s.historyMutationEpoch ?? 0) + 1,
           }
         })
@@ -5149,6 +5826,10 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         })
         break
 
+      case 'team_plan_updated':
+        if (msg.sessionId === sessionId) void useTeamPlanStore.getState().refresh(sessionId)
+        break
+
       case 'team_created':
         useTeamStore.getState().handleTeamCreated(
           msg.teamName,
@@ -5183,6 +5864,31 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         useTabStore.getState().updateTabTitle(msg.sessionId, msg.title)
         break
       case 'system_notification':
+        if (msg.subtype === 'session_state_changed') {
+          const runState = (msg.data as { state?: unknown } | undefined)?.state
+          if (runState === 'running' || runState === 'idle') {
+            update(() => ({ cliRunState: runState }))
+          }
+        }
+        if (msg.subtype === 'session_collaboration_updated') {
+          // Collaboration creates/renames sibling sessions and delivers messages
+          // into this transcript; refresh the list so titles resolve. History
+          // refetch is only the idle fallback — a busy session already receives
+          // the delivery through the live replay stream, and refetching mid-turn
+          // on every lifecycle event would churn the streaming view.
+          void refreshCollaborationSessionList()
+          const target = (msg.data as { sessionId?: unknown } | undefined)?.sessionId
+          const affectedId = typeof target === 'string' ? target : sessionId
+          const affected = get().sessions[affectedId]
+          if (
+            affected &&
+            affected.chatState === 'idle' &&
+            affected.historyBootstrapDisabled !== true &&
+            affected.awaitingReconnectSync !== true
+          ) {
+            scheduleCollaborationHistoryRefresh(affectedId)
+          }
+        }
         if (msg.subtype === 'slash_commands' && Array.isArray(msg.data)) {
           const incomingCommands = normalizeSlashCommandList(msg.data)
           update((session) => ({
@@ -5237,6 +5943,8 @@ export const useChatStore = create<ChatStore>((set, get) => ({
             queuedUserMessages: [],
             historyMutationEpoch: (session?.historyMutationEpoch ?? 0) + 1,
             historyStatus: 'ready',
+            historyPage: undefined,
+            historyWindowed: false,
             historyHydrated: true,
             historyError: null,
           }))
@@ -5439,18 +6147,11 @@ export const useChatStore = create<ChatStore>((set, get) => ({
               hasRunningBackgroundAgentsAfterUpdate = hasRunningBackgroundTasks(backgroundAgentTasks)
               const task = backgroundAgentTasks[taskEvent.taskId]
               const accepted = Boolean(task)
-              const suppressNotificationResponse =
-                accepted &&
-                (taskEvent.status === 'completed' ||
-                  taskEvent.status === 'failed' ||
-                  taskEvent.status === 'stopped') &&
-                shouldSuppressTaskNotificationResponse(session)
               const stoppingBackgroundTaskIds = { ...session.stoppingBackgroundTaskIds }
               delete stoppingBackgroundTaskIds[taskEvent.taskId]
               return {
                 ...buildBackgroundTaskSessionUpdate(session, backgroundAgentTasks, task, now),
                 stoppingBackgroundTaskIds,
-                ...(suppressNotificationResponse ? { suppressNextTaskNotificationResponse: true } : {}),
                 agentTaskNotifications: {
                   ...session.agentTaskNotifications,
                   ...(accepted &&
@@ -5489,7 +6190,8 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         break
     }
   },
-}))
+  })
+})
 
 function updateOptimisticSessionTitle(sessionId: string, content: string): void {
   const title = deriveSessionTitle(content)
@@ -5818,6 +6520,7 @@ function normalizeHistoryToolResultContent(content: unknown, toolUseResult: unkn
   return {
     questions: result.questions,
     answers,
+    ...(result.selectionSource === 'automatic' ? { selectionSource: 'automatic' } : {}),
   }
 }
 
@@ -6451,6 +7154,7 @@ function reconstructBackgroundShellTasks(
   messages: MessageEntry[],
 ): Record<string, BackgroundAgentTask> {
   const shellToolUses = new Map<string, TranscriptShellToolUse>()
+  const taskStopInputs = new Map<string, Record<string, unknown>>()
   let tasks: Record<string, BackgroundAgentTask> = {}
 
   for (const message of messages) {
@@ -6460,11 +7164,12 @@ function reconstructBackgroundShellTasks(
     ) continue
 
     for (const block of message.content as AssistantHistoryBlock[]) {
-      if (
-        block.type !== 'tool_use' ||
-        !block.id ||
-        !BACKGROUND_SHELL_TOOL_NAMES.has(block.name ?? '')
-      ) continue
+      if (block.type !== 'tool_use' || !block.id) continue
+      if (TASK_STOP_TOOL_NAMES.has(block.name ?? '')) {
+        taskStopInputs.set(block.id, readRecord(block.input) ?? {})
+        continue
+      }
+      if (!BACKGROUND_SHELL_TOOL_NAMES.has(block.name ?? '')) continue
       const input = readRecord(block.input) ?? {}
       const description = readNonEmptyString(input, 'description', 'command')
       if (!description) continue
@@ -6485,6 +7190,22 @@ function reconstructBackgroundShellTasks(
 
     for (const block of message.content as UserHistoryBlock[]) {
       if (block.type !== 'tool_result' || !block.tool_use_id) continue
+      const taskStopInput = taskStopInputs.get(block.tool_use_id)
+      if (taskStopInput) {
+        // A TaskStop leaves no task-notification behind, so its own result is
+        // the only record that a restored shell stopped running.
+        if (block.is_error) continue
+        const output = parseJsonRecord(block.content) ?? readRecord(message.toolUseResult) ?? {}
+        const taskId = readNonEmptyString(output, 'task_id', 'taskId') ??
+          readNonEmptyString(taskStopInput, 'task_id', 'taskId', 'shell_id', 'shellId')
+        if (!taskId || !tasks[taskId]) continue
+        tasks = upsertBackgroundAgentTask(tasks, {
+          taskId,
+          status: 'stopped',
+          summary: readNonEmptyString(output, 'message'),
+        }, transcriptTimestamp(message.timestamp))
+        continue
+      }
       const shellToolUse = shellToolUses.get(block.tool_use_id)
       if (!shellToolUse) continue
       const taskId = shellBackgroundTaskIdFromResult(
@@ -6740,7 +7461,7 @@ function getReferenceName(referencePath: string): string {
   return name || referencePath
 }
 
-function extractLeadingFileReferences(text: string): {
+export function extractLeadingFileReferences(text: string): {
   content: string
   attachments?: UIAttachment[]
   modelContent?: string
@@ -6753,7 +7474,7 @@ function extractLeadingFileReferences(text: string): {
     if (!match?.[1]) break
 
     attachments.push({
-      type: 'file',
+      type: isInlineImagePath(match[1]) ? 'image' : 'file',
       name: getReferenceName(match[1]),
       path: match[1],
     })
@@ -6862,7 +7583,7 @@ function parseWorkspaceReferenceHistoryPrompt(text: string): WorkspaceReferenceH
   }
 }
 
-function pathsReferToSameFile(left: string | undefined, right: string | undefined): boolean {
+export function pathsReferToSameFile(left: string | undefined, right: string | undefined): boolean {
   if (!left || !right) return false
   const normalizedLeft = left.replace(/\\/g, '/').replace(/^\.\//, '')
   const normalizedRight = right.replace(/\\/g, '/').replace(/^\.\//, '')
@@ -6874,12 +7595,22 @@ function pathsReferToSameFile(left: string | undefined, right: string | undefine
 }
 
 type RestoredUserDisplay = {
+  sessionReferences?: Array<{ sessionId: string }>
   content: string
   attachments?: UIAttachment[]
   modelContent?: string
 }
 
-function extractRestoredUserDisplay(text: string): RestoredUserDisplay {
+export function extractRestoredUserDisplay(text: string): RestoredUserDisplay {
+  // The Agent Team switch prefixes an instruction block the user never typed.
+  const teamRequest = stripAgentTeamRequest(text)
+  if (teamRequest.requested) {
+    return { ...extractRestoredUserDisplay(teamRequest.content), modelContent: text }
+  }
+  const referenceContext = splitSessionReferenceContext(text)
+  if (referenceContext.sessionReferences.length) {
+    return { ...extractRestoredUserDisplay(referenceContext.content), sessionReferences: referenceContext.sessionReferences, modelContent: text }
+  }
   const leading = extractLeadingFileReferences(text)
   const workspace = parseWorkspaceReferenceHistoryPrompt(leading.content)
   if (!workspace) return leading
@@ -6998,6 +7729,8 @@ export function appendReplayedUserMessage(
   messages: UIMessage[],
   content: string,
   timestamp: number,
+  sessionReferences?: Array<{ sessionId: string }>,
+  collaboration?: { sourceSessionId: string; messageId?: string },
 ): UIMessage[] {
   // The replayed text carries server-appended image-metadata lines that the
   // optimistic message never had. Normalize them away (same as the history
@@ -7005,6 +7738,7 @@ export function appendReplayedUserMessage(
   // of appending the raw prompt — paths and all — as a duplicate bubble.
   const sanitized = stripGeneratedImageMetadataLines(content) || content.trim()
   const parsed = extractRestoredUserDisplay(sanitized)
+  const references = normalizeSessionReferences(sessionReferences ?? parsed.sessionReferences)
   const displayContent = parsed.content.trim()
   if (!displayContent && !parsed.attachments?.length) return messages
 
@@ -7012,8 +7746,8 @@ export function appendReplayedUserMessage(
   const currentTurnUserIndex = findCurrentTurnUserMessageIndex(messages, modelContent, parsed)
   if (currentTurnUserIndex >= 0) {
     const optimisticMessage = messages[currentTurnUserIndex]
-    if (optimisticMessage?.type === 'user_text' && optimisticMessage.optimisticQueued) {
-      const { optimisticQueued: _optimisticQueued, ...confirmedMessage } = optimisticMessage
+    if (optimisticMessage?.type === 'user_text' && (optimisticMessage.optimisticQueued || optimisticMessage.awaitingReplay)) {
+      const { optimisticQueued: _optimisticQueued, awaitingReplay: _awaitingReplay, ...confirmedMessage } = optimisticMessage
       return [
         ...messages.slice(0, currentTurnUserIndex),
         confirmedMessage,
@@ -7029,6 +7763,8 @@ export function appendReplayedUserMessage(
       id: nextId(),
       type: 'user_text',
       content: displayContent,
+      ...(references.length ? { sessionReferences: references } : {}),
+      ...(collaboration ? { collaboration } : {}),
       ...(parsed.modelContent ? { modelContent: parsed.modelContent } : {}),
       ...(parsed.attachments ? { attachments: parsed.attachments } : {}),
       timestamp,
@@ -7052,6 +7788,7 @@ function appendOptimisticQueuedUserMessage(
       id: nextId(),
       type: 'user_text',
       content: displayContent,
+      ...(message.sessionReferences?.length ? { sessionReferences: message.sessionReferences } : {}),
       ...(modelContent && modelContent !== displayContent ? { modelContent } : {}),
       ...(attachments ? { attachments } : {}),
       timestamp,
@@ -7075,6 +7812,7 @@ function mapQueuedDisplayAttachments(attachments?: AttachmentRef[]): UIAttachmen
     hunkId: attachment.hunkId,
     note: attachment.note,
     quote: attachment.quote,
+    referenceKind: attachment.referenceKind,
     selectionNumber: attachment.selectionNumber,
   }))
 }
@@ -7084,13 +7822,30 @@ function findCurrentTurnUserMessageIndex(
   modelContent: string,
   replayDisplay: RestoredUserDisplay,
 ): number {
+  // Guides are rendered before the CLI consumes them. The initial prompt's
+  // ACK can arrive after several guides, so match outstanding input in send
+  // order (including identical prompts), bounded by the current user turn.
+  let turnStart = 0
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
-    if (message?.type !== 'user_text') {
-      continue
+    if (message?.type === 'user_text' && !message.optimisticQueued) {
+      turnStart = index
+      break
     }
-    return replayMatchesCurrentUserMessage(message, replayDisplay, modelContent) ? index : -1
   }
+  for (let index = turnStart; index < messages.length; index += 1) {
+    const message = messages[index]
+    if (
+      message?.type === 'user_text' &&
+      (message.awaitingReplay || message.optimisticQueued) &&
+      replayMatchesCurrentUserMessage(message, replayDisplay, modelContent)
+    ) return index
+  }
+  const current = messages[turnStart]
+  if (
+    current?.type === 'user_text' &&
+    replayMatchesCurrentUserMessage(current, replayDisplay, modelContent)
+  ) return turnStart
   return -1
 }
 
@@ -7205,14 +7960,14 @@ export function mapHistoryMessagesToUiMessages(
 ): UIMessage[] {
   const includeTeammateMessages = options?.includeTeammateMessages === true
   const uiMessages: UIMessage[] = []
-  let suppressTaskNotificationResponse = false
   let pendingGoalCommand: { name: string; args: string } | null = null
 
   for (const msg of messages) {
-    if (msg.type === 'user' && isTaskNotificationContent(msg.content)) {
-      suppressTaskNotificationResponse = true
-      continue
-    }
+    // A task notification is a system-injected prompt: the background task
+    // cards already stand for it. What the assistant does in the turn that
+    // answers it (thinking, text, tool calls) is ordinary transcript content
+    // and stays visible.
+    if (msg.type === 'user' && isTaskNotificationContent(msg.content)) continue
     if (msg.type === 'user') {
       const commandDisplayText = getCommandMetadataDisplayText(msg.content)
       if (commandDisplayText) {
@@ -7223,20 +7978,29 @@ export function mapHistoryMessagesToUiMessages(
           ...(msg.id ? { transcriptMessageId: msg.id } : {}),
           timestamp: new Date(msg.timestamp).getTime(),
         })
-        suppressTaskNotificationResponse = false
         continue
       }
       if (shouldHideCommandMetadataContent(msg.content)) {
         continue
       }
     }
-    if (msg.type === 'user') {
-      suppressTaskNotificationResponse = false
-    } else if (suppressTaskNotificationResponse) {
-      continue
-    }
 
     const timestamp = new Date(msg.timestamp).getTime()
+    if (
+      msg.type === 'system' &&
+      msg.content && typeof msg.content === 'object' &&
+      (msg.content as { subtype?: unknown }).subtype === 'generation_stopped'
+    ) {
+      uiMessages.push({
+        id: msg.id || nextId(),
+        type: 'system',
+        content: t('chat.generationStopped'),
+        generationStopped: true,
+        ...(msg.id ? { transcriptMessageId: msg.id } : {}),
+        timestamp,
+      })
+      continue
+    }
     if (msg.type === 'system' && typeof msg.content === 'string') {
       if (msg.content.trim() === 'Conversation compacted' || msg.content.trim() === 'Context compacted') {
         const compactMessages = appendOrUpdateTailCompactSummary(
@@ -7314,10 +8078,13 @@ export function mapHistoryMessagesToUiMessages(
         continue
       }
       const parsed = extractRestoredUserDisplay(msg.content)
+      const references = normalizeSessionReferences(msg.sessionReferences ?? parsed.sessionReferences)
       uiMessages.push({
         id: msg.id || nextId(),
         type: 'user_text',
         content: parsed.content,
+        ...(references.length ? { sessionReferences: references } : {}),
+        ...(msg.collaboration ? { collaboration: msg.collaboration } : {}),
         ...(msg.id ? { transcriptMessageId: msg.id } : {}),
         ...(parsed.modelContent ? { modelContent: parsed.modelContent } : {}),
         ...(parsed.attachments ? { attachments: parsed.attachments } : {}),
@@ -7403,6 +8170,7 @@ export function mapHistoryMessagesToUiMessages(
           applyVisualSelectionHistoryDisplay(attachments, visualSelectionDisplay)
         }
         const parsed = extractRestoredUserDisplay(visibleText)
+        const references = normalizeSessionReferences(msg.sessionReferences ?? parsed.sessionReferences)
         const userContent = visualSelectionDisplay
           ? visualSelectionDisplay.batch
             ? t('browser.selection.batchMessage', { count: visualSelectionDisplay.items.length })
@@ -7414,6 +8182,7 @@ export function mapHistoryMessagesToUiMessages(
           id: msg.id || nextId(),
           type: 'user_text',
           content: userContent,
+          ...(references.length ? { sessionReferences: references } : {}),
           ...(msg.id ? { transcriptMessageId: msg.id } : {}),
           ...(modelContent ? { modelContent } : {}),
           ...(teammateSender ? { teammateFrom: teammateSender } : {}),

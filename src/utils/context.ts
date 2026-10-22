@@ -58,6 +58,8 @@ export function modelSupports1M(model: string): boolean {
   return (
     canonical.includes('claude-fable-5') ||
     canonical.includes('claude-sonnet-5') ||
+    canonical.includes('claude-haiku-5') ||
+    canonical.includes('claude-opus-5') ||
     canonical.includes('claude-opus-4-8') ||
     canonical.includes('claude-opus-4-7') ||
     canonical.includes('claude-sonnet-4') ||
@@ -143,6 +145,30 @@ export function getContextWindowForModel(
     }
   }
   return MODEL_CONTEXT_WINDOW_DEFAULT
+}
+
+/**
+ * Whether getContextWindowForModel resolves this model from a real source
+ * (explicit configuration, built-in table, OpenAI catalog, capability cache)
+ * rather than the generic 200K default. Callers use it to avoid replacing a
+ * known window with a guess from some other provider's configuration.
+ */
+export function hasKnownContextWindow(model: string): boolean {
+  if (
+    getConfiguredModelContextWindow(model) !== undefined ||
+    has1mContext(model) ||
+    getBuiltInModelContextWindow(model) !== undefined ||
+    getOpenAICodexContextWindowForModel(model)
+  ) {
+    return true
+  }
+  try {
+    const cap = getModelCapability(model)
+    return !!cap?.max_input_tokens && cap.max_input_tokens >= 100_000
+  } catch {
+    // Config not readable yet: the capability cache cannot vouch for the model.
+    return false
+  }
 }
 
 export function getSonnet1mExpTreatmentEnabled(model: string): boolean {
@@ -268,12 +294,17 @@ export function getModelMaxOutputTokens(model: string): {
 
   const m = getCanonicalName(model)
 
-  if (
+  if (m === 'claude-opus-5-5' || m === 'claude-sonnet-5-5') {
+    defaultTokens = 128_000
+    upperLimit = 128_000
+  } else if (
     m.includes('fable-5') ||
+    m.includes('opus-5') ||
     m.includes('opus-4-8') ||
     m.includes('opus-4-7') ||
     m.includes('opus-4-6') ||
-    m.includes('sonnet-5')
+    m.includes('sonnet-5') ||
+    m.includes('haiku-5')
   ) {
     defaultTokens = 64_000
     upperLimit = 128_000

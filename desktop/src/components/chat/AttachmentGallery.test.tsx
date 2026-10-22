@@ -93,6 +93,38 @@ describe('AttachmentGallery', () => {
     expect(document.body.textContent).toContain('const value = calculate(input) return value')
   })
 
+  it.each(['composer', 'message'] as const)('shows Office annotation locations and requests in %s while retaining file actions', async (variant) => {
+    const onRemove = vi.fn()
+    const path = '/tmp/office-annotations/budget.xlsx'
+    const view = render(
+      <AttachmentGallery
+        variant={variant}
+        onRemove={variant === 'composer' ? onRemove : undefined}
+        attachments={[{
+          id: 'office-comment-1',
+          type: 'file',
+          name: 'budget.xlsx',
+          path,
+          note: 'Budget!B3\nChange the quantity to 5; keep the unit price unchanged.',
+          quote: '3',
+        }]}
+      />,
+    )
+
+    // Office comments have no diffSide: their location and request used to disappear.
+    expect(view.getByText(/Budget!B3/)).toHaveTextContent('Change the quantity to 5; keep the unit price unchanged.')
+    expect(view.getByText('3')).toBeVisible()
+    expect(view.queryByTestId('diff-comment-card')).not.toBeInTheDocument()
+    if (variant === 'composer') {
+      fireEvent.click(view.getByRole('button', { name: 'Remove budget.xlsx' }))
+      expect(onRemove).toHaveBeenCalledWith('office-comment-1')
+    } else {
+      fireEvent.click(view.getByRole('button', { name: 'Open budget.xlsx' }))
+      await waitFor(() => expect(openPath).toHaveBeenCalledWith(path))
+      expect(view.getByRole('button', { name: 'Open with' })).toBeInTheDocument()
+    }
+  })
+
   it('keeps plain file chips on the one-line treatment', () => {
     render(
       <AttachmentGallery
@@ -111,13 +143,13 @@ describe('AttachmentGallery', () => {
   })
 
   it.each([
-    ['report.pdf', 'PDF', 'picture_as_pdf'],
-    ['brief.docx', 'DOCX', 'docs'],
-    ['budget.xlsx', 'XLSX', 'table_chart'],
-    ['launch.pptx', 'PPTX', 'slideshow'],
-    ['sources.zip', 'ZIP', 'folder_zip'],
+    ['report.pdf', 'PDF', 'pdf'],
+    ['brief.docx', 'DOCX', 'docx'],
+    ['budget.xlsx', 'XLSX', 'xlsx'],
+    ['launch.pptx', 'PPTX', 'pptx'],
+    ['sources.zip', 'ZIP', 'zip'],
     ['notes.md', 'MD', 'markdown'],
-  ])('renders a type-specific visual for %s', (name, extension, icon) => {
+  ])('renders a type-specific visual for %s', (name, extension, kind) => {
     const view = render(
       <AttachmentGallery
         attachments={[{
@@ -128,7 +160,7 @@ describe('AttachmentGallery', () => {
     )
 
     expect(view.container.querySelector(`[data-file-extension="${extension}"]`)).toBeInTheDocument()
-    expect(view.getByText(icon)).toBeInTheDocument()
+    expect(view.container.querySelector(`[data-file-type="${kind}"] svg`)).toBeInTheDocument()
   })
 
   it('opens an absolute desktop attachment with the system default app', async () => {
@@ -427,6 +459,33 @@ describe('AttachmentGallery', () => {
     expect(await view.findByText('1 / 1')).toBeInTheDocument()
   })
 
+  it('lets the gallery hand the path-backed image to the system app', async () => {
+    const view = render(
+      <AttachmentGallery
+        variant="composer"
+        attachments={[{ id: 'pasted-1', type: 'image', name: 'shot.png', path: '/Users/nanmi/Desktop/shot.png' }]}
+      />,
+    )
+    fireEvent.click(view.getByRole('button', { name: 'Open shot.png' }))
+
+    fireEvent.click(await view.findByRole('button', { name: 'Open in system app' }))
+
+    await waitFor(() => expect(openPath).toHaveBeenCalledWith('/Users/nanmi/Desktop/shot.png'))
+  })
+
+  it('offers no original to open for an image that has no file behind it', async () => {
+    const view = render(
+      <AttachmentGallery
+        variant="composer"
+        attachments={[{ id: 'inline-1', type: 'image', name: 'inline.png', previewUrl: 'data:image/png;base64,AAAA' }]}
+      />,
+    )
+    fireEvent.click(view.getByRole('button', { name: 'Open inline.png' }))
+
+    await view.findByText('1 / 1')
+    expect(view.queryByRole('button', { name: 'Open in system app' })).not.toBeInTheDocument()
+  })
+
   it('falls back to the file card when a path-only image cannot be loaded', () => {
     const view = render(
       <AttachmentGallery
@@ -472,4 +531,11 @@ describe('AttachmentGallery', () => {
     expect(view.getByTestId('diff-comment-card')).toHaveTextContent('src/a.ts · 新 L11')
     expect(view.getByRole('button', { name: '移除 a.ts' })).toBeInTheDocument()
   })
+})
+
+it.each(['composer', 'message'] as const)('labels a selected-text reference as text instead of a file in %s', (variant) => {
+  useSettingsStore.setState({ locale: 'en' })
+  const view = render(<AttachmentGallery variant={variant} attachments={[{ type: 'file', name: 'AI reply', quote: 'quoted text', referenceKind: 'chat-selection' }]} />)
+  expect(view.getByText('Selected text')).toBeInTheDocument()
+  expect(view.queryByText('File')).not.toBeInTheDocument()
 })

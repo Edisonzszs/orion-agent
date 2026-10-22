@@ -111,6 +111,69 @@ export function getMemberAvatarKey(member: TeamMember, isLead = false): MemberAv
   return WORKER_AVATARS[stableHash(member.agentId) % WORKER_AVATARS.length]!.key
 }
 
+/**
+ * Short family label for a model id or alias, used by compact UI chips.
+ * 'claude-opus-4-8' -> 'opus', 'eu.anthropic.claude-sonnet-5' -> 'sonnet',
+ * 'sonnet' -> 'sonnet'. Unrecognized values are returned trimmed and unchanged
+ * rather than being forced into a family.
+ *
+ * A trailing context-window tag (`[1m]`) is a routing detail, not part of the
+ * name a reader recognises, so it is dropped before matching.
+ */
+export function shortModelLabel(model: string): string {
+  const untagged = model.trim().replace(/\[[^\]]*\]$/, '').trim()
+  // A value that was nothing but a tag keeps its original form rather than
+  // collapsing to an empty label.
+  const trimmed = untagged || model.trim()
+  if (!trimmed) return trimmed
+  const lowered = trimmed.toLowerCase()
+  if (lowered.includes('opus')) return 'opus'
+  if (lowered.includes('sonnet')) return 'sonnet'
+  if (lowered.includes('haiku')) return 'haiku'
+  if (lowered.includes('fable')) return 'fable'
+  return trimmed
+}
+
+export type MemberModelDisplay = {
+  /** Short chip label, e.g. 'opus'. */
+  label: string
+  /** Full model id or alias, used for the hover tooltip. */
+  full: string
+  /** True when the member runs on the lead's model rather than one of its own. */
+  inherited: boolean
+}
+
+/**
+ * Model display for one member. Returns undefined when nothing is known, so
+ * callers render no chip instead of an empty or 'undefined' label.
+ *
+ * `leadModel` is the lead member's model. Callers pass undefined for the lead
+ * itself; a lead without an explicit model therefore renders no chip.
+ */
+export function resolveMemberModel(
+  member: TeamMember,
+  leadModel?: string,
+): MemberModelDisplay | undefined {
+  const memberModelRaw = member.model
+  const memberModel = typeof memberModelRaw === 'string' ? memberModelRaw.trim() : ''
+  if (memberModel && memberModel.toLowerCase() !== 'inherit') {
+    return {
+      label: shortModelLabel(memberModel),
+      full: memberModel,
+      inherited: false,
+    }
+  }
+  const resolvedLead = typeof leadModel === 'string' ? leadModel.trim() : ''
+  if (resolvedLead) {
+    return {
+      label: shortModelLabel(resolvedLead),
+      full: resolvedLead,
+      inherited: true,
+    }
+  }
+  return undefined
+}
+
 function identityAliases(value: string): string[] {
   const normalized = value.trim().toLowerCase()
   const short = normalized.split('@')[0] ?? normalized
@@ -153,7 +216,20 @@ export function snapshotWithHistoricalMembers(
         }
       }
       const [currentMember] = remaining.splice(currentIndex, 1)
-      return { ...historicalMember, ...currentMember! }
+      const merged = {
+        ...historicalMember,
+        ...currentMember!,
+        // A frame records its failure state by omission once it clears, so an
+        // earlier frame's failure must not outlive the recovery.
+        lastError: currentMember!.lastError,
+        autoRetry: currentMember!.autoRetry,
+      }
+      // A later frame can land with `model: undefined`, which would clobber a
+      // model already learned from an earlier snapshot. Restore the historical
+      // model when the incoming member has no model of its own.
+      const currentModel = currentMember?.model
+      const hasCurrentModel = typeof currentModel === 'string' && currentModel.trim() !== ''
+      return hasCurrentModel ? merged : { ...merged, model: historicalMember.model }
     })
     members.push(...remaining)
   }
@@ -200,7 +276,7 @@ export function resolveTeamMemberIdentity(
   return { member, isLead }
 }
 
-export type MemberWorkState = 'working' | 'idle' | 'stopped' | 'exited' | 'error'
+export type MemberWorkState = 'working' | 'idle' | 'retrying' | 'stopped' | 'exited' | 'error'
 
 /**
  * What the member itself is doing, which is never what its tasks say. A task
@@ -211,19 +287,52 @@ export type MemberWorkState = 'working' | 'idle' | 'stopped' | 'exited' | 'error
  *
  * The lead has no runner writing turn markers for it, so its caller supplies
  * whether its session is streaming.
+ *
+ * Only `exited` is final. A stopped, retrying or failed member is still on the
+ * team, and a message is what brings it back.
  */
 export function getMemberWorkState(
   member: TeamMember,
   options: { isLead?: boolean; leadIsStreaming?: boolean } = {},
 ): MemberWorkState {
   if (member.status === 'completed' || member.activity === 'exited') return 'exited'
-  if (member.status === 'error') return 'error'
-  if (options.isLead) return options.leadIsStreaming ? 'working' : 'idle'
+  if (options.isLead) {
+    if (member.status === 'error') return 'error'
+    return options.leadIsStreaming ? 'working' : 'idle'
+  }
+  // A live turn outranks the failure record: the runtime keeps the reason the
+  // previous turn failed until the turn a message started succeeds.
   if (member.activity === 'active') return 'working'
+  // With its process gone, a scheduled retry will never fire and the failure
+  // only explains why it stopped; a message is what restarts it.
+  if (member.activity === 'stopped') return 'stopped'
+  if (member.autoRetry) return 'retrying'
+  if (member.status === 'error') return 'error'
   if (member.activity === 'idle') return 'idle'
   // `unknown` means the backend records no turn markers and left no transcript
   // to date, so fall back to the coarser roster status.
   return member.status === 'running' ? 'working' : 'idle'
+}
+
+export type StalledTaskOwnerState = Extract<MemberWorkState, 'stopped' | 'error' | 'retrying'>
+
+/**
+ * Why a task still marked in progress is not moving: its owner was stopped,
+ * failed, or waits for an automatic retry. Only the member updates its own
+ * task, so the list keeps saying `in_progress`, and the board would animate
+ * work nobody is doing.
+ */
+export function stalledTaskOwnerState(
+  task: TeamWorkbenchTask,
+  snapshot: TeamWorkbenchSnapshot,
+): StalledTaskOwnerState | undefined {
+  if (task.status !== 'in_progress' || snapshot.deletedAt) return undefined
+  const owner = inferTaskOwner(task, snapshot)
+  if (!owner) return undefined
+  const { member, isLead } = resolveTeamMemberIdentity(snapshot.team, owner.identity)
+  if (isLead || !snapshot.team.members.includes(member)) return undefined
+  const state = getMemberWorkState(member)
+  return state === 'stopped' || state === 'error' || state === 'retrying' ? state : undefined
 }
 
 export type TaskOwnerAttribution = {

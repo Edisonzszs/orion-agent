@@ -147,25 +147,31 @@ describe('Content-only pages render without errors', () => {
 
     setComposerText('/', 1)
 
+    expect(await screen.findByRole('option', { name: '/init' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: '/context' })).toBeInTheDocument()
     expect(await screen.findByText('lark-mail')).toBeInTheDocument()
-    expect(screen.getByText('mcp')).toBeInTheDocument()
-    expect(screen.getByText('skills')).toBeInTheDocument()
-    expect(screen.getByText('help')).toBeInTheDocument()
-    expect(screen.getByText('plugin')).toBeInTheDocument()
-    expect(screen.getByText('context')).toBeInTheDocument()
-    expect(screen.queryByText('plugins')).not.toBeInTheDocument()
     expect(screen.queryByText('internal-only')).not.toBeInTheDocument()
+
+    // Dynamic skills remain searchable before a session has been created.
+    setComposerText('/lark', 5)
+    expect(await screen.findByRole('option', { name: 'lark-mail' })).toBeInTheDocument()
+    setComposerText('/internal', 9)
+    expect(screen.queryByText('internal-only')).not.toBeInTheDocument()
+
+    // Commands with a permanent GUI home remain available through search.
+    setComposerText('/help', 5)
+    expect(await screen.findByRole('option', { name: '/help' })).toBeInTheDocument()
   })
 
-  it('EmptySession shows /goal as one command with argument hints, not pseudo subcommands', async () => {
+  it('EmptySession search shows /goal as one command, not pseudo subcommands', async () => {
     vi.mocked(skillsApi.list).mockResolvedValueOnce({ skills: [] })
 
     render(<EmptySession />)
 
     setComposerText('/goal', 5)
 
-    expect(await screen.findByRole('option', { name: /^goal / })).toBeInTheDocument()
-    expect(screen.getByText('[<condition> | clear]')).toBeInTheDocument()
+    expect(await screen.findByRole('option', { name: '/goal' })).toBeInTheDocument()
+    expect(screen.getAllByRole('option', { name: '/goal' })).toHaveLength(1)
     expect(screen.getByText('Set a completion goal')).toBeInTheDocument()
     expect(screen.queryByText('/goal status')).not.toBeInTheDocument()
     expect(screen.queryByText('/goal --tokens')).not.toBeInTheDocument()
@@ -179,7 +185,8 @@ describe('Content-only pages render without errors', () => {
       await Promise.resolve()
     })
     expect(container.querySelector('[data-composer-editor]')).toBeInTheDocument()
-    expect(container.innerHTML).toContain('New session')
+    // The 「素」 new-session hero asks what to work on (with or without a project).
+    expect(container.innerHTML).toMatch(/What should we work on/)
     expect(container.innerHTML).toContain('Ask anything')
   })
 
@@ -237,7 +244,8 @@ describe('Content-only pages render without errors', () => {
       await Promise.resolve()
     })
     expect(screen.getByText('Add files or photos')).toBeInTheDocument()
-    expect(screen.getByText('Slash commands')).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Slash commands/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'More tools' })).not.toBeInTheDocument()
   })
 
   it('ActiveSession renders with chat components', () => {
@@ -267,8 +275,8 @@ describe('Content-only pages render without errors', () => {
       },
     })
     const { container } = render(<ActiveSession />)
-    // With empty messages, the hero is shown
-    expect(container.innerHTML).toContain('New session')
+    // With empty messages, the new-session hero is shown
+    expect(container.innerHTML).toMatch(/What should we work on/)
     // ChatInput renders the ProseMirror composer
     const composer = container.querySelector('[data-composer-editor]')
     expect(composer).toBeInTheDocument()
@@ -629,6 +637,9 @@ describe('Content-only pages render without errors', () => {
     expect(screen.getByText('Slash commands')).toBeInTheDocument()
     expect(screen.getByText('/compact')).toBeInTheDocument()
     expect(screen.getByText('/cost')).toBeInTheDocument()
+    // 14 extras + 8 ungrouped fallback commands, minus `/btw` (a blank session
+    // has nothing to fork) and the 12 listed under "More".
+    expect(screen.queryByText('/btw')).not.toBeInTheDocument()
     expect(screen.getByText('9 more commands available. Type / to search the full command list.')).toBeInTheDocument()
 
     resetPageStores()
@@ -686,7 +697,11 @@ describe('Content-only pages render without errors', () => {
     expect(sendMessage).not.toHaveBeenCalled()
     expect(await screen.findByText('Session inspector')).toBeInTheDocument()
     expect(vi.mocked(sessionsApi.getInspection)).toHaveBeenCalledWith(SESSION_ID, { includeContext: false })
-    expect(container.innerHTML).toContain('bg-[var(--color-inspector-surface)]')
+    // The inspector is a token-colored popover card, not the old hex-tinted sheet.
+    expect(screen.getByText('Session inspector').closest('.absolute')).toHaveClass(
+      'bg-[var(--color-surface-container-lowest)]',
+      'shadow-[var(--shadow-dropdown)]',
+    )
     expect(container.innerHTML).not.toContain('bg-[#fbfaf6]')
     expect(container.innerHTML).not.toContain('bg-[#f4f2ed]')
     expect(container.innerHTML).not.toContain('border-[#d8b3a8]')
@@ -828,7 +843,9 @@ describe('Content-only pages render without errors', () => {
 
     const indicator = await screen.findByLabelText('Context usage loading')
     expect(indicator).toHaveTextContent('--')
-    expect(indicator).toHaveClass('h-8')
+    // Same 28px box as the loaded indicator, so the toolbar does not shift when
+    // the first context reading arrives.
+    expect(indicator).toHaveClass('h-7')
 
     resetPageStores()
   })
@@ -1322,12 +1339,12 @@ describe('AppShell layout renders chrome', () => {
 })
 
 describe('Design system compliance', () => {
-  it('Pages use Material Symbols Outlined icons', () => {
+  it('Pages draw their icons from lucide, never Material Symbols ligatures', () => {
     const pages = [EmptySession]
     for (const Page of pages) {
       const { container, unmount } = render(<Page />)
-      const icons = container.querySelectorAll('.material-symbols-outlined')
-      expect(icons.length).toBeGreaterThan(0)
+      expect(container.querySelectorAll('svg.lucide').length).toBeGreaterThan(0)
+      expect(container.querySelector('.material-symbols-outlined')).toBeNull()
       unmount()
     }
   })

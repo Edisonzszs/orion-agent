@@ -7,7 +7,7 @@ order: 0
 
 # 安装与启动
 
-CLI 是 Orion Agent 的内核，桌面端每个会话背后跑的都是它。如果你只想用图形界面，装桌面端就够了，见 [下载与安装](../start/install.md)；下面这些步骤是给需要终端交互、`--print` 脚本自动化，或者准备读源码、提 PR 的人看的。
+CLI 是 orion 的内核，桌面端每个会话背后跑的都是它。如果你只想用图形界面，装桌面端就够了，见 [下载与安装](../start/install.md)；下面这些步骤是给需要终端交互、`--print` 脚本自动化，或者准备读源码、提 PR 的人看的。
 
 CLI 目前只从源码运行，没有单独的安装包。
 
@@ -17,7 +17,7 @@ CLI 目前只从源码运行，没有单独的安装包。
 
 ```bash
 git clone https://github.com/Edisonzszs/orion-agent.git
-cd orion-agent
+cd orion
 bun install
 ```
 
@@ -64,10 +64,10 @@ macOS 和 Linux 在 `~/.bashrc` 或 `~/.zshrc` 中添加：
 
 ```bash
 # 方式一：加入 PATH（推荐）
-export PATH="$HOME/path/to/orion-agent/bin:$PATH"
+export PATH="$HOME/path/to/claude-code-haha/bin:$PATH"
 
 # 方式二：alias
-alias orion="$HOME/path/to/orion-agent/bin/orion"
+alias orion="$HOME/path/to/claude-code-haha/bin/orion"
 ```
 
 改完重新加载：
@@ -79,7 +79,7 @@ source ~/.zshrc  # 或 source ~/.bashrc
 Windows 的 Git Bash 同样在 `~/.bashrc` 中加 `PATH`：
 
 ```bash
-export PATH="$HOME/path/to/orion-agent/bin:$PATH"
+export PATH="$HOME/path/to/claude-code-haha/bin:$PATH"
 ```
 
 验证方式是换个目录再启动，然后问它「当前目录是什么」：

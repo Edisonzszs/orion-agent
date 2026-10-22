@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import '@testing-library/jest-dom'
 
 import { DesktopSettings as Settings } from '../pages/Settings'
@@ -115,6 +115,10 @@ vi.mock('../components/settings/GrokOfficialLogin', () => ({
   GrokOfficialLogin: () => <div data-testid="grok-official-login" />,
 }))
 
+vi.mock('../components/settings/OfficialProviderModelSettings', () => ({
+  OfficialProviderModelSettings: () => <div data-testid="official-provider-model-settings" />,
+}))
+
 vi.mock('../pages/AdapterSettings', () => ({
   AdapterSettings: () => <div>Adapter Settings Mock</div>,
 }))
@@ -123,9 +127,6 @@ vi.mock('../pages/ActivitySettings', () => ({
   ActivitySettings: () => <div>Activity Settings Mock</div>,
 }))
 
-vi.mock('../pages/TraceList', () => ({
-  TraceList: () => <div>Trace List Mock</div>,
-}))
 
 vi.mock('../stores/agentStore', () => ({
   useAgentStore: () => ({
@@ -474,16 +475,27 @@ describe('Settings > General tab', () => {
     const activeItem = screen.getByRole('button', { name: 'General' })
     // Selection is a rounded ground inside the rail, not a full-bleed band:
     // the rail is padded, so a square highlight would touch the divider.
-    expect(activeItem.className).toContain('rounded-[var(--radius-md)]')
-    expect(activeItem.className).toContain('bg-[var(--color-surface-hover)]')
+    expect(activeItem.className).toContain('rounded-[var(--radius-sm)]')
+    expect(activeItem.className).toContain('bg-[var(--color-surface-selected)]')
+    expect(activeItem.className).toContain('h-[30px]')
     expect(activeItem).toHaveAttribute('aria-current', 'page')
 
-    const rail = activeItem.parentElement?.parentElement
-    expect(rail?.className).toContain('w-[195px]')
-    expect(rail?.className).toContain('pl-3')
-    expect(rail?.className).toContain('pr-1')
-    expect(activeItem.className).toContain('pl-3')
-    expect(activeItem.className).toContain('pr-2')
+    const rail = screen.getByTestId('settings-navigation')
+    expect(rail).toContainElement(activeItem)
+    expect(rail.className).toContain('w-[216px]')
+    expect(rail.className).toContain('px-2.5')
+    // The rail opens with its own small title, and "About" sits apart below a rule.
+    expect(within(rail).getByText('Settings')).toBeInTheDocument()
+    const about = within(rail).getByRole('button', { name: 'About' })
+    const diagnostics = within(rail).getByRole('button', { name: 'Diagnostics' })
+    expect((diagnostics.compareDocumentPosition(about) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
+  })
+
+  it('titles each pane with its rail label', () => {
+    useUIStore.setState({ activeSettingsTab: 'general', pendingSettingsTab: null })
+    render(<Settings />)
+
+    expect(screen.getByRole('heading', { level: 2, name: 'General' })).toBeInTheDocument()
   })
 
   it('marks the pure white appearance theme as selected', () => {
@@ -538,6 +550,21 @@ describe('Settings > General tab', () => {
     expect(screen.getByRole('button', { name: 'Ink Night' })).toHaveAttribute('aria-pressed', 'false')
   })
 
+  it('keeps the theme swatches at preview size on a wide settings frame', () => {
+    // The settings frame is fluid up to 1120px; the swatch grid must not grow
+    // with it, in either picker layout.
+    render(<Settings />)
+    fireEvent.click(screen.getByText('General'))
+    expect(screen.getByRole('button', { name: 'Pure White' }).parentElement).toHaveClass('grid-cols-3', 'max-w-[600px]')
+    cleanup()
+
+    useUIStore.setState({ followSystemTheme: true, lightTheme: 'celadon', darkTheme: 'ink-blue', theme: 'ink-blue', activeSettingsTab: 'general' })
+    render(<Settings />)
+    for (const label of ['Pure White', 'Ink Night']) {
+      expect(screen.getByRole('button', { name: label }).parentElement, label).toHaveClass('grid-cols-4', 'max-w-[600px]')
+    }
+  })
+
   it('hides the light-half hint when not following the system', () => {
     render(<Settings />)
 
@@ -571,43 +598,73 @@ describe('Settings > General tab', () => {
     expect(screen.getByRole('button', { name: 'Pure White' })).toHaveAttribute('aria-pressed', 'false')
   })
 
-  it('keeps UI zoom below system notifications because it is a secondary setting', () => {
+  it('groups General settings into topic sections in a stable order', () => {
     render(<Settings />)
 
     fireEvent.click(screen.getByText('General'))
 
-    const notificationsHeading = screen.getByRole('heading', { name: 'System Notifications' })
-    const uiZoomHeading = screen.getByRole('heading', { name: 'UI Zoom' })
-    const networkHeading = screen.getByRole('heading', { name: 'Network' })
-    const webFetchHeading = screen.getByRole('heading', { name: 'WebFetch Preflight' })
+    // The stand-alone toggles are grouped by topic: what the app looks like
+    // first, then what a new session starts from, then plumbing and data.
+    const order = [
+      'Appearance',
+      'Language',
+      'Chat appearance',
+      'UI Zoom',
+      'Agent preferences',
+      'System Notifications',
+      'Network',
+      'WebSearch',
+      'Agent trace',
+      'Session History',
+      'Data Storage Location',
+    ].map((name) => screen.getByRole('heading', { level: 3, name }))
+    for (const [index, heading] of order.slice(0, -1).entries()) {
+      expect(
+        (heading.compareDocumentPosition(order[index + 1]!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+        `${order[index + 1]!.textContent} should follow ${heading.textContent}`,
+      ).toBe(true)
+    }
 
-    expect((notificationsHeading.compareDocumentPosition(uiZoomHeading) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
-    expect((uiZoomHeading.compareDocumentPosition(networkHeading) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
-    expect((networkHeading.compareDocumentPosition(webFetchHeading) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
+    // Each Agent switch lives in the shared Agent preferences card rather
+    // than under a heading of its own.
+    const agentSection = screen.getByRole('heading', { name: 'Agent preferences' }).closest('section')!
+    for (const name of [
+      'Enable thinking mode',
+      'Enable Ultracode keyword trigger',
+      'Enable Agent Teams',
+      'Enable Auto-dream',
+    ]) {
+      expect(within(agentSection).getByRole('switch', { name })).toBeInTheDocument()
+    }
+    // WebFetch preflight is a network concern and sits in that card.
+    const networkSection = screen.getByRole('heading', { name: 'Network' }).closest('section')!
+    expect(within(networkSection).getByRole('switch', { name: 'Skip WebFetch domain preflight' })).toBeInTheDocument()
   })
 
   it('lets users choose Ctrl or Command Enter as the chat send shortcut', async () => {
     render(<Settings />)
 
     fireEvent.click(screen.getByText('General'))
-    fireEvent.click(screen.getByRole('button', { name: /Ctrl\/Cmd\+Enter sends/i }))
+    fireEvent.click(screen.getByRole('radio', { name: /Ctrl\/Cmd\+Enter sends/i }))
 
     await waitFor(() => {
       expect(useSettingsStore.getState().setChatSendBehavior).toHaveBeenCalledWith('modifierEnter')
     })
-    expect(screen.getByRole('button', { name: /Ctrl\/Cmd\+Enter sends/i })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('radio', { name: /Ctrl\/Cmd\+Enter sends/i })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('radio', { name: /^Enter sends/i })).toHaveAttribute('aria-checked', 'false')
   })
 
   it('saves provider network timeout and manual proxy from General settings', async () => {
     render(<Settings />)
 
     fireEvent.click(screen.getByText('General'))
-    expect(screen.getByRole('button', { name: /Direct connection/i })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: /System proxy/i })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /Direct connection/i })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('radio', { name: /System proxy/i })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /^Manual proxy/i }))
+    fireEvent.click(screen.getByRole('radio', { name: /^Manual proxy/i }))
     const proxyInput = screen.getByLabelText('Proxy URL')
-    const saveButton = screen.getAllByRole('button', { name: 'Save' })[0]!
+    const networkSection = screen.getByRole('heading', { name: 'Network' }).closest('section')!
+    const saveButton = within(networkSection).getByRole('button', { name: 'Save' })
 
     expect(screen.getByText('Enter a proxy URL.')).toBeInTheDocument()
     expect(saveButton).toBeDisabled()
@@ -648,7 +705,8 @@ describe('Settings > General tab', () => {
     fireEvent.change(timeoutInput, { target: { value: String(seconds) } })
     fireEvent.blur(timeoutInput)
     expect(timeoutInput).toHaveValue(seconds)
-    const saveButton = screen.getAllByRole('button', { name: 'Save' })[0]!
+    const networkSection = screen.getByRole('heading', { name: 'Network' }).closest('section')!
+    const saveButton = within(networkSection).getByRole('button', { name: 'Save' })
     expect(saveButton).not.toBeDisabled()
 
     await act(async () => {
@@ -664,7 +722,8 @@ describe('Settings > General tab', () => {
 
     fireEvent.click(screen.getByText('General'))
     const timeoutInput = screen.getByLabelText('AI request timeout')
-    const saveButton = screen.getAllByRole('button', { name: 'Save' })[0]!
+    const networkSection = screen.getByRole('heading', { name: 'Network' }).closest('section')!
+    const saveButton = within(networkSection).getByRole('button', { name: 'Save' })
 
     fireEvent.change(timeoutInput, { target: { value: '2147484' } })
     expect(screen.getByText('Enter a whole number from 30 to 2147483 seconds.')).toBeInTheDocument()
@@ -699,7 +758,7 @@ describe('Settings > General tab', () => {
       expect(input).toHaveValue(365)
 
       const section = screen.getByRole('heading', { name: 'Session History' })
-        .parentElement as HTMLElement
+        .closest('section') as HTMLElement
       const saveButton = within(section).getByRole('button', { name: 'Save' })
       expect(saveButton).toBeDisabled()
 
@@ -757,7 +816,7 @@ describe('Settings > General tab', () => {
       fireEvent.change(input, { target: { value: '0' } })
 
       const section = screen.getByRole('heading', { name: 'Session History' })
-        .parentElement as HTMLElement
+        .closest('section') as HTMLElement
       await act(async () => {
         fireEvent.click(within(section).getByRole('button', { name: 'Save' }))
       })
@@ -791,7 +850,7 @@ describe('Settings > General tab', () => {
       })
 
       const section = screen.getByRole('heading', { name: 'Session History' })
-        .parentElement as HTMLElement
+        .closest('section') as HTMLElement
       await act(async () => {
         fireEvent.click(within(section).getByRole('button', { name: 'Save' }))
       })
@@ -829,7 +888,7 @@ describe('Settings > General tab', () => {
       })
 
       const section = screen.getByRole('heading', { name: 'Session History' })
-        .parentElement as HTMLElement
+        .closest('section') as HTMLElement
       const saveButton = within(section).getByRole('button', { name: 'Save' })
       fireEvent.click(saveButton)
 
@@ -870,7 +929,7 @@ describe('Settings > General tab', () => {
       })
 
       const section = screen.getByRole('heading', { name: 'Session History' })
-        .parentElement as HTMLElement
+        .closest('section') as HTMLElement
       await act(async () => {
         fireEvent.click(within(section).getByRole('button', { name: 'Save' }))
       })
@@ -913,7 +972,7 @@ describe('Settings > General tab', () => {
       })
 
       const section = screen.getByRole('heading', { name: 'Session History' })
-        .parentElement as HTMLElement
+        .closest('section') as HTMLElement
       await act(async () => {
         fireEvent.click(within(section).getByRole('button', { name: 'Save' }))
       })
@@ -964,6 +1023,33 @@ describe('Settings > General tab', () => {
 
     expect((webSearchHeading.compareDocumentPosition(storageHeading) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
     expect(screen.getByText(/Windows, upgrades recover verified legacy app-adjacent data/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Migrate Existing Data…' })).toBeInTheDocument()
+  })
+
+  it('blocks the existing directory-switch controls while a restored migration is running', async () => {
+    const host = window.desktopHost!
+    host.appMode = {
+      ...host.appMode,
+      migration: {
+        ...host.appMode.migration,
+        status: vi.fn().mockResolvedValue({
+          id: 'migration-fixture', sourceDir: '/fixture/original', targetDir: '/fixture/new',
+          stage: 'copying', files: 2, totalFiles: 4, bytes: 512, totalBytes: 1024, cancellable: true,
+        }),
+      },
+    }
+    render(<Settings />)
+    fireEvent.click(screen.getByText('General'))
+    await screen.findByRole('dialog', { name: 'Data migration in progress' })
+    // The child's status render precedes its effect that reports the busy state
+    // to General settings; observe the completed parent update as well.
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Use system directory/ })).toBeDisabled()
+      expect(screen.getByLabelText('Custom data directory')).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Choose Folder' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Use This Folder and Restart' })).toBeDisabled()
+    })
+    expect(useSettingsStore.getState().setAppMode).not.toHaveBeenCalled()
   })
 
   it('lets desktop users choose a custom data directory and relaunch immediately', async () => {
@@ -1172,18 +1258,10 @@ describe('Settings > General tab', () => {
     expect(screen.getByText('Activity Settings Mock')).toBeInTheDocument()
   })
 
-  it('opens the Trace tab from Settings navigation between Token usage and Diagnostics', () => {
+  it('does not list a Trace section in Settings navigation', () => {
     render(<Settings />)
 
-    const usageTab = screen.getByText('Token usage')
-    const traceTab = screen.getByText('Trace')
-    const diagnosticsTab = screen.getByText('Diagnostics')
-    expect((usageTab.compareDocumentPosition(traceTab) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
-    expect((traceTab.compareDocumentPosition(diagnosticsTab) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
-
-    fireEvent.click(traceTab)
-
-    expect(screen.getByText('Trace List Mock')).toBeInTheDocument()
+    expect(screen.queryByText('Trace')).not.toBeInTheDocument()
   })
 
   it('lets the user disable WebFetch preflight skipping', () => {
@@ -1283,7 +1361,25 @@ describe('Settings > General tab', () => {
       await act(async () => { fireEvent.click(toggle) })
       expect(toggle).not.toBeChecked()
       expect(updateUser).toHaveBeenLastCalledWith({ agentTeamsEnabled: false })
-      await act(async () => { fireEvent.click(toggle) })
+      updateUser.mockClear()
+
+      // Turning it back on first explains the cost; nothing is saved until
+      // the user confirms, and cancelling leaves it off.
+      fireEvent.click(toggle)
+      const dialog = screen.getByRole('dialog')
+      expect(dialog).toHaveTextContent('Uses a lot of tokens')
+      expect(dialog).toHaveTextContent('Slower to finish')
+      expect(dialog).toHaveTextContent('Not suited to every task')
+      expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument()
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(toggle).not.toBeChecked()
+      expect(updateUser).not.toHaveBeenCalled()
+
+      fireEvent.click(toggle)
+      await act(async () => {
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Turn on anyway' }))
+      })
       expect(toggle).toBeChecked()
       expect(updateUser).toHaveBeenLastCalledWith({ agentTeamsEnabled: true })
     } finally {
@@ -1394,7 +1490,7 @@ describe('Settings > General tab', () => {
     expect(useSettingsStore.getState().setAutoDreamEnabled).toHaveBeenCalledWith(false)
   })
 
-  it('keeps General checkbox inputs anchored inside their visible rows', () => {
+  it('renders every General on/off setting as a named switch beside its visible title', () => {
     render(<Settings />)
 
     fireEvent.click(screen.getByText('General'))
@@ -1406,12 +1502,14 @@ describe('Settings > General tab', () => {
       'Enable system notifications',
       'Skip WebFetch domain preflight',
     ]) {
-      const toggle = screen.getByLabelText(label)
-      const row = toggle.closest('label') as HTMLElement | null
-      expect(toggle).toHaveClass('settings-checkbox-input')
-      expect(toggle).not.toHaveClass('sr-only')
+      // One control per setting, announced as a switch under the same words
+      // the row shows — the hand-rolled checkbox rows these replaced each
+      // stretched an invisible input over the whole card.
+      const toggle = screen.getByRole('switch', { name: label })
+      expect(screen.getByLabelText(label)).toBe(toggle)
+      const row = toggle.closest('.min-h-\\[52px\\]') as HTMLElement | null
       expect(row).not.toBeNull()
-      expect(row!).toHaveClass('relative')
+      expect(within(row!).getByText(label)).toBeVisible()
     }
   })
 
@@ -1429,6 +1527,20 @@ describe('Settings > General tab', () => {
     expect(screen.getByLabelText('Collect agent traces')).not.toBeChecked()
     expect(screen.getByText('Agent trace')).toBeInTheDocument()
     expect(screen.getByText('Message Sending')).toBeInTheDocument()
+  })
+
+  it('points the capture hint at the session Trajectory view instead of the removed trace list', async () => {
+    render(<Settings />)
+
+    fireEvent.click(screen.getByText('General'))
+    expect(screen.getByText(/switch to Raw request/)).toBeInTheDocument()
+
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText('Collect agent traces'))
+    })
+
+    expect(screen.getByText(/Raw request in each session's Trajectory view/)).toBeInTheDocument()
+    expect(screen.queryByText(/trace list/i)).not.toBeInTheDocument()
   })
 
   it('uses the shared dropdown for response language', () => {
@@ -1525,8 +1637,8 @@ describe('Settings > General tab', () => {
     fireEvent.click(screen.getByText('General'))
     expect(screen.queryByRole('region', { name: 'H5 Access' })).not.toBeInTheDocument()
 
-    const generalTab = screen.getByText('General')
-    const h5Tab = screen.getByText('H5 Access')
+    const generalTab = screen.getByRole('button', { name: 'General' })
+    const h5Tab = screen.getByRole('button', { name: 'H5 Access' })
     expect((generalTab.compareDocumentPosition(h5Tab) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
     fireEvent.click(h5Tab)
 
@@ -2064,12 +2176,12 @@ describe('Settings > General tab', () => {
 
     fireEvent.click(screen.getByText('General'))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Tavily' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Tavily' }))
     fireEvent.change(screen.getByLabelText('Tavily API key'), {
       target: { value: 'tvly-test-key' },
     })
     const webSearchSection = screen.getByRole('heading', { name: 'WebSearch' })
-      .parentElement as HTMLElement
+      .closest('section') as HTMLElement
     fireEvent.click(within(webSearchSection).getByRole('button', { name: 'Save' }))
 
     expect(useSettingsStore.getState().setWebSearch).toHaveBeenCalledWith({
@@ -2152,11 +2264,15 @@ describe('Settings > Providers tab', () => {
     render(<Settings />)
 
     const card = screen.getByTestId('provider-provider-1')
-    // 1.5px so the default row reads as chosen at a glance without the heavier
-    // ring the focus border gave it, which collided with the real focus ring.
-    expect(card.className).toContain('border-[1.5px]')
+    // A terracotta-mixed hairline plus a soft brand halo, so the default row
+    // reads as chosen at a glance — not the focus border, which collided with
+    // the real focus ring.
     expect(card.className).toContain('border-[var(--color-primary-fixed-dim)]')
+    expect(card.className).toContain('shadow-[0_0_0_3px_var(--color-brand-soft)]')
     expect(card.className).not.toContain('border-[var(--color-border-focus)]')
+    // Only the default card carries the accent.
+    const other = screen.getByTestId('claude-official-provider')
+    expect(other.className).not.toContain('border-[var(--color-primary-fixed-dim)]')
   })
 
   it('does not query official OAuth status before providers finish loading', () => {
@@ -2227,6 +2343,7 @@ describe('Settings > Providers tab', () => {
       'openai-official-provider',
       'claude-official-provider',
       'grok-official-provider',
+      'deepseek-account-provider',
     ])
   })
 
@@ -2242,6 +2359,7 @@ describe('Settings > Providers tab', () => {
       'claude-official-provider',
       'openai-official-provider',
       'grok-official-provider',
+      'deepseek-account-provider',
     ])
   })
 
@@ -2267,17 +2385,18 @@ describe('Settings > Providers tab', () => {
   })
 
   it.each([
-    ['zh', '模型配置', '模型管理', '添加模型', '配置名称'],
-    ['zh-TW', '模型設定', '模型管理', '新增模型', '設定名稱'],
-    ['en', 'Model Settings', 'Model Management', 'Add Model', 'Configuration name'],
-    ['jp', 'モデル設定', 'モデル管理', 'モデルを追加', '設定名'],
-    ['kr', '모델 설정', '모델 관리', '모델 추가', '설정 이름'],
-  ] as const)('uses model terminology throughout settings in %s', (locale, menu, title, add, name) => {
+    ['zh', '模型配置', '添加模型', '配置名称'],
+    ['zh-TW', '模型設定', '新增模型', '設定名稱'],
+    ['en', 'Model Settings', 'Add Model', 'Configuration name'],
+    ['jp', 'モデル設定', 'モデルを追加', '設定名'],
+    ['kr', '모델 설정', '모델 추가', '설정 이름'],
+  ] as const)('uses model terminology throughout settings in %s', (locale, menu, add, name) => {
     useSettingsStore.setState({ locale })
     render(<Settings />)
 
     expect(screen.getByRole('button', { name: new RegExp(menu) })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: title })).toBeInTheDocument()
+    // The pane is titled with the rail label itself, so the two never disagree.
+    expect(screen.getByRole('heading', { level: 2, name: menu })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: new RegExp(add) }))
 
     const dialog = screen.getByRole('dialog')
@@ -2296,7 +2415,7 @@ describe('Settings > Providers tab', () => {
     fireEvent.click(addButton)
 
     const dialog = screen.getByRole('dialog')
-    expect(within(dialog).getByLabelText(/Name/i)).toHaveValue('Custom')
+    expect(within(dialog).getByLabelText(/Name/i)).toHaveValue('Custom API')
     expect(within(dialog).getByRole('textbox', { name: /Base URL/i })).toBeEnabled()
 
     const baseUrlInfo = within(dialog).getByRole('button', { name: 'Base URL help' })
@@ -2325,7 +2444,7 @@ describe('Settings > Providers tab', () => {
       const baseUrlInput = within(dialog).getByRole('textbox', { name: /Base URL/i })
       expect(baseUrlInput).toHaveValue('https://open.bigmodel.cn/api/anthropic')
       expect(within(dialog).getByRole('button', { name: /Get API Key/i })).toBeInTheDocument()
-      expect(within(dialog).getByText('Mainland China promotion')).toBeInTheDocument()
+      expect(within(dialog).getByRole('button', { name: 'Mainland China promotion' })).toBeInTheDocument()
 
       fireEvent.click(regionTrigger)
       fireEvent.click(within(dialog).getByRole('option', { name: /Global/ }))
@@ -2438,7 +2557,7 @@ describe('Settings > Providers tab', () => {
     fireEvent.click(screen.getByRole('button', { name: /Add Model/i }))
 
     const dialog = screen.getByRole('dialog')
-    const mediaSupport = within(dialog).getByLabelText('Preserve nested tool result media')
+    const mediaSupport = within(dialog).getByRole('checkbox', { name: 'Preserve nested tool result media' })
     expect(mediaSupport).toBeChecked()
     fireEvent.click(mediaSupport)
 
@@ -2733,6 +2852,69 @@ describe('Settings > Providers tab', () => {
     })
   })
 
+  it('omits the session default model from a new provider settings JSON', async () => {
+    MOCK_GET_SETTINGS.mockResolvedValue({
+      model: 'grok-4.7',
+      modelContext: '1m',
+      futureSetting: true,
+      env: { EXISTING_ENV: '1' },
+    })
+    providerStoreState.createProvider = vi.fn().mockResolvedValue({
+      id: 'provider-new',
+      presetId: 'custom',
+      name: 'Custom',
+      apiKey: 'sk-test',
+      baseUrl: 'https://api.example.com/anthropic',
+      apiFormat: 'anthropic',
+      models: {
+        main: 'custom-main',
+        haiku: 'custom-main',
+        sonnet: 'custom-main',
+        opus: 'custom-main',
+      },
+    })
+    providerStoreState.presets = [
+      {
+        id: 'custom',
+        name: 'Custom',
+        baseUrl: 'https://api.example.com/anthropic',
+        apiFormat: 'anthropic',
+        defaultModels: {
+          main: 'custom-main',
+          haiku: '',
+          sonnet: '',
+          opus: '',
+        },
+        needsApiKey: true,
+        websiteUrl: '',
+      },
+    ]
+
+    render(<Settings />)
+    fireEvent.click(screen.getByRole('button', { name: /Add Model/i }))
+    const dialog = screen.getByRole('dialog')
+    const settingsTextarea = await waitFor(() => {
+      const textarea = dialog.querySelector('textarea')
+      expect(textarea?.value).toContain('"EXISTING_ENV"')
+      return textarea as HTMLTextAreaElement
+    })
+    const displayed = JSON.parse(settingsTextarea.value) as Record<string, unknown>
+    expect(displayed).not.toHaveProperty('model')
+    expect(displayed).not.toHaveProperty('modelContext')
+    expect(displayed).toMatchObject({ futureSetting: true })
+
+    fireEvent.change(within(dialog).getByPlaceholderText('sk-...'), { target: { value: 'sk-test' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: /Save|Add/i }))
+
+    await waitFor(() => {
+      expect(MOCK_UPDATE_SETTINGS).toHaveBeenCalled()
+    })
+    const saved = MOCK_UPDATE_SETTINGS.mock.calls.at(-1)?.[0] as Record<string, unknown>
+    expect(saved).not.toHaveProperty('model')
+    expect(saved).not.toHaveProperty('modelContext')
+    expect(saved).toMatchObject({ futureSetting: true, env: expect.objectContaining({ EXISTING_ENV: '1' }) })
+  })
+
   it('defaults Tool Search off and requires confirmation before persisting an explicit enable', async () => {
     MOCK_GET_SETTINGS.mockResolvedValue({ env: { EXISTING_ENV: '1' } })
     providerStoreState.createProvider = vi.fn().mockResolvedValue({
@@ -2850,9 +3032,10 @@ describe('Settings > Providers tab', () => {
     fireEvent.click(screen.getByRole('button', { name: /Add Model/i }))
     const dialog = screen.getByRole('dialog')
     const disableBetasCheckbox = within(dialog).getByRole('checkbox', { name: 'Disable experimental beta headers' })
-    expect(within(dialog).getByText(
+    fireEvent.focus(within(dialog).getByRole('button', { name: 'Disable experimental beta headers' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
       /GPT and o-series models still receive the reasoning effort selected for the Session/i,
-    )).toBeInTheDocument()
+    )
     const settingsTextarea = await waitFor(() => {
       const textarea = dialog.querySelector('textarea')
       expect(textarea?.value).toContain('"ANTHROPIC_MODEL"')
@@ -2946,6 +3129,7 @@ describe('Settings > Providers tab', () => {
       expect(providerStoreState.createProvider).toHaveBeenCalledWith(expect.objectContaining({
         model1mSupport: {
           main: true,
+          fable: false,
           haiku: false,
           sonnet: true,
           opus: false,
@@ -2964,6 +3148,82 @@ describe('Settings > Providers tab', () => {
         CLAUDE_CODE_MODEL_CONTEXT_WINDOWS: '{"claude-sonnet-4-6":1000000}',
       }),
     }))
+  })
+
+  it('persists the Fable slot to its own env var with its own 1M marker', async () => {
+    providerStoreState.createProvider = vi.fn().mockResolvedValue({
+      id: 'provider-fable',
+      presetId: 'custom',
+      name: 'Custom',
+      apiKey: 'sk-test',
+      baseUrl: 'https://api.example.com/anthropic',
+      apiFormat: 'anthropic',
+      models: {
+        main: 'claude-sonnet-4-6',
+        fable: 'claude-fable-5',
+        haiku: 'claude-sonnet-4-6',
+        sonnet: 'claude-sonnet-4-6',
+        opus: 'claude-sonnet-4-6',
+      },
+      model1mSupport: {
+        main: false,
+        fable: true,
+        haiku: false,
+        sonnet: false,
+        opus: false,
+      },
+    })
+    providerStoreState.presets = [
+      {
+        id: 'custom',
+        name: 'Custom',
+        baseUrl: 'https://api.example.com/anthropic',
+        apiFormat: 'anthropic',
+        // Fable must be settable from the form, not only by hand-editing
+        // settings.json or importing a cc-switch profile.
+        defaultModels: {
+          main: 'claude-sonnet-4-6',
+          fable: 'claude-fable-5',
+          haiku: '',
+          sonnet: '',
+          opus: '',
+        },
+        needsApiKey: true,
+        websiteUrl: '',
+      },
+    ]
+
+    render(<Settings />)
+
+    fireEvent.click(screen.getByRole('button', { name: /Add Model|添加模型/i }))
+    const dialog = screen.getByRole('dialog')
+    await waitFor(() => {
+      const settingsTextarea = dialog.querySelector('textarea')
+      expect(settingsTextarea?.value).toContain('"ANTHROPIC_MODEL"')
+    })
+    fireEvent.change(within(dialog).getByPlaceholderText('sk-...'), { target: { value: 'sk-test' } })
+
+    // The slot is editable from the form rather than being carried invisibly.
+    // Queried by label because the input only takes the `combobox` role once a
+    // model list has been fetched.
+    const fableInput = within(dialog).getByLabelText(/Fable Model/i)
+    expect(fableInput).toHaveValue('claude-fable-5')
+    // Fable is the one slot that does not fall back to the main model, so it
+    // must not advertise "Same as main" the way the tier slots do.
+    expect(fableInput).toHaveAttribute('placeholder', 'Leave blank to let Claude Code choose')
+    expect(within(dialog).getByLabelText(/Haiku Model/i))
+      .toHaveAttribute('placeholder', 'Same as main')
+
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /1M support: fable/i }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /Save|Add|保存|添加/i }))
+
+    await waitFor(() => {
+      expect(MOCK_UPDATE_SETTINGS).toHaveBeenCalledWith(expect.objectContaining({
+        env: expect.objectContaining({
+          ANTHROPIC_DEFAULT_FABLE_MODEL: 'claude-fable-5[1m]',
+        }),
+      }))
+    })
   })
 
   it('hides the API key by default and reveals it from the eye button', () => {
@@ -3093,7 +3353,7 @@ describe('Settings > Providers tab', () => {
       })
     })
     expect(await within(dialog).findByText(/Model list loaded \(2\)/i)).toBeInTheDocument()
-    expect(within(dialog).getAllByRole('button', { name: /from the fetched list/i })).toHaveLength(4)
+    expect(within(dialog).getAllByRole('button', { name: /from the fetched list/i })).toHaveLength(5)
 
     // The picker supplements the field; a model id that is not on the list must
     // still be typeable. Queried by role because the picker's own accessible
@@ -3522,10 +3782,10 @@ describe('Settings > About tab', () => {
     render(<Settings />)
 
     fireEvent.click(screen.getByRole('button', { name: /Advanced update proxy/i }))
-    expect(screen.getByRole('button', { name: /System proxy/i })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('radio', { name: /System proxy/i })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByText('This only affects app update checks and downloads.')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /Manual proxy/i }))
+    fireEvent.click(screen.getByRole('radio', { name: /Manual proxy/i }))
     const proxyInput = screen.getByLabelText('Proxy URL')
     const saveButton = screen.getByRole('button', { name: 'Save' })
 
@@ -3556,9 +3816,9 @@ describe('Settings > About tab', () => {
     render(<Settings />)
 
     fireEvent.click(screen.getByRole('button', { name: /Advanced update proxy/i }))
-    expect(screen.getByRole('button', { name: /Manual proxy/i })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('radio', { name: /Manual proxy/i })).toHaveAttribute('aria-checked', 'true')
 
-    fireEvent.click(screen.getByRole('button', { name: /System proxy/i }))
+    fireEvent.click(screen.getByRole('radio', { name: /System proxy/i }))
     const saveButton = screen.getByRole('button', { name: 'Save' })
 
     await act(async () => {

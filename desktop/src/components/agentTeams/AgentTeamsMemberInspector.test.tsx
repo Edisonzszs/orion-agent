@@ -102,6 +102,14 @@ describe('AgentTeamsMemberInspector', () => {
     useSettingsStore.setState({ locale: 'en' })
   })
 
+  it('points members with no team messages to their execution progress', () => {
+    const onOpenExecution = vi.fn()
+    renderInspector({ onOpenExecution })
+    expect(screen.getByText(/Approved tasks are delivered directly; use the execution button below/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /execution/i }))
+    expect(onOpenExecution).toHaveBeenCalledOnce()
+  })
+
   it('derives the first start and elapsed duration from task state transitions', () => {
     const snapshots = [
       snapshot('2026-08-08T07:00:00.000Z', 'pending'),
@@ -117,7 +125,59 @@ describe('AgentTeamsMemberInspector', () => {
     expect(row.textContent).toContain('Completed')
     expect(row.textContent).toContain(`${expectedStart} +7:00`)
     expect(row.getAttribute('data-task-state')).toBe('completed')
-    expect(screen.getByText('1', { selector: 'dd' })).toBeTruthy()
+    expect(screen.getByText('1/1', { selector: 'dd' })).toBeTruthy()
+  })
+
+  it('groups what a member is doing, will do next and has done, and says where a stopped member stopped', () => {
+    const memberTask = (id: string, status: TeamWorkbenchTask['status'], blockedBy: string[] = []): TeamWorkbenchTask => ({
+      id, subject: `Task ${id}`, description: '', owner: 'builder', status, blocks: [], blockedBy, taskListId: 'team-a',
+    })
+    const stopped: TeamMember = { ...builder, activity: 'stopped' }
+    const frame = (generatedAt: string, tasks: TeamWorkbenchTask[]): TeamWorkbenchSnapshot => ({
+      version: 'v1',
+      generatedAt,
+      team: { name: 'team-a', leadAgentId: 'lead@team-a', leadSessionId: 'lead-session', members: [stopped, reviewer] },
+      tasks,
+      messages: [],
+    })
+    const snapshots = [
+      frame('2026-08-08T07:00:00.000Z', [memberTask('1', 'pending'), memberTask('2', 'pending'), memberTask('3', 'pending', ['2']), memberTask('4', 'pending')]),
+      // #1 started and finished between two polls: its duration is unknown,
+      // not zero.
+      frame('2026-08-08T07:05:00.000Z', [memberTask('1', 'completed'), memberTask('2', 'in_progress'), memberTask('3', 'pending', ['2']), memberTask('4', 'pending')]),
+    ]
+    render(
+      <AgentTeamsMemberInspector
+        snapshots={snapshots}
+        selectedIndex={1}
+        snapshot={snapshots[1]!}
+        member={stopped}
+        isLead={false}
+        leadIsStreaming={false}
+        onBack={vi.fn()}
+        onClose={vi.fn()}
+        onOpenExecution={vi.fn()}
+      />,
+    )
+
+    const group = (name: string) => screen.getByTestId(`agent-teams-member-task-group-${name}`)
+    const ids = (name: string) => Array.from(group(name).querySelectorAll('[data-task-state]')).map(row => row.getAttribute('data-testid'))
+    expect(screen.getAllByTestId(/^agent-teams-member-task-group-/).map(node => node.getAttribute('data-testid'))).toEqual([
+      'agent-teams-member-task-group-running',
+      'agent-teams-member-task-group-upcoming',
+      'agent-teams-member-task-group-completed',
+    ])
+    expect(ids('running')).toEqual(['agent-teams-member-task-2'])
+    expect(ids('upcoming')).toEqual(['agent-teams-member-task-3', 'agent-teams-member-task-4'])
+    expect(ids('completed')).toEqual(['agent-teams-member-task-1'])
+
+    // The task list still says in progress, but nobody is working on it.
+    expect(screen.getByTestId('agent-teams-member-task-2-state').textContent).toBe('Stopped')
+    expect(screen.getByText('Stopped · at #2')).toBeTruthy()
+    expect(screen.getByTestId('agent-teams-member-task-3').textContent).toContain('Depends on #2')
+    expect(screen.getByTestId('agent-teams-member-task-1').textContent).toContain(formatWorkbenchMessageTime('2026-08-08T07:05:00.000Z'))
+    expect(screen.getByTestId('agent-teams-member-task-1').textContent).not.toContain('+0:00')
+    expect(screen.getByText('1/4', { selector: 'dd' })).toBeTruthy()
   })
 
   it('shows message direction, renders human Markdown, and narrates protocol payloads', () => {
@@ -169,5 +229,203 @@ describe('AgentTeamsMemberInspector', () => {
     expect(onBack).toHaveBeenCalledTimes(1)
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(onOpenExecution).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports the model a teammate runs on, and flags one that inherits the lead', () => {
+    const lead: TeamMember = {
+      agentId: 'lead@team-a',
+      name: 'lead',
+      role: 'Lead',
+      status: 'running',
+      model: 'claude-opus-4-8',
+    }
+    const base = snapshot('2026-08-08T07:00:00.000Z', 'pending')
+    const withLead: TeamWorkbenchSnapshot = {
+      ...base,
+      team: { ...base.team, members: [lead, builder, reviewer] },
+    }
+    const renderMember = (member: TeamMember) => render(
+      <AgentTeamsMemberInspector
+        snapshots={[withLead]}
+        selectedIndex={0}
+        snapshot={withLead}
+        member={member}
+        isLead={false}
+        leadIsStreaming={false}
+        onBack={vi.fn()}
+        onClose={vi.fn()}
+        onOpenExecution={vi.fn()}
+      />,
+    )
+
+    // A teammate with its own model shows the full id, not the short family.
+    const own = renderMember({ ...builder, model: 'claude-haiku-4-5' })
+    const ownCell = screen.getByTestId('agent-teams-member-model')
+    expect(ownCell.textContent).toBe('claude-haiku-4-5')
+    expect(ownCell.getAttribute('data-model-inherited')).toBe('false')
+    own.unmount()
+
+    // One with no model of its own names where the model comes from.
+    renderMember({ ...builder })
+    const inheritedCell = screen.getByTestId('agent-teams-member-model')
+    expect(inheritedCell.textContent).toBe('Inherit from lead · claude-opus-4-8')
+    expect(inheritedCell.getAttribute('data-model-inherited')).toBe('true')
+  })
+
+  it('shows the actual provider snapshot alongside its model', () => {
+    const frame = snapshot('2026-08-08T07:00:00.000Z', 'pending')
+    render(<AgentTeamsMemberInspector
+      snapshots={[frame]} selectedIndex={0} snapshot={frame}
+      member={{ ...builder, model: 'same-model-id', providerId: 'saved-provider', providerName: 'Execution provider' }}
+      isLead={false} leadIsStreaming={false} onBack={vi.fn()} onClose={vi.fn()} onOpenExecution={vi.fn()}
+    />)
+    expect(screen.getByTestId('agent-teams-member-provider').textContent).toBe('Execution provider')
+    expect(screen.getByTestId('agent-teams-member-model').textContent).toBe('same-model-id')
+  })
+
+  it('never leaves the model cell blank when nothing is known', () => {
+    renderInspector()
+
+    const cell = screen.getByTestId('agent-teams-member-model')
+    expect(cell.textContent).toBe('Unknown')
+    expect(cell.textContent).not.toContain('undefined')
+  })
+
+  describe('recovery states', () => {
+    const now = Date.parse('2026-08-08T07:00:00.000Z')
+
+    function renderMember(member: TeamMember, clock?: number) {
+      const base = snapshot('2026-08-08T07:00:00.000Z', 'in_progress')
+      const frame: TeamWorkbenchSnapshot = {
+        ...base,
+        team: { ...base.team, members: [member, reviewer] },
+      }
+      return render(
+        <AgentTeamsMemberInspector
+          snapshots={[frame]}
+          selectedIndex={0}
+          snapshot={frame}
+          member={member}
+          isLead={false}
+          leadIsStreaming={false}
+          now={clock}
+          onBack={vi.fn()}
+          onClose={vi.fn()}
+          onOpenExecution={vi.fn()}
+        />,
+      )
+    }
+
+    it('says a stopped member resumes from its saved conversation when messaged', () => {
+      const onOpenExecution = vi.fn()
+      const frame = snapshot('2026-08-08T07:00:00.000Z', 'in_progress')
+      const stopped: TeamMember = { ...builder, status: 'idle', activity: 'stopped' }
+      render(
+        <AgentTeamsMemberInspector
+          snapshots={[frame]}
+          selectedIndex={0}
+          snapshot={frame}
+          member={stopped}
+          isLead={false}
+          leadIsStreaming={false}
+          onBack={vi.fn()}
+          onClose={vi.fn()}
+          onOpenExecution={onOpenExecution}
+        />,
+      )
+
+      // Where it stopped, not just that it stopped.
+      expect(screen.getByText('Stopped · at #7')).toBeTruthy()
+      const notice = screen.getByTestId('agent-teams-member-recovery')
+      expect(notice.getAttribute('data-member-state')).toBe('stopped')
+      expect(screen.getByTestId('agent-teams-member-recovery-hint').textContent)
+        .toBe('Send a message to resume it from its saved conversation')
+      expect(screen.queryByTestId('agent-teams-member-last-error')).toBeNull()
+
+      // The way back is the member's own conversation, where the composer lives.
+      const execution = screen.getByRole('button', { name: 'View builder execution' }) as HTMLButtonElement
+      expect(execution.disabled).toBe(false)
+      fireEvent.click(execution)
+      expect(onOpenExecution).toHaveBeenCalledOnce()
+    })
+
+    it('counts down to the next automatic retry and names the failure behind it', () => {
+      const retrying: TeamMember = {
+        ...builder,
+        status: 'idle',
+        activity: 'idle',
+        lastError: 'API Error: 529 overloaded',
+        autoRetry: { attempt: 2, max: 5, nextAt: now + 45_000 },
+      }
+      const view = renderMember(retrying, now)
+
+      expect(screen.getByText('Auto-retry 2/5')).toBeTruthy()
+      expect(screen.getByTestId('agent-teams-member-recovery').getAttribute('data-member-state'))
+        .toBe('retrying')
+      expect(screen.getByTestId('agent-teams-member-last-error').textContent)
+        .toBe('API Error: 529 overloaded')
+      expect(screen.getByTestId('agent-teams-member-recovery-hint').textContent)
+        .toBe('Retrying automatically in 45s')
+
+      view.rerender(
+        <AgentTeamsMemberInspector
+          snapshots={[]}
+          selectedIndex={0}
+          snapshot={snapshot('2026-08-08T07:00:00.000Z', 'in_progress')}
+          member={{ ...retrying, autoRetry: { attempt: 3, max: 5, nextAt: now + 125_000 } }}
+          isLead={false}
+          leadIsStreaming={false}
+          now={now}
+          onBack={vi.fn()}
+          onClose={vi.fn()}
+          onOpenExecution={vi.fn()}
+        />,
+      )
+      expect(screen.getByTestId('agent-teams-member-recovery-hint').textContent)
+        .toBe('Retrying automatically in about 2 min')
+      view.unmount()
+
+      // Past its schedule, the retry is due rather than counting negative.
+      renderMember(retrying, now + 46_000)
+      expect(screen.getByTestId('agent-teams-member-recovery-hint').textContent)
+        .toBe('Retrying automatically now')
+    })
+
+    it('shows no countdown while replaying, where the present clock means nothing', () => {
+      renderMember({
+        ...builder,
+        status: 'idle',
+        activity: 'idle',
+        lastError: 'API Error: 529 overloaded',
+        autoRetry: { attempt: 1, max: 5, nextAt: now + 15_000 },
+      })
+
+      expect(screen.getByText('Auto-retry 1/5')).toBeTruthy()
+      expect(screen.getByTestId('agent-teams-member-last-error').textContent)
+        .toBe('API Error: 529 overloaded')
+      expect(screen.queryByTestId('agent-teams-member-recovery-hint')).toBeNull()
+    })
+
+    it('keeps a long failure reason on one line with the full text on hover', () => {
+      const reason = 'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 215000 tokens > 200000 maximum"}}'
+      renderMember({ ...builder, status: 'error', activity: 'idle', lastError: reason })
+
+      expect(screen.getByText('Error')).toBeTruthy()
+      expect(screen.getByTestId('agent-teams-member-recovery').getAttribute('data-member-state'))
+        .toBe('error')
+      const lastError = screen.getByTestId('agent-teams-member-last-error')
+      expect(lastError.textContent).toBe(reason)
+      expect(lastError.getAttribute('title')).toBe(reason)
+      expect(lastError.className).toContain('truncate')
+      expect(screen.getByTestId('agent-teams-member-recovery-hint').textContent)
+        .toBe('Once the problem is fixed, send a message to let it continue')
+    })
+
+    it('drops the failure notice while a failed member works its way back', () => {
+      renderMember({ ...builder, status: 'error', activity: 'active', lastError: 'Credit balance is too low' })
+
+      expect(screen.getByText('Executing #7')).toBeTruthy()
+      expect(screen.queryByTestId('agent-teams-member-recovery')).toBeNull()
+    })
   })
 })

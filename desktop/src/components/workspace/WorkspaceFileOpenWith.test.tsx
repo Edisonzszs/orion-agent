@@ -111,7 +111,7 @@ describe('WorkspaceFileOpenWith', () => {
     const { getAllByRole, getByRole, queryByText } = render(<WorkspaceFileOpenWith absolutePath="/fixture/app.ts" targets={targets} onRefresh={vi.fn()} />)
     const items = getAllByRole('menuitem')
     expect(items.slice(0, 9).map((item) => item.textContent)).toEqual(targets.slice(0, 9).map((target) => target.label))
-    expect(items[0]).toHaveClass('h-9', 'text-[15px]')
+    expect(items[0]).toHaveClass('h-8', 'text-[13px]')
     expect(items[8]?.nextElementSibling).toBe(getByRole('separator'))
     expect(items[9]?.previousElementSibling).toBe(getByRole('separator'))
     expect(items.at(-1)).toHaveTextContent('workspace.refresh')
@@ -210,5 +210,13 @@ describe('WorkspaceFileOpenWith', () => {
     fireEvent.click(previewItem)
 
     expect(openPreview).toHaveBeenCalledWith('s1', 'report.md')
+  })
+
+  it('omits file-only actions for directories, even with a file-like name', () => {
+    const { queryByRole, getByRole } = render(<WorkspaceFileOpenWith absolutePath="/w/docs.html" workspacePath="docs.html" sessionId="s1" isDirectory />)
+    expect(queryByRole('menuitem', { name: 'openWith.copyFileContent' })).toBeNull()
+    expect(queryByRole('menuitem', { name: 'openWith.workspacePreview' })).toBeNull()
+    expect(queryByRole('menuitem', { name: 'openWith.inAppBrowser' })).toBeNull()
+    expect(getByRole('menuitem', { name: 'openWith.copyPath' })).toBeInTheDocument()
   })
 })

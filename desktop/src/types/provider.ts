@@ -2,6 +2,9 @@
 
 export type ApiFormat = 'anthropic' | 'openai_chat' | 'openai_responses'
 
+/** Protocols a preset can route one model family to; a saved record only carries an ApiFormat. */
+export type ModelApiFormat = ApiFormat | 'gemini'
+
 export type ProviderAuthStrategy =
   | 'api_key'
   | 'auth_token'
@@ -9,7 +12,7 @@ export type ProviderAuthStrategy =
   | 'dual_same_token'
   | 'dual_dummy'
 
-export type ProviderRuntimeKind = 'anthropic_compatible' | 'openai_oauth' | 'grok_oauth'
+export type ProviderRuntimeKind = 'anthropic_compatible' | 'openai_oauth' | 'grok_oauth' | 'deepseek_oauth'
 
 export type ModelMapping = {
   main: string
@@ -21,6 +24,7 @@ export type ModelMapping = {
 
 export type Model1mSupport = {
   main: boolean
+  fable: boolean
   haiku: boolean
   sonnet: boolean
   opus: boolean
@@ -28,8 +32,11 @@ export type Model1mSupport = {
 
 export type ModelContextWindows = Record<string, number>
 
+export type ImageGenerationProtocol = 'openai_images' | 'gemini_native' | 'xai_images'
+
 export type ImageGenerationConfig = {
   model: string
+  protocol?: ImageGenerationProtocol
   baseUrl?: string
   apiKey?: string
 }
@@ -113,6 +120,11 @@ export type TestProviderConfigInput = {
   apiFormat?: ApiFormat
   supportsNestedToolResultMedia?: boolean
   requestCompatibility?: RequestCompatibility
+  /**
+   * Preset the form is based on, so the server can resolve per-model protocol
+   * rules and upstream headers for an unsaved config. Only the id is sent.
+   */
+  presetId?: string
 }
 
 export type ProviderTestStepResult = {

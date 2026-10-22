@@ -1,5 +1,5 @@
 import { getBaseUrl } from '../api/client'
-import { isAbsoluteLocalPath } from './handlePreviewLink'
+import { filesystemImageUrl, isAbsoluteLocalPath } from './handlePreviewLink'
 import { PRODUCT } from './product'
 
 /**
@@ -26,12 +26,12 @@ const MANAGED_GENERATED_IMAGE_SEGMENTS = [
 /** Host-managed ImageGen results already render through their dedicated result card. */
 export function isManagedGeneratedImagePath(filePath: string): boolean {
   const normalized = filePath.replaceAll('\\', '/')
-  return MANAGED_GENERATED_IMAGE_SEGMENTS.some((segment) => normalized.includes(segment))
+  return MANAGED_GENERATED_IMAGE_SEGMENTS.some(segment => normalized.includes(segment))
 }
 
 /** Serves a local absolute image path through the local server. */
 export function localImageFileUrl(filePath: string): string {
-  return `${getBaseUrl()}/api/filesystem/file?path=${encodeURIComponent(filePath)}`
+  return filesystemImageUrl(getBaseUrl(), filePath)
 }
 
 type ImageSourceCandidate = {

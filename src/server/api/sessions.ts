@@ -1,3 +1,4 @@
+import { handleSideChatsRoute } from './sideChats.js'
 /**
  * Session REST API Routes
  *
@@ -12,7 +13,11 @@
  *   GET    /api/sessions/:id/subagents/by-tool/:toolUseId — 获取 SubAgent 运行详情
  *   POST   /api/sessions/:id/subagents/by-tool/:toolUseId/messages — 继续与 SubAgent 对话
  *   GET    /api/sessions/:id/trace — 获取会话级模型调用 trace（body preview 裁剪后的列表视图）
- *   GET    /api/sessions/:id/trace/calls/:callId — 获取单次调用的完整 trace 记录
+ *   GET    /api/sessions/:id/trace/calls/:callId?at= — 获取单次调用的完整 trace 记录（at=字节范围，来自 near 的 locs）
+ *   GET    /api/sessions/:id/trace/near?from=&to= — 按开始时间窗口（≤1 小时）查找调用，最旧在前，最多 50 条
+ *   GET    /api/sessions/:id/trajectory?cursor=&after=&agentId= — 轨迹账本分页（尾页 / 更早页 / 实时追加）
+ *   GET    /api/sessions/:id/trajectory/rows/:rowId?loc=&agentId= — 按字节定位读取单行的完整记录
+ *   GET    /api/sessions/:id/trajectory/snapshots/:hash — 读取一份系统提示词 / 工具 / 用户上下文快照
  *   GET    /api/sessions/:id/turn-checkpoints — 获取按轮次保留的 checkpoint 预览
  *   GET    /api/sessions/:id/turn-checkpoints/diff — 获取绑定到指定 checkpoint 的 diff
  *   GET    /api/sessions/:id/review — 按显式来源获取 Git 审查状态
@@ -25,16 +30,19 @@
  */
 
 import * as path from 'node:path'
+import { handleSideQuestionRoute } from './sideQuestions.js'
 import { sessionService } from '../services/sessionService.js'
 import { conversationService } from '../services/conversationService.js'
+import { endTeamsForParent } from '../services/teamPlanRuntime.js'
 import { ApiError, errorResponse } from '../middleware/errorHandler.js'
 import {
   closeSessionConnection,
   ensureCliSessionStartedForControl,
   getSlashCommands,
+  listLiveSessionActivity,
 } from '../ws/handler.js'
 import { listSkillSlashCommands, type SkillSlashCommand } from './skills.js'
-import { WorkspaceService } from '../services/workspaceService.js'
+import { WorkspaceService, type WorkspaceRawFile } from '../services/workspaceService.js'
 import { ReviewService, type ReviewSource } from '../services/reviewService.js'
 import {
   createRepositoryBranch,
@@ -58,6 +66,12 @@ import { registerChangedFileAccessRoot, registerFilesystemAccessRoot } from '../
 import { findGitRoot } from '../../utils/git.js'
 import { traceCaptureService, trimTraceCallPreviews } from '../services/traceCaptureService.js'
 import { getSubagentRunByAgentId, getSubagentRunByTool } from '../services/subagentRunService.js'
+import {
+  getTrajectoryPage,
+  getTrajectoryRowDetail,
+  getTrajectorySnapshotBlob,
+  parseAgentIdParam,
+} from '../services/trajectoryService.js'
 import { isValidPermissionMode } from '../services/settingsService.js'
 import { handleWorkspaceSearchRoute } from './workspaceSearch.js'
 import { handleWorkspaceWatchRoute } from './workspaceWatch.js'
@@ -80,8 +94,12 @@ const workspaceService = new WorkspaceService(
     conversationService.getSessionWorkDir(sessionId) ||
     await sessionService.getSessionWorkDir(sessionId)
   ),
-  async (sessionId) => sessionService.getSessionMessages(sessionId),
-  async (sessionId) => sessionService.getSessionFileHistorySnapshots(sessionId),
+  async (sessionId) => {
+    const recovery = await sessionService.getSessionHistoryRecovery(sessionId)
+    if (!(recovery.completeness?.workspace ?? recovery.status === 'ready')) throw new ApiError(413, 'Workspace transcript exceeds the viewing budget', 'HISTORY_WORKSPACE_LIMIT')
+    return recovery.messages
+  },
+  async (sessionId) => sessionService.getSessionFileHistorySnapshots(sessionId, { bounded: true }),
 )
 
 const reviewService = new ReviewService(async (sessionId) => (
@@ -133,6 +151,17 @@ export async function handleSessionsApi(
         )
       }
       return await batchDeleteSessions(req)
+    }
+
+    // Special collection route: /api/sessions/live-status
+    if (sessionId === 'live-status') {
+      if (req.method !== 'GET') {
+        return Response.json(
+          { error: 'METHOD_NOT_ALLOWED', message: `Method ${req.method} not allowed` },
+          { status: 405 }
+        )
+      }
+      return Response.json({ sessions: listLiveSessionActivity() })
     }
 
     // Special collection route: /api/sessions/recent-projects
@@ -193,7 +222,11 @@ export async function handleSessionsApi(
           { status: 405 }
         )
       }
-      return await getSessionMessages(sessionId)
+      return await getSessionMessages(req, sessionId, url)
+    }
+
+    if (subResource === 'history-recovery' && req.method === 'GET') {
+      return Response.json(await sessionService.getSessionHistoryRecovery(sessionId, { signal: req.signal }))
     }
 
     if (subResource === 'trace') {
@@ -203,9 +236,29 @@ export async function handleSessionsApi(
           { status: 405 }
         )
       }
+      if (segments[4] === 'raw') {
+        const source = await traceCaptureService.getSessionTraceFile(sessionId)
+        if (!source) throw ApiError.notFound(`Trace not found: ${sessionId}`)
+        return new Response(Bun.file(source.path), { headers: {
+          'content-type': 'application/x-ndjson',
+          'content-disposition': 'attachment; filename="trace.jsonl"',
+          'cache-control': 'no-store',
+        } })
+      }
+      if (segments[4] === 'near') return await getSessionTraceCallsNear(req, sessionId, url)
       return segments[4] === 'calls'
-        ? await getSessionTraceCall(sessionId, segments[5])
-        : await getSessionTrace(sessionId)
+        ? await getSessionTraceCall(sessionId, segments[5], url)
+        : await getSessionTrace(req, sessionId, url)
+    }
+
+    if (subResource === 'trajectory') {
+      if (req.method !== 'GET') {
+        return Response.json(
+          { error: 'METHOD_NOT_ALLOWED', message: `Method ${req.method} not allowed` },
+          { status: 405 }
+        )
+      }
+      return await handleTrajectoryRoute(req, url, sessionId, segments)
     }
 
     if (subResource === 'git-info') {
@@ -236,6 +289,16 @@ export async function handleSessionsApi(
         )
       }
       return await branchSession(req, sessionId)
+    }
+
+    if (subResource === 'side-chats') {
+      if (segments.length > 5) throw ApiError.notFound('Side chat route not found')
+      return await handleSideChatsRoute(req, sessionId, segments[4])
+    }
+
+    if (subResource === 'side-question') {
+      if (segments.length > 5) throw ApiError.notFound('Side question route not found')
+      return await handleSideQuestionRoute(req, url, sessionId, segments[4])
     }
 
     if (subResource === 'turn-checkpoints') {
@@ -399,6 +462,11 @@ export async function handleSessionsApi(
         )
     }
   } catch (error) {
+    const code = (error as { code?: string } | null)?.code
+    const status = code === 'TRACE_PAGE_STALE' || code === 'HISTORY_PAGE_STALE' ? 409
+      : code === 'TRACE_RECORD_TOO_LARGE' ? 413
+      : code === 'TRACE_INDEX_BUSY' ? 503 : code === 'HISTORY_QUEUE_FULL' ? 429 : undefined
+    if (status) return errorResponse(new ApiError(status, error instanceof Error ? error.message : code!, code))
     return errorResponse(error)
   }
 }
@@ -409,6 +477,7 @@ export async function handleSessionsApi(
 
 async function listSessions(req: Request, url: URL): Promise<Response> {
   const project = url.searchParams.get('project') || undefined
+  const view = url.searchParams.get('view')
   const requestedLimit = parseInt(url.searchParams.get('limit') || '20', 10)
   const offset = parseInt(url.searchParams.get('offset') || '0', 10)
 
@@ -420,6 +489,19 @@ async function listSessions(req: Request, url: URL): Promise<Response> {
   }
 
   const petAccess = isPetAccessAuthorized(req)
+  if (!petAccess && view !== null) {
+    if (view !== 'sidebar') throw ApiError.badRequest('Invalid session list view')
+    const rawPerProjectLimit = url.searchParams.get('perProjectLimit') ?? '6'
+    if (!/^\d+$/.test(rawPerProjectLimit)) throw ApiError.badRequest('Invalid perProjectLimit parameter')
+    const perProjectLimit = Number(rawPerProjectLimit)
+    if (!Number.isSafeInteger(perProjectLimit) || perProjectLimit <= 0) {
+      throw ApiError.badRequest('Invalid perProjectLimit parameter')
+    }
+    return Response.json({
+      ...await sessionService.listProjectPreviews(perProjectLimit),
+      index: localIndexCoordinator.getPublicStatus(),
+    })
+  }
   const limit = petAccess ? Math.min(requestedLimit, PET_SESSION_LIMIT) : requestedLimit
   const result = await sessionService.listSessions({
     ...(petAccess ? {} : { project }),
@@ -448,24 +530,38 @@ async function listSessions(req: Request, url: URL): Promise<Response> {
 }
 
 async function getSession(sessionId: string): Promise<Response> {
-  const detail = await sessionService.getSession(sessionId)
-  if (!detail) {
-    throw ApiError.notFound(`Session not found: ${sessionId}`)
-  }
-  return Response.json(detail)
-}
-
-async function getSessionMessages(sessionId: string): Promise<Response> {
-  const [messages, taskNotifications] = await Promise.all([
-    sessionService.getSessionMessages(sessionId),
-    sessionService.getSessionTaskNotifications(sessionId),
+  const [summary, history] = await Promise.all([
+    sessionService.getSessionSummary(sessionId),
+    sessionService.getSessionHistoryPage(sessionId),
   ])
-  return Response.json({ messages, taskNotifications })
+  if (!summary) throw ApiError.notFound(`Session not found: ${sessionId}`)
+  return Response.json({ ...summary, ...history })
 }
 
-async function getSessionTrace(sessionId: string): Promise<Response> {
+async function getSessionMessages(req: Request, sessionId: string, url: URL): Promise<Response> {
+  const mode = url.searchParams.get('mode')
+  if (mode !== null && mode !== 'full' && mode !== 'page') throw ApiError.badRequest('Invalid history mode')
+  const cursor = url.searchParams.get('cursor') ?? undefined
+  // A full read always starts from the tail; mixing it with a cursor would
+  // silently turn it back into a paged read with a larger budget.
+  if (mode === 'full' && cursor) throw ApiError.badRequest('mode=full does not take a cursor')
+  return Response.json(await sessionService.getSessionHistoryPage(sessionId, {
+    cursor,
+    // `mode=full` returns the whole transcript up to the reader's byte budget in
+    // one response so the desktop timeline never stitches pages together.
+    full: mode === 'full',
+    signal: req.signal,
+  }))
+}
+
+async function getSessionTrace(req: Request, sessionId: string, url: URL): Promise<Response> {
   const [trace, sessionMeta, messageSignature] = await Promise.all([
-    traceCaptureService.getSessionTrace(sessionId),
+    traceCaptureService.getSessionTraceOverview(sessionId, {
+      offset: parseTracePageOffset(url),
+      revisionToken: url.searchParams.get('revisionToken') ?? undefined,
+      scanCursor: url.searchParams.get('scanCursor') ?? undefined,
+      signal: req.signal,
+    }),
     getSessionTraceMeta(sessionId),
     sessionService.getSessionMessagesSignature(sessionId),
   ])
@@ -484,6 +580,40 @@ async function getSessionTrace(sessionId: string): Promise<Response> {
   })
 }
 
+async function handleTrajectoryRoute(req: Request, url: URL, sessionId: string, segments: string[]): Promise<Response> {
+  const agentId = parseAgentIdParam(url.searchParams.get('agentId'))
+  const leaf = (index: number): string => {
+    try {
+      return decodeURIComponent(segments[index] ?? '')
+    } catch {
+      throw ApiError.badRequest('Invalid trajectory path')
+    }
+  }
+  if (segments.length === 4) {
+    return Response.json(await getTrajectoryPage(sessionId, {
+      cursor: url.searchParams.get('cursor') || undefined,
+      after: url.searchParams.get('after') || undefined,
+      agentId,
+      signal: req.signal,
+    }))
+  }
+  if (segments.length === 6 && segments[4] === 'rows') {
+    return Response.json(await getTrajectoryRowDetail(sessionId, leaf(5), url.searchParams.get('loc'), { agentId, signal: req.signal }))
+  }
+  if (segments.length === 6 && segments[4] === 'snapshots') {
+    return Response.json(await getTrajectorySnapshotBlob(sessionId, leaf(5), req.signal))
+  }
+  throw ApiError.notFound('Trajectory route not found')
+}
+
+function parseTracePageOffset(url: URL): number {
+  const value = url.searchParams.get('offset') ?? '0'
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    throw ApiError.badRequest('Invalid trace offset')
+  }
+  return Number(value)
+}
+
 async function getSessionTraceMeta(sessionId: string): Promise<{
   title: string
   projectPath: string
@@ -499,12 +629,45 @@ async function getSessionTraceMeta(sessionId: string): Promise<{
   }
 }
 
-async function getSessionTraceCall(sessionId: string, callId: string | undefined): Promise<Response> {
+/** Mirrors `TRACE_NEAR_MAX_WINDOW_MS` in the trace service, which re-validates. */
+const TRACE_NEAR_MAX_WINDOW_MS = 60 * 60 * 1000
+const TRACE_NEAR_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/
+
+function parseTraceNearTime(url: URL, name: 'from' | 'to'): number {
+  const value = url.searchParams.get(name)
+  const time = value && TRACE_NEAR_TIME_RE.test(value) ? Date.parse(value) : Number.NaN
+  if (!Number.isFinite(time)) throw ApiError.badRequest(`${name} must be an ISO timestamp`)
+  return time
+}
+
+async function getSessionTraceCallsNear(req: Request, sessionId: string, url: URL): Promise<Response> {
+  const from = parseTraceNearTime(url, 'from')
+  const to = parseTraceNearTime(url, 'to')
+  if (to < from) throw ApiError.badRequest('to must not be earlier than from')
+  if (to - from > TRACE_NEAR_MAX_WINDOW_MS) throw ApiError.badRequest('The trace lookup window is at most one hour')
+  const near = await traceCaptureService.getSessionTraceCallsNear(sessionId, {
+    from: new Date(from).toISOString(),
+    to: new Date(to).toISOString(),
+    signal: req.signal,
+  })
+  return Response.json({ ...near, calls: near.calls.map((call) => trimTraceCallPreviews(call)) })
+}
+
+function parseTraceCallLocator(url: URL): [number, number] | undefined {
+  const value = url.searchParams.get('at')
+  if (value === null || value === '') return undefined
+  const match = /^(\d{1,15})-(\d{1,15})$/.exec(value)
+  const range = match ? [Number(match[1]), Number(match[2])] as [number, number] : null
+  if (!range || range[1] <= range[0]) throw ApiError.badRequest('Invalid trace call locator')
+  return range
+}
+
+async function getSessionTraceCall(sessionId: string, callId: string | undefined, url: URL): Promise<Response> {
   if (!callId || callId.trim().length === 0) {
     throw ApiError.badRequest('callId is required')
   }
 
-  const call = await traceCaptureService.getSessionTraceCall(sessionId, callId)
+  const call = await traceCaptureService.getSessionTraceCall(sessionId, callId, { at: parseTraceCallLocator(url) })
   if (!call) {
     throw ApiError.notFound(`Trace call not found: ${callId}`)
   }
@@ -531,11 +694,18 @@ async function handleSessionWorkspaceRoute(
       ))
     case 'search':
       return handleWorkspaceSearchRoute(workDir, url)
+    case 'stat':
+      return await runWorkspaceRequest(() => workspaceService.statFiles(
+        sessionId,
+        requireWorkspaceStatPaths(url),
+      ).then((files) => ({ files })))
     case 'file':
       return await runWorkspaceRequest(() => workspaceService.readFile(
         sessionId,
         requireWorkspacePath(url, 'file'),
       ))
+    case 'raw':
+      return await serveWorkspaceRaw(sessionId, requireWorkspacePath(url, 'raw'))
     case 'diff':
       return await runWorkspaceDiffRequest(() => workspaceService.getDiff(
         sessionId,
@@ -738,9 +908,9 @@ function isReviewPathRejection(error: unknown): error is Error {
 }
 
 async function createSession(req: Request): Promise<Response> {
-  let body: { workDir?: string; repository?: CreateSessionRepositoryOptions; permissionMode?: string }
+  let body: { workDir?: string; repository?: CreateSessionRepositoryOptions; permissionMode?: string; agentProfile?: 'standard' | 'lean' }
   try {
-    body = (await req.json()) as { workDir?: string; repository?: CreateSessionRepositoryOptions; permissionMode?: string }
+    body = (await req.json()) as { workDir?: string; repository?: CreateSessionRepositoryOptions; permissionMode?: string; agentProfile?: 'standard' | 'lean' }
   } catch {
     throw ApiError.badRequest('Invalid JSON body')
   }
@@ -768,7 +938,9 @@ async function createSession(req: Request): Promise<Response> {
     }
   }
 
-  const result = await sessionService.createSession(body.workDir, body.repository, body.permissionMode)
+  if (body.agentProfile !== undefined && body.agentProfile !== 'standard' && body.agentProfile !== 'lean') throw ApiError.badRequest('agentProfile must be standard or lean')
+  if (body.agentProfile === 'lean' && body.permissionMode === 'plan') throw ApiError.badRequest('Plan mode is unavailable in lean sessions. Choose another permission mode.')
+  const result = await sessionService.createSession(body.workDir, body.repository, body.permissionMode, body.agentProfile)
   recentProjectsCache = null
   return Response.json(result, { status: 201 })
 }
@@ -826,7 +998,7 @@ async function requireSessionWorkspace(sessionId: string): Promise<string> {
   return workDir
 }
 
-function requireWorkspacePath(url: URL, route: 'file' | 'diff'): string {
+function requireWorkspacePath(url: URL, route: 'file' | 'diff' | 'raw'): string {
   const filePath = url.searchParams.get('path')
   if (!filePath) {
     throw ApiError.badRequest(`path query parameter is required for workspace ${route}`)
@@ -834,18 +1006,75 @@ function requireWorkspacePath(url: URL, route: 'file' | 'diff'): string {
   return filePath
 }
 
+const MAX_WORKSPACE_STAT_PATHS = 20
+
+function requireWorkspaceStatPaths(url: URL): string[] {
+  const paths = [...new Set(url.searchParams.getAll('path').filter(Boolean))]
+  if (paths.length === 0) {
+    throw ApiError.badRequest('path query parameter is required for workspace stat')
+  }
+  if (paths.length > MAX_WORKSPACE_STAT_PATHS) {
+    throw ApiError.badRequest(`workspace stat accepts at most ${MAX_WORKSPACE_STAT_PATHS} paths`)
+  }
+  return paths
+}
+
+/**
+ * Turns a workspace service failure into the API error a client can act on.
+ * Shared by the JSON routes and the byte-streaming `raw` route so a path outside
+ * the workspace is a 403 and an unknown session a 404 on both.
+ */
+function mapWorkspaceError(error: unknown): unknown {
+  if (isOutsideWorkspaceError(error)) {
+    return new ApiError(403, error.message, 'FORBIDDEN')
+  }
+  if (isSessionNotFoundError(error)) {
+    return ApiError.notFound(error.message)
+  }
+  return error
+}
+
 async function runWorkspaceRequest<T>(operation: () => Promise<T>): Promise<Response> {
   try {
     return Response.json(await operation())
   } catch (error) {
-    if (isOutsideWorkspaceError(error)) {
-      throw new ApiError(403, error.message, 'FORBIDDEN')
-    }
-    if (isSessionNotFoundError(error)) {
-      throw ApiError.notFound(error.message)
-    }
-    throw error
+    throw mapWorkspaceError(error)
   }
+}
+
+/**
+ * Stream a workspace document's bytes to an in-app viewer.
+ *
+ * This is deliberately a `/api/sessions/:id/workspace/*` route rather than a
+ * static file route: the renderer fetches it with the bearer credential, the one
+ * form that works in the desktop shell, in a LAN browser and over remote access
+ * alike (an `<img>`/`<iframe>` subresource cannot carry the header, and remote
+ * access only exposes `/api/sessions`). Everything else about it — the workspace
+ * boundary, the extension allowlist, the size cap — lives in
+ * `WorkspaceService.resolveRawFile`.
+ */
+async function serveWorkspaceRaw(sessionId: string, requestedPath: string): Promise<Response> {
+  let file: WorkspaceRawFile
+  try {
+    file = await workspaceService.resolveRawFile(sessionId, requestedPath)
+  } catch (error) {
+    throw mapWorkspaceError(error)
+  }
+
+  return new Response(Bun.file(file.canonicalPath), {
+    status: 200,
+    headers: {
+      'Content-Type': file.format.mimeType,
+      // No hand-written Content-Length: the size validated above was read a
+      // moment ago, and this route's usual caller fetches a file an agent may be
+      // rewriting. Bun derives the length from the file it actually sends, so a
+      // figure copied from the earlier stat could only be redundant or wrong.
+      // A viewer refetches on a new `version`; a stale copy after an agent
+      // rewrites the file is worse than one revalidation.
+      'Cache-Control': 'private, no-cache',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  })
 }
 
 async function runWorkspaceDiffRequest<T extends { state?: string; error?: string }>(
@@ -880,6 +1109,8 @@ async function deleteSession(sessionId: string): Promise<Response> {
   closeSessionConnection(sessionId, 'session deleted')
   cleanupAdapterSessionMappings(sessionId)
   recentProjectsCache = null
+  // A deleted lead ends its reviewed team for good; Stop and lead restarts only pause it.
+  void endTeamsForParent(sessionId).catch(error => console.error(`[Sessions] Failed to end the deleted session's team: ${error}`))
   return Response.json({ ok: true })
 }
 
@@ -902,6 +1133,7 @@ async function batchDeleteSessions(req: Request): Promise<Response> {
   for (const sessionId of result.successes) {
     closeSessionConnection(sessionId, 'session deleted')
     cleanupAdapterSessionMappings(sessionId)
+    void endTeamsForParent(sessionId).catch(error => console.error(`[Sessions] Failed to end the deleted session's team: ${error}`))
   }
   if (result.successes.length > 0) {
     recentProjectsCache = null
@@ -980,9 +1212,11 @@ async function getSessionSlashCommands(sessionId: string): Promise<Response> {
     throw ApiError.notFound(`Session not found: ${sessionId}`)
   }
 
-  const hasCliList = cachedCommands.length > 0
+  const lean = (await sessionService.getSessionLaunchInfo(sessionId))?.agentProfile === 'lean'
+  const hasCliList = !lean && cachedCommands.length > 0
   const skillCommands = await listSkillSlashCommands(workDir, {
-    includeCompiledIn: !hasCliList,
+    includeCompiledIn: !lean && !hasCliList,
+    agentProfile: lean ? 'lean' : undefined,
   })
   const slashCommands = hasCliList
     ? mergeSessionSlashCommands(cachedCommands, skillCommands)
@@ -1001,7 +1235,7 @@ async function getSessionInspection(req: Request, sessionId: string, url: URL): 
   let transcriptSnapshot: Awaited<ReturnType<typeof sessionService.getInspectionTranscriptSnapshot>> | undefined
   const getTranscriptSnapshot = async () => {
     if (transcriptSnapshot !== undefined) return transcriptSnapshot
-    transcriptSnapshot = await sessionService.getInspectionTranscriptSnapshot(sessionId).catch(() => null)
+    transcriptSnapshot = await sessionService.getInspectionTranscriptSnapshot(sessionId)
     return transcriptSnapshot
   }
 
@@ -1225,6 +1459,7 @@ async function runGitInfoCommand(workDir: string, args: string[]): Promise<strin
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'ignore',
+      windowsHide: true,
     })
 
     const output = new Response(proc.stdout).text()
@@ -1373,6 +1608,7 @@ async function rewindSession(req: Request, sessionId: string): Promise<Response>
 }
 
 async function branchSession(req: Request, sessionId: string): Promise<Response> {
+  if ((await sessionService.getSessionLaunchInfo(sessionId))?.agentProfile === 'lean') throw ApiError.conflict('Forking is unavailable in lean sessions')
   let body: { targetMessageId?: unknown; title?: unknown }
   try {
     body = (await req.json()) as { targetMessageId?: unknown; title?: unknown }
@@ -1469,13 +1705,14 @@ async function getTurnCheckpointDiff(sessionId: string, url: URL): Promise<Respo
 }
 
 async function patchSession(req: Request, sessionId: string): Promise<Response> {
-  let body: { title?: string }
+  let body: { title?: string; agentProfile?: unknown }
   try {
-    body = (await req.json()) as { title?: string }
+    body = (await req.json()) as { title?: string; agentProfile?: unknown }
   } catch {
     throw ApiError.badRequest('Invalid JSON body')
   }
 
+  if ('agentProfile' in body) throw ApiError.conflict('Agent profile is locked for this conversation. Create a new conversation to change it.')
   if (!body.title || typeof body.title !== 'string') {
     throw ApiError.badRequest('title (string) is required in request body')
   }
@@ -1498,6 +1735,8 @@ type RecentProjectEntry = {
 // In-memory cache for recent projects (TTL: 30s)
 let recentProjectsCache: {
   scope: string
+  /** How many sessions were scanned to build `projects` — see getRecentProjects. */
+  scanLimit: number
   projects: RecentProjectEntry[]
   timestamp: number
 } | null = null
@@ -1518,12 +1757,18 @@ function isDesktopWorktreeBranchName(branch: string | null): boolean {
 
 async function getRecentProjects(url: URL): Promise<Response> {
   const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit') || '10', 10) || 10, 1), 500)
-  const sessionScanLimit = Math.min(Math.max(limit * 16, 100), 500)
+  const scanParam = parseInt(url.searchParams.get('scan') || '', 10)
+  const sessionScanLimit = Number.isFinite(scanParam)
+    ? Math.min(Math.max(scanParam, 100), 5000)
+    : Math.min(Math.max(limit * 16, 100), 500)
   const scope = path.resolve(getClaudeConfigHomeDir())
 
-  // Return cached response if fresh
+  // Return cached response if fresh. The cache is only valid for requests whose
+  // scan depth it already covers — a shallow (small-limit) scan must not serve
+  // a deeper one, or older projects would be silently truncated away.
   if (
     recentProjectsCache?.scope === scope &&
+    recentProjectsCache.scanLimit >= sessionScanLimit &&
     Date.now() - recentProjectsCache.timestamp < RECENT_PROJECTS_CACHE_TTL
   ) {
     return Response.json({ projects: recentProjectsCache.projects.slice(0, limit) })
@@ -1632,6 +1877,6 @@ async function getRecentProjects(url: URL): Promise<Response> {
   // Sort by most recent
   projects.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt))
 
-  recentProjectsCache = { scope, projects, timestamp: Date.now() }
+  recentProjectsCache = { scope, scanLimit: sessionScanLimit, projects, timestamp: Date.now() }
   return Response.json({ projects: projects.slice(0, limit) })
 }

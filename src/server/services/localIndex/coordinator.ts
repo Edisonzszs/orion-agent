@@ -1,4 +1,5 @@
 import { lstat, readdir, stat } from 'node:fs/promises'
+import { migrationMaintenance } from '../../migrationMaintenance.js'
 import { basename, join, relative, resolve, sep } from 'node:path'
 import { getClaudeConfigHomeDir } from '../../../utils/envUtils.js'
 import {
@@ -24,6 +25,7 @@ import {
 } from './sessionIndex.js'
 import {
   createSessionProjector,
+  LOCAL_INDEX_SOURCE_LIMIT,
   SESSION_SUMMARY_PARSER_VERSION,
   type SessionProjector,
   type SessionSourceCandidate,
@@ -112,6 +114,20 @@ export type LocalIndexCoordinatorDependencies = {
 }
 
 export const LOCAL_INDEX_STORAGE_LIMIT_BYTES = 512 * 1024 * 1024
+
+/**
+ * Failures that belong to a single transcript. The rest of the committed
+ * snapshot stays complete and current, so list reads can keep using it and
+ * read just these transcripts from disk. Anything else (storage, SQLite,
+ * discovery, watcher) leaves the whole snapshot suspect.
+ */
+const SOURCE_SCOPED_FAILURE_CODES = new Set([
+  LOCAL_INDEX_SOURCE_LIMIT,
+  'LOCAL_INDEX_SOURCE_CHANGED',
+  'LOCAL_INDEX_TRANSIENT_IO',
+])
+// Past this many the overlay would approach the cost of a full scan.
+export const MAX_SOURCE_SCOPED_FAILURES = 32
 
 const OFF_STATUS: LocalIndexStatus = {
   mode: 'off',
@@ -396,13 +412,22 @@ export async function discoverActivityTranscriptSources(
   return { complete, candidates }
 }
 
+/**
+ * The public state describes whether a committed snapshot can be served, not
+ * whether a reconciliation happens to be running. `backfill_state.state` only
+ * records projection progress, so it cannot answer that; committed rows can.
+ * Reopening an index that already has some keeps it servable while the
+ * catch-up generation runs, and an empty one stays `building` so an empty page
+ * is read as "still loading" rather than "there are no sessions".
+ */
 function initialBuildingStatus(
   mode: Exclude<LocalIndexMode, 'off'>,
   persisted: PersistedBackfillState | null,
+  hasCommittedRows: boolean,
 ): LocalIndexStatus {
   return {
     mode,
-    state: 'building',
+    state: hasCommittedRows ? 'ready' : 'building',
     discovered: persisted?.discovered ?? 0,
     indexed: persisted?.indexed ?? 0,
     degradedSources: persisted?.degraded ?? 0,
@@ -465,25 +490,60 @@ export function createLocalIndexCoordinator(
   let storageLimited = false
   let failedPaths = new Map<string, string>()
   let fullSweepFailureCode: string | null = null
+  // A code restored from the previous run's backfill state describes that
+  // run; this run's first sweep replaces it.
+  let fullSweepFailureFromPreviousRun = false
+  // Set while the public state is degraded for a reason that is not tied to
+  // one transcript; cleared wherever the state is recomputed from bookkeeping.
+  let indexScopedFailureCode: string | null = null
+  // Whether committed rows describe a complete snapshot: rows existed at
+  // startup, or a discovery generation has finished.
+  let servableSnapshot = false
+  // Per-path failures recorded by the discovery generation that is still
+  // running. Its unattributed failures are only recorded at its end, together
+  // with `fullSweepFailureCode`.
+  let activeSweepFailures: {
+    generation: number
+    paths: Map<string, string>
+  } | null = null
   let lifecycleRevision = 0
   let startPromise: Promise<void> | undefined
   let stopPromise: Promise<void> | undefined
   let rebuildPromise: Promise<LocalIndexStatus> | undefined
   let runtimeReconfigurePromise: Promise<void> | undefined
   let databaseFailureCooldownUntil = 0
+  let checkpointBusy = false
   let scheduling: LocalIndexSchedulingMetrics = {
     maxBatchSize: 0,
     yieldCount: 0,
   }
 
+  const noteTransientDatabaseBusy = (): void => {
+    databaseFailureCooldownUntil = Math.max(
+      databaseFailureCooldownUntil,
+      now() + busyCooldownMs,
+    )
+  }
+
+  /**
+   * A busy passive checkpoint means some WAL frames are still in use, not that
+   * the committed snapshot is unreadable. Remember it so the checkpoint is not
+   * retried on every reconciliation, but keep serving reads: cutting them off
+   * for the whole cooldown would drop the sidebar back to a full JSONL scan
+   * each time a writer happens to be mid-transaction.
+   */
+  const noteCheckpointBusy = (): void => {
+    checkpointBusy = true
+    databaseFailureCooldownUntil = Math.max(
+      databaseFailureCooldownUntil,
+      now() + busyCooldownMs,
+    )
+  }
+
   const markDegraded = (error: unknown, fallback: string): void => {
     const code = errorCode(error, fallback)
-    if (code === 'SQLITE_BUSY') {
-      databaseFailureCooldownUntil = Math.max(
-        databaseFailureCooldownUntil,
-        now() + busyCooldownMs,
-      )
-    }
+    indexScopedFailureCode = code
+    if (code === 'SQLITE_BUSY') noteTransientDatabaseBusy()
     const currentStatus = status.mode === mode
       ? status
       : { ...OFF_STATUS, mode }
@@ -510,9 +570,10 @@ export function createLocalIndexCoordinator(
     try {
       const checkpoint = activeDatabase.checkpointPassive?.()
       if (checkpoint && checkpoint.busy > 0) {
-        markDegraded({ code: 'SQLITE_BUSY' }, 'LOCAL_INDEX_CHECKPOINT_FAILED')
+        noteCheckpointBusy()
         return
       }
+      checkpointBusy = false
       const storage = activeDatabase.getStorageStats?.()
       if (!storage) return
       status = {
@@ -708,10 +769,23 @@ export function createLocalIndexCoordinator(
     let genericFailureCount = 0
     let genericFailureCode: string | null = null
     let degraded = 0
+    const sweepFailures = {
+      generation: expectedGeneration,
+      paths: sweepFailedPaths,
+    }
+    activeSweepFailures = sweepFailures
 
+    indexScopedFailureCode = null
     status = {
       ...status,
-      state: outstandingReconciliationFailures() > 0 ? 'degraded' : 'building',
+      // A catch-up over an already-served snapshot is not a rebuild. Keep
+      // serving it while this generation runs; only a snapshot that never
+      // finished (or one with rows still unaccounted for) is `building`.
+      state: outstandingReconciliationFailures() > 0
+        ? 'degraded'
+        : status.state === 'ready'
+          ? 'ready'
+          : 'building',
       // A new discovery generation resets to rows that are actually persisted.
       // From this point both counters only move forward until the generation ends.
       discovered: knownPaths.size,
@@ -886,6 +960,8 @@ export function createLocalIndexCoordinator(
         for (const [path, code] of sweepFailedPaths) failedPaths.set(path, code)
         fullSweepFailureCode = genericFailureCode ?? 'LOCAL_INDEX_DISCOVERY_INCOMPLETE'
       }
+      fullSweepFailureFromPreviousRun = false
+      if (activeSweepFailures === sweepFailures) activeSweepFailures = null
       try {
         await runActivityDiscoveryGeneration(
           signal,
@@ -915,6 +991,8 @@ export function createLocalIndexCoordinator(
       }
       if (!isActiveGeneration()) return
       const outstandingFailures = outstandingReconciliationFailures()
+      indexScopedFailureCode = null
+      servableSnapshot = true
       status = {
         ...status,
         state: outstandingFailures === 0 && watcherHealthy ? 'ready' : 'degraded',
@@ -929,8 +1007,11 @@ export function createLocalIndexCoordinator(
         isActiveGeneration()
       ) {
         fullSweepFailureCode = errorCode(error, 'LOCAL_INDEX_DISCOVERY_FAILED')
+        fullSweepFailureFromPreviousRun = false
         markDegraded({ code: fullSweepFailureCode }, 'LOCAL_INDEX_DISCOVERY_FAILED')
       }
+    } finally {
+      if (activeSweepFailures === sweepFailures) activeSweepFailures = null
     }
   }
 
@@ -954,9 +1035,17 @@ export function createLocalIndexCoordinator(
     if (!isActiveGeneration()) return
     refreshStorageStatus(activeDatabase)
     if (storageLimited) return
+    indexScopedFailureCode = null
     status = {
       ...status,
-      state: outstandingReconciliationFailures() > 0 ? 'degraded' : 'building',
+      // Reconciling a watched batch never withdraws a snapshot that is already
+      // being served. `building` is reserved for the first generation, before
+      // any complete snapshot exists.
+      state: outstandingReconciliationFailures() > 0
+        ? 'degraded'
+        : status.state === 'building'
+          ? 'building'
+          : 'ready',
       degradedSources: outstandingReconciliationFailures(),
       lastErrorCode: latestFailedPathCode() ?? fullSweepFailureCode,
     }
@@ -1021,6 +1110,7 @@ export function createLocalIndexCoordinator(
     if (!isActiveGeneration()) return
     const count = activeIndex.countSources()
     const outstandingFailures = outstandingReconciliationFailures()
+    indexScopedFailureCode = null
     status = {
       ...status,
       state: outstandingFailures === 0 && watcherHealthy ? 'ready' : 'degraded',
@@ -1123,7 +1213,12 @@ export function createLocalIndexCoordinator(
       fullSweepFailureCode = persisted?.state === 'degraded' && failedPaths.size === 0
         ? persisted.lastErrorCode ?? 'LOCAL_INDEX_DISCOVERY_INCOMPLETE'
         : null
-      status = initialBuildingStatus(mode, persisted)
+      fullSweepFailureFromPreviousRun = fullSweepFailureCode !== null
+      indexScopedFailureCode = null
+      activeSweepFailures = null
+      const hasCommittedRows = activeIndex.countSources() > 0
+      servableSnapshot = hasCommittedRows
+      status = initialBuildingStatus(mode, persisted, hasCommittedRows)
       if (outstandingReconciliationFailures() > 0) {
         status = {
           ...status,
@@ -1330,10 +1425,11 @@ export function createLocalIndexCoordinator(
 
   const indexReadAllowed = (): boolean =>
     synchronizeRuntimeConfiguration() &&
-    now() >= databaseFailureCooldownUntil
+    (checkpointBusy || now() >= databaseFailureCooldownUntil)
 
   const coordinator: LocalIndexCoordinator = {
     async start(): Promise<void> {
+      if (migrationMaintenance.isActive) return
       if (started) {
         if (synchronizeRuntimeConfiguration()) return
         await runtimeReconfigurePromise
@@ -1389,6 +1485,28 @@ export function createLocalIndexCoordinator(
       }
     },
 
+    getSourceScopedFailurePaths(): readonly string[] | null {
+      if (
+        !indexReadAllowed() ||
+        !index ||
+        !servableSnapshot ||
+        !watcherHealthy ||
+        storageLimited ||
+        indexScopedFailureCode !== null ||
+        (fullSweepFailureCode !== null && !fullSweepFailureFromPreviousRun)
+      ) return null
+      const sweep = activeSweepFailures?.generation === generation
+        ? activeSweepFailures
+        : null
+      const paths = new Map(failedPaths)
+      if (sweep) for (const [path, code] of sweep.paths) paths.set(path, code)
+      if (paths.size > MAX_SOURCE_SCOPED_FAILURES) return null
+      for (const code of paths.values()) {
+        if (!SOURCE_SCOPED_FAILURE_CODES.has(code)) return null
+      }
+      return [...paths.keys()]
+    },
+
     isActivityScopeReady(): boolean {
       if (
         !indexReadAllowed() ||
@@ -1437,6 +1555,18 @@ export function createLocalIndexCoordinator(
       }
     },
 
+    getSessionSuggestionMetadata(sessionIds) {
+      if (!indexReadAllowed() || !index?.getSessionSuggestionMetadata) return null
+      try { return index.getSessionSuggestionMetadata(sessionIds) }
+      catch (error) { markDegraded(error, 'LOCAL_INDEX_READ_FAILED'); return null }
+    },
+
+    searchSessionMetadata(query, options): SessionIndexPage | null {
+      if (!indexReadAllowed() || !index?.searchSessionMetadata) return null
+      try { return index.searchSessionMetadata(query, options) }
+      catch (error) { markDegraded(error, 'LOCAL_INDEX_READ_FAILED'); return null }
+    },
+
     findSearchCandidates(
       filters: SessionSearchCandidateFilters,
     ): IndexedSessionSearchCandidate[] | null {
@@ -1466,6 +1596,16 @@ export function createLocalIndexCoordinator(
       } catch (error) {
         markDegraded(error, 'LOCAL_INDEX_READ_FAILED')
         return null
+      }
+    },
+
+    updateSessionTitle(sessionId: string, title: string): boolean {
+      if (!synchronizeRuntimeConfiguration() || !index?.updateSessionTitle) return false
+      try {
+        return index.updateSessionTitle(sessionId, title)
+      } catch (error) {
+        markDegraded(error, 'LOCAL_INDEX_TITLE_WRITE_FAILED')
+        return false
       }
     },
 

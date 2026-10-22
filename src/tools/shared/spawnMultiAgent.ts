@@ -1,3 +1,5 @@
+import { resolveTeammateModel } from '../../utils/swarm/resolveTeammateModel.js'
+export { resolveTeammateModel } from '../../utils/swarm/resolveTeammateModel.js'
 /**
  * Shared spawn module for teammate creation.
  * Extracted from TeammateTool to allow reuse by AgentTool.
@@ -19,13 +21,11 @@ import type { InProcessTeammateTaskState } from '../../tasks/InProcessTeammateTa
 import { formatAgentId } from '../../utils/agentId.js'
 import { quote } from '../../utils/bash/shellQuote.js'
 import { isInBundledMode } from '../../utils/bundledMode.js'
-import { getGlobalConfig } from '../../utils/config.js'
 import { getCwd } from '../../utils/cwd.js'
 import { logForDebugging } from '../../utils/debug.js'
 import type { EffortValue } from '../../utils/effort.js'
 import { errorMessage } from '../../utils/errors.js'
 import { execFileNoThrow } from '../../utils/execFileNoThrow.js'
-import { parseUserSpecifiedModel } from '../../utils/model/model.js'
 import type { PermissionMode } from '../../utils/permissions/PermissionMode.js'
 import { isTmuxAvailable } from '../../utils/swarm/backends/detection.js'
 import {
@@ -54,6 +54,7 @@ import { buildInheritedEnvVars } from '../../utils/swarm/spawnUtils.js'
 import {
   mutateTeamFileAsync,
   readTeamFileAsync,
+  removeMemberByAgentId,
   sanitizeAgentName,
   sanitizeName,
 } from '../../utils/swarm/teamHelpers.js'
@@ -64,10 +65,12 @@ import {
   isInsideTmux,
   sendCommandToPane,
 } from '../../utils/swarm/teammateLayoutManager.js'
-import { getHardcodedTeammateModelFallback } from '../../utils/swarm/teammateModel.js'
 import { registerTask } from '../../utils/task/framework.js'
 import { writeToMailbox } from '../../utils/teammateMailbox.js'
 import type { ThinkingConfig } from '../../utils/thinking.js'
+import { getTeamLeaderRuntime, isTeamReviewRequired } from '../../utils/swarm/teamPlanPolicy.js'
+import { ensureTeamDraft, readTeamPlan, stageMember } from '../../utils/swarm/teamPlanStore.js'
+import { snapshotTeamAgents } from '../TeamPlanTool/context.js'
 import type {
   CustomAgentDefinition,
   PluginAgentDefinition,
@@ -77,83 +80,15 @@ import {
   isPluginAgent,
 } from '../AgentTool/loadAgentsDir.js'
 
-function getDefaultTeammateModel(leaderModel: string | null): string {
-  const configured = getGlobalConfig().teammateDefaultModel
-  if (typeof configured === 'string' && configured.trim()) {
-    return parseUserSpecifiedModel(configured)
-  }
-  // Unset (`undefined`) and /config "Default" (`null`) both follow the leader.
-  // A first-party Opus ID here is what sent mapped third-party teammates
-  // (cc-switch DeepSeek, etc.) to the upstream's most expensive model.
-  return leaderModel ?? getHardcodedTeammateModelFallback()
-}
-
-/**
- * Resolve a teammate model using the same precedence for tmux and in-process
- * teammates: concrete env override, invocation override, selected Agent
- * definition, then leader/default. `inherit` is never forwarded literally;
- * it falls through to the next source. gh-31069 documents why passing it to
- * --model is invalid.
- *
- * Exported for testing.
- */
-export function resolveTeammateModel(
-  inputModel: string | undefined,
-  leaderModel: string | null,
-  agentModel?: string,
-  hasAgentDefinition = agentModel !== undefined,
-): string {
-  const normalizeModelSpec = (
-    value: string | undefined,
-  ): string | undefined => {
-    const trimmed = value?.trim()
-    return trimmed || undefined
-  }
-
-  const configuredSubagentModel = normalizeModelSpec(
-    process.env.CLAUDE_CODE_SUBAGENT_MODEL,
-  )
-  if (
-    configuredSubagentModel &&
-    configuredSubagentModel.toLowerCase() !== 'inherit'
-  ) {
-    return parseUserSpecifiedModel(configuredSubagentModel)
-  }
-
-  const invocationModel = normalizeModelSpec(inputModel)
-  if (invocationModel) {
-    if (invocationModel.toLowerCase() === 'inherit') {
-      return leaderModel ?? getDefaultTeammateModel(leaderModel)
-    }
-    return parseUserSpecifiedModel(invocationModel)
-  }
-
-  if (hasAgentDefinition) {
-    const definitionModel = normalizeModelSpec(agentModel)
-    if (
-      definitionModel &&
-      definitionModel.toLowerCase() !== 'inherit'
-    ) {
-      // Agent page / frontmatter is the highest teammate-specific pin.
-      // Resolve aliases so `opus` on a mapped provider becomes that
-      // provider's opus slot, not a first-party Opus ID.
-      return parseUserSpecifiedModel(definitionModel)
-    }
-    // Official Agent frontmatter defaults to `inherit`, so a selected Agent
-    // follows the leader when its model is omitted or explicitly inherit.
-    return leaderModel ?? getDefaultTeammateModel(leaderModel)
-  }
-
-  // Plain teammates: a pinned /config teammateDefaultModel still wins;
-  // otherwise follow the leader (same as an Agent whose model is inherit).
-  return getDefaultTeammateModel(leaderModel)
-}
-
 // ============================================================================
 // Types
 // ============================================================================
 
 export type SpawnOutput = {
+  staged?: boolean
+  plan_id?: string
+  revision?: number
+  message?: string
   teammate_id: string
   agent_id: string
   agent_type?: string
@@ -356,7 +291,14 @@ export async function generateUniqueTeammateName(
     return baseName
   }
 
-  const existingNames = new Set(teamFile.members.map(m => m.name.toLowerCase()))
+  return pickUniqueTeammateName(baseName, teamFile.members)
+}
+
+function pickUniqueTeammateName(
+  baseName: string,
+  members: ReadonlyArray<{ name: string }>,
+): string {
+  const existingNames = new Set(members.map(m => m.name.toLowerCase()))
 
   // If the base name doesn't exist, use it as-is
   if (!existingNames.has(baseName.toLowerCase())) {
@@ -955,18 +897,6 @@ async function handleSpawnInProcess(
     )
   }
 
-  // Generate unique name if duplicate exists in team
-  const uniqueName = await generateUniqueTeammateName(name, teamName)
-
-  // Sanitize the name to prevent @ in agent IDs
-  const sanitizedName = sanitizeAgentName(uniqueName)
-
-  // Generate deterministic agent ID from name and team
-  const teammateId = formatAgentId(sanitizedName, teamName)
-
-  // Assign a unique color to this teammate
-  const teammateColor = assignTeammateColor(teammateId)
-
   // Look up custom agent definition if agent_type is provided
   let agentDefinition:
     | CustomAgentDefinition
@@ -985,6 +915,36 @@ async function handleSpawnInProcess(
     )
   }
 
+  // Reserve a unique name and put the member on the roster under the
+  // team-file lock before the teammate starts: concurrent spawns can never
+  // pick the same name, and a running teammate is always on the roster.
+  // Sanitize first (no @ in agent IDs) so uniqueness covers the name used.
+  const baseName = sanitizeAgentName(name)
+  let sanitizedName = baseName
+  let teammateId = formatAgentId(baseName, teamName)
+  let teammateColor: ReturnType<typeof assignTeammateColor> | undefined
+  await mutateTeamFileAsync(teamName, (teamFile) => {
+    sanitizedName = pickUniqueTeammateName(baseName, teamFile.members)
+    // Generate deterministic agent ID from name and team
+    teammateId = formatAgentId(sanitizedName, teamName)
+    // Assign a unique color to this teammate
+    teammateColor = assignTeammateColor(teammateId)
+    teamFile.members.push({
+      agentId: teammateId,
+      name: sanitizedName,
+      agentType: agent_type,
+      model,
+      prompt,
+      color: teammateColor,
+      planModeRequired: plan_mode_required,
+      joinedAt: Date.now(),
+      tmuxPaneId: 'in-process',
+      cwd: getCwd(),
+      subscriptions: [],
+      backendType: 'in-process',
+    })
+  })
+
   // Spawn in-process teammate
   const config: InProcessSpawnConfig = {
     name: sanitizedName,
@@ -998,6 +958,12 @@ async function handleSpawnInProcess(
   const result = await spawnInProcessTeammate(config, context)
 
   if (!result.success) {
+    // Give the reserved name back
+    await removeMemberByAgentId(teamName, teammateId).catch(error =>
+      logForDebugging(
+        `[handleSpawnInProcess] could not release ${teammateId}: ${errorMessage(error)}`,
+      ),
+    )
     throw new Error(result.error ?? 'Failed to spawn in-process teammate')
   }
 
@@ -1009,7 +975,7 @@ async function handleSpawnInProcess(
   // Start the agent execution loop (fire-and-forget)
   if (result.taskId && result.teammateContext && result.abortController) {
     startInProcessTeammate({
-      identity: {
+      identity: result.identity ?? {
         agentId: teammateId,
         agentName: sanitizedName,
         teamName,
@@ -1082,23 +1048,6 @@ async function handleSpawnInProcess(
         },
       },
     }
-  })
-
-  await mutateTeamFileAsync(teamName, (teamFile) => {
-    teamFile.members.push({
-      agentId: teammateId,
-      name: sanitizedName,
-      agentType: agent_type,
-      model,
-      prompt,
-      color: teammateColor,
-      planModeRequired: plan_mode_required,
-      joinedAt: Date.now(),
-      tmuxPaneId: 'in-process',
-      cwd: getCwd(),
-      subscriptions: [],
-      backendType: 'in-process',
-    })
   })
 
   // Note: Do NOT send the prompt via mailbox for in-process teammates.
@@ -1182,5 +1131,48 @@ export async function spawnTeammate(
   config: SpawnTeammateConfig,
   context: ToolUseContext,
 ): Promise<{ data: SpawnOutput }> {
+  const teamName = config.team_name ?? context.getAppState().teamContext?.teamName
+  const existingPlan = teamName ? await readTeamPlan(teamName) : null
+  if (isTeamReviewRequired() || existingPlan) {
+    if (!teamName) throw new Error('Create a team before proposing teammates.')
+    if (existingPlan && existingPlan.sessionId !== getSessionId()) {
+      throw new Error('Only the owning team leader can propose members.')
+    }
+    const agentCatalog = snapshotTeamAgents(context)
+    const agentType = config.agent_type || 'general-purpose'
+    const agentSnapshot = agentCatalog[agentType]
+    if (!agentSnapshot) throw new Error(`Agent preset '${agentType}' is unavailable.`)
+    if (agentSnapshot.configurationError) throw new Error(agentSnapshot.configurationError)
+    const leaderRuntime = existingPlan?.leaderRuntime ?? getTeamLeaderRuntime(context.getAppState().mainLoopModel ?? '')
+    await ensureTeamDraft(teamName, getSessionId(), leaderRuntime, { workDir: getCwd(), agentCatalog })
+    const modelId = resolveTeammateModel(config.model, leaderRuntime.modelId, agentSnapshot.model, true)
+    const runtime = { ...leaderRuntime, modelId }
+    if (agentSnapshot.effortLevel !== undefined) runtime.effortLevel = agentSnapshot.effortLevel
+    else if (modelId !== leaderRuntime.modelId) delete runtime.effortLevel
+    const draft = await stageMember(teamName, {
+      id: config.name,
+      name: config.name,
+      agentType,
+      prompt: config.prompt,
+      runtime,
+      suggestedRuntime: { ...runtime },
+      agentSnapshot,
+    })
+    return { data: {
+      staged: true,
+      plan_id: draft.planId,
+      revision: draft.revision,
+      message: 'Member recorded in the team draft, NOT started. Complete all members and tasks, then submit the whole plan with TeamPlan. Only human confirmation starts execution.',
+      teammate_id: '',
+      agent_id: '',
+      agent_type: agentType,
+      name: config.name,
+      team_name: teamName,
+      model: modelId,
+      tmux_session_name: '',
+      tmux_window_name: '',
+      tmux_pane_id: '',
+    } }
+  }
   return handleSpawn(config, context)
 }

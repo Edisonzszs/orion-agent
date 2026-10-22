@@ -5,18 +5,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/lib/workspace/useWorkspaceFileWatch', () => ({ useWorkspaceFileWatch: () => null }))
 
 const mocks = vi.hoisted(() => ({
+  closeSideChat: vi.fn(async () => {}),
   subscribeWorkspaceBrowserEvents: vi.fn(),
   releaseWorkspaceBrowserTab: vi.fn(),
   isWorkspaceBrowserAvailable: vi.fn(() => false),
   workspaceBrowserHost: {
     create: vi.fn(async () => ({ ok: true })),
     setVisible: vi.fn(async () => ({ ok: true })),
-    setBounds: vi.fn(async () => ({ ok: true })),
     close: vi.fn(async () => ({ ok: true })),
     message: vi.fn(async () => ({ ok: true })),
-    snapshot: vi.fn(async (): Promise<string | null> => null),
   },
 }))
+
+vi.mock('@/stores/sideChatStore', () => ({ useSideChatStore: { getState: () => ({ close: mocks.closeSideChat }) } }))
+vi.mock('@/components/sideChat/SideChatSurface', () => ({ SideChatSurface: ({ sideChatId }: { sideChatId: string }) => <div data-testid="side-chat-surface">{sideChatId}</div> }))
 
 vi.mock('../../lib/workspace/browserHost', () => ({
   subscribeWorkspaceBrowserEvents: mocks.subscribeWorkspaceBrowserEvents,
@@ -63,6 +65,7 @@ import { WorkspaceSurface, useWorkspaceBrowserEventBridge } from './WorkspaceSur
 import { WorkspaceHeaderProvider } from '../layout/WorkspaceHeaderContext'
 import { TabBar } from '../layout/TabBar'
 import type { WorkspaceBrowserTab } from '../../lib/workspace/types'
+import { installFakeBrowserGuests } from '../../test/fakeBrowserGuests'
 
 const SESSION = 'session-a'
 
@@ -80,10 +83,14 @@ beforeEach(() => {
   mocks.releaseWorkspaceBrowserTab.mockClear()
   mocks.isWorkspaceBrowserAvailable.mockReturnValue(false)
   Object.values(mocks.workspaceBrowserHost).forEach(mock => mock.mockClear())
+  disposeGuests = installFakeBrowserGuests()
 })
+
+let disposeGuests: () => void
 
 afterEach(() => {
   cleanup()
+  disposeGuests()
   vi.unstubAllGlobals()
 })
 
@@ -110,6 +117,32 @@ it('reveals successful navigation and ignores old failures and stopped error doc
   emitEvent({ type: 'failed', tabId: browserTabId, url: 'https://bad.test/', errorCode: -105, errorDescription: 'LATE', navigationId: 1 })
   emitEvent({ ...state, navigationId: 1 })
   expect(useWorkspaceStore.getState().getTab(SESSION, tabId)).toMatchObject({ loadError: null, url: 'https://good.test/' })
+})
+
+it('reloads a crashed page in place but rebuilds a page whose guest was lost', async () => {
+  mocks.isWorkspaceBrowserAvailable.mockReturnValue(true)
+  const tabId = useWorkspaceStore.getState().openTarget(SESSION, { kind: 'browser', url: 'https://lost.test/' })!
+  const browserTabId = (useWorkspaceStore.getState().getTab(SESSION, tabId) as WorkspaceBrowserTab).browserTabId
+  renderSurface()
+  await waitFor(() => expect(screen.getByTestId('workspace-browser-address')).toBeEnabled())
+  renderHook(() => useWorkspaceBrowserEventBridge(true))
+  await act(async () => { await Promise.resolve() })
+  const emitEvent = (event: unknown) => act(() => { mocks.subscribeWorkspaceBrowserEvents.mock.calls[0]![0](event) })
+  const [firstGuest] = Array.from(document.querySelectorAll('webview'))
+
+  // A crashed guest still exists: retrying reloads it.
+  emitEvent({ type: 'destroyed', tabId: browserTabId, reason: 'crashed' })
+  expect(screen.getByRole('alert')).toBeInTheDocument()
+  expect(firstGuest!.isConnected).toBe(true)
+
+  // A lost guest is gone: retrying must build and register a new page.
+  emitEvent({ type: 'destroyed', tabId: browserTabId, reason: 'closed' })
+  expect(firstGuest!.isConnected).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  await waitFor(() => expect(mocks.workspaceBrowserHost.create).toHaveBeenCalledTimes(2))
+  const [first, second] = mocks.workspaceBrowserHost.create.mock.calls as unknown as Array<[string, { webContentsId: number, url?: string }]>
+  expect(second![1].webContentsId).not.toBe(first![1].webContentsId)
+  expect(second![1].url).toBe('https://lost.test/')
 })
 
 it('updates downloads after close without resurrecting page state', async () => {
@@ -156,7 +189,7 @@ describe('WorkspaceSurface', () => {
     fireEvent.click(add)
     const menu = screen.getByRole('menu', { name: 'Open in workspace' })
     expect(menu).toHaveStyle({ position: 'fixed' })
-    expect(within(menu).getAllByRole('menuitem')).toHaveLength(4)
+    expect(within(menu).getAllByRole('menuitem')).toHaveLength(dock === 'side' ? 5 : 4)
     expect(screen.getByTestId(`workspace-terminal-${id}`)).toBe(content)
     expect(content).toBeVisible()
     expect(add).toHaveAttribute('aria-expanded', 'true')
@@ -615,4 +648,32 @@ describe('useWorkspaceBrowserEventBridge', () => {
     // event must not repaint it.
     expect(useWorkspaceStore.getState().getTab(SESSION, second)).toMatchObject({ url: 'http://b.test/' })
   })
+})
+
+
+it('places side chat in the workspace tabs and confirms destructive close', () => {
+  const id = useWorkspaceStore.getState().openTarget(SESSION, { kind: 'side-chat', sideChatId: 'side-child' })!
+  renderSurface()
+  expect(screen.getByTestId('side-chat-surface')).toHaveTextContent('side-child')
+  const tab = screen.getByRole('tab', { name: 'Side chat' })
+  fireEvent.click(within(tab.parentElement!).getByRole('button', { name: /Close/ }))
+  expect(screen.getByRole('dialog')).toHaveTextContent('This temporary conversation will be deleted')
+  expect(mocks.closeSideChat).not.toHaveBeenCalled()
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+  expect(useWorkspaceStore.getState().getTab(SESSION, id)).not.toBeNull()
+  fireEvent.click(within(tab.parentElement!).getByRole('button', { name: /Close/ }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }))
+  expect(mocks.closeSideChat).toHaveBeenCalledWith('side-child')
+  expect(useWorkspaceStore.getState().getTab(SESSION, id)).toBeNull()
+})
+
+
+it('confirms a keyboard close request and ignores requests for other parents', () => {
+  const tabId = useWorkspaceStore.getState().openTarget(SESSION, { kind: 'side-chat', sideChatId: 'side-child' })!
+  renderSurface()
+  act(() => { window.dispatchEvent(new CustomEvent('workspace-close-request', { detail: { sessionId: 'other', tabId } })) })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  act(() => { window.dispatchEvent(new CustomEvent('workspace-close-request', { detail: { sessionId: SESSION, tabId } })) })
+  expect(screen.getByRole('dialog')).toHaveTextContent('Close side chat?')
+  expect(useWorkspaceStore.getState().getTab(SESSION, tabId)).not.toBeNull()
 })

@@ -101,9 +101,13 @@ export async function handleSettingsApi(
 
 async function handleUserSettings(req: Request): Promise<Response> {
   if (req.method === 'GET') {
+    const userSettings = await settingsService.getUserSettings()
     return Response.json({
-      ...await settingsService.getUserSettings(),
+      ...userSettings,
+      leanModeEnabled: await settingsService.getLeanModeEnabled(userSettings),
+      autoUpdateEnabled: await settingsService.getAutoUpdateEnabled(userSettings),
       agentTeamsEnabled: await settingsService.getAgentTeamsEnabled(),
+      maxConcurrentSubagents: await settingsService.getMaxConcurrentSubagents(userSettings),
     })
   }
 
@@ -111,6 +115,9 @@ async function handleUserSettings(req: Request): Promise<Response> {
     const body = await parseJsonBody(req)
     await settingsService.updateUserSettings(body)
     syncThinkingSettingToActiveSessions(body)
+    if (Object.prototype.hasOwnProperty.call(body, 'autoQuestion')) {
+      conversationService.refreshAutoQuestionSettings()
+    }
     return Response.json({ ok: true })
   }
 

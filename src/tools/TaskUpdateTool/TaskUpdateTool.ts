@@ -1,5 +1,6 @@
 import { feature } from 'bun:bundle'
 import { z } from 'zod/v4'
+import { isTeamExecutionApproved, readTeamPlan } from '../../utils/swarm/teamPlanStore.js'
 import { getFeatureValue_CACHED_MAY_BE_STALE } from '../../services/analytics/growthbook.js'
 import { buildTool, type ToolDef } from '../../Tool.js'
 import { isAgentSwarmsEnabled } from '../../utils/agentSwarmsEnabled.js'
@@ -23,6 +24,7 @@ import {
   getAgentName,
   getTeammateColor,
   getTeamName,
+  isTeammate,
 } from '../../utils/teammate.js'
 import { writeToMailbox } from '../../utils/teammateMailbox.js'
 import { VERIFICATION_AGENT_TYPE } from '../AgentTool/constants.js'
@@ -145,6 +147,13 @@ export const TaskUpdateTool = buildTool({
 
     // Check if task exists
     const existingTask = await getTask(taskListId, taskId)
+    const teamName = getTeamName() ?? context.getAppState().teamContext?.teamName
+    if (teamName && (status === 'in_progress' || status === 'completed')) {
+      const plan = await readTeamPlan(teamName)
+      if (plan && !await isTeamExecutionApproved(teamName, owner ?? existingTask?.owner)) {
+        return { data: { success: false, taskId, updatedFields: [], error: 'The team is awaiting human review. Submit the plan with TeamPlan and wait for approval before executing tasks.' } }
+      }
+    }
     if (!existingTask) {
       return {
         data: {
@@ -153,6 +162,33 @@ export const TaskUpdateTool = buildTool({
           updatedFields: [],
           error: 'Task not found',
         },
+      }
+    }
+
+    // A teammate cannot start or finish a task ahead of the tasks it waits on;
+    // without this the list's dependencies are only a suggestion, and a member
+    // marks its blocked task in progress while the work it needs is unwritten.
+    // The lead is not held to it: it coordinates, and may decide a dependency
+    // no longer matters.
+    if (
+      isTeammate() &&
+      (status === 'in_progress' || status === 'completed') &&
+      status !== existingTask.status &&
+      existingTask.blockedBy.length > 0
+    ) {
+      const unresolved = new Set(
+        (await listTasks(taskListId)).filter(task => task.status !== 'completed').map(task => task.id),
+      )
+      const waitingOn = existingTask.blockedBy.filter(id => unresolved.has(id))
+      if (waitingOn.length > 0) {
+        return {
+          data: {
+            success: false,
+            taskId,
+            updatedFields: [],
+            error: `Task #${taskId} waits on ${waitingOn.map(id => `#${id}`).join(', ')}, not completed yet. Do not work on it or change its status until then; TaskList shows which of your tasks are ready.`,
+          },
+        }
       }
     }
 

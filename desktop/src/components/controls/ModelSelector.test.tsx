@@ -20,6 +20,7 @@ import { useChatStore } from '../../stores/chatStore'
 import { useHahaOAuthStore } from '../../stores/hahaOAuthStore'
 import { useHahaOpenAIOAuthStore } from '../../stores/hahaOpenAIOAuthStore'
 import { useHahaGrokOAuthStore } from '../../stores/hahaGrokOAuthStore'
+import { useHahaDeepSeekOAuthStore } from '../../stores/hahaDeepSeekOAuthStore'
 import { useProviderStore } from '../../stores/providerStore'
 import { useSessionRuntimeStore } from '../../stores/sessionRuntimeStore'
 import { useSettingsStore } from '../../stores/settingsStore'
@@ -52,6 +53,7 @@ afterEach(() => {
   useHahaOAuthStore.setState(useHahaOAuthStore.getInitialState(), true)
   useHahaOpenAIOAuthStore.setState(useHahaOpenAIOAuthStore.getInitialState(), true)
   useHahaGrokOAuthStore.setState(useHahaGrokOAuthStore.getInitialState(), true)
+  useHahaDeepSeekOAuthStore.setState(useHahaDeepSeekOAuthStore.getInitialState(), true)
   useTabStore.setState(useTabStore.getInitialState(), true)
   useUIStore.setState(useUIStore.getInitialState(), true)
 })
@@ -60,9 +62,46 @@ beforeEach(() => {
   useHahaOAuthStore.setState({ fetchStatus: async () => {} })
   useHahaOpenAIOAuthStore.setState({ fetchStatus: async () => {} })
   useHahaGrokOAuthStore.setState({ fetchStatus: async () => {} })
+  useHahaDeepSeekOAuthStore.setState({ fetchStatus: async () => {} })
 })
 
 describe('ModelSelector', () => {
+  it('shows the configured default for an opened session whose saved provider was removed', () => {
+    useSettingsStore.setState({ locale: 'en', effortLevel: 'high' })
+    useProviderStore.setState({
+      activeId: 'replacement', hasLoadedProviders: true, isLoading: false,
+      providers: [{
+        id: 'replacement', presetId: 'custom', name: 'Replacement',
+        apiFormat: 'anthropic', apiKey: 'fixture', baseUrl: 'http://127.0.0.1:1',
+        models: { main: 'current-model', haiku: '', sonnet: '', opus: '' },
+      }],
+    })
+    useSessionRuntimeStore.getState().setSelection('restored-session', {
+      providerId: 'deleted-provider', modelId: 'old-model', effortLevel: 'max',
+    })
+
+    render(<ModelSelector runtimeKey="restored-session" />)
+
+    expect(screen.getByRole('button', { name: 'current-model, Replacement' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Select model' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /High/ })).toBeInTheDocument()
+  })
+
+  it('keeps a restored official model visible before lazy OAuth status is fetched', () => {
+    useSettingsStore.setState({ locale: 'en' })
+    useProviderStore.setState({ hasLoadedProviders: true, providers: [], activeId: null })
+    useSessionRuntimeStore.getState().setSelection('official-restored', {
+      providerId: null, modelId: 'claude-opus-4-8', effortLevel: 'high',
+    })
+    const fetchStatus = vi.fn(async () => {})
+    useHahaOAuthStore.setState({ status: null, fetchStatus })
+
+    render(<ModelSelector runtimeKey="official-restored" />)
+
+    expect(screen.getByRole('button', { name: 'Opus 4.8, Claude Official' })).toBeInTheDocument()
+    expect(fetchStatus).not.toHaveBeenCalled()
+  })
+
   it('keeps a long model label shrinkable in a fluid desktop toolbar', () => {
     useSettingsStore.setState({ locale: 'en', availableModels: MODELS, currentModel: MODELS[0] })
     render(<ModelSelector value="alpha" onChange={vi.fn()} fluid />)
@@ -78,13 +117,13 @@ describe('ModelSelector', () => {
       providers: [{
         id: 'provider-1m', presetId: 'custom', name: 'Provider 1M',
         apiFormat: 'anthropic', apiKey: 'fixture', baseUrl: 'http://127.0.0.1:9999',
-        models: { main: 'main-model', haiku: 'haiku-model', sonnet: 'sonnet-model', opus: 'opus-model' },
-        model1mSupport: { main: enabled, haiku: enabled, sonnet: enabled, opus: enabled },
+        models: { main: 'main-model', fable: 'fable-model', haiku: 'haiku-model', sonnet: 'sonnet-model', opus: 'opus-model' },
+        model1mSupport: { main: enabled, fable: enabled, haiku: enabled, sonnet: enabled, opus: enabled },
       }],
     })
     const runtimeChange = vi.fn()
     render(<ModelSelector runtimeKey="__draft__" onRuntimeSelectionChange={runtimeChange} />)
-    for (const slot of ['main', 'haiku', 'sonnet', 'opus']) {
+    for (const slot of ['main', 'fable', 'haiku', 'sonnet', 'opus']) {
       await clickByRole(/, Provider 1M$/)
       fireEvent.click(within(screen.getByTestId('model-selector-dropdown')).getByRole('button', { name: new RegExp(`^${slot}-model`) }))
       expect(runtimeChange).toHaveBeenLastCalledWith({
@@ -92,6 +131,34 @@ describe('ModelSelector', () => {
       })
       expect(screen.getByRole('button', { name: /High/ })).toBeInTheDocument()
     }
+  })
+
+  it('finds a separately configured Fable model by provider, role and model ID', async () => {
+    useSettingsStore.setState({ locale: 'en' })
+    useProviderStore.setState({
+      activeId: 'relay', hasLoadedProviders: true, isLoading: false,
+      providers: [{
+        id: 'relay', presetId: 'custom', name: 'AruHub',
+        apiFormat: 'anthropic', apiKey: 'fixture', baseUrl: 'http://127.0.0.1:9999',
+        models: {
+          main: 'claude-opus-5-5', fable: 'claude-fable-5-1',
+          haiku: 'claude-opus-5-5', sonnet: 'claude-opus-5-5', opus: 'claude-opus-5-5',
+        },
+      }],
+    })
+    const runtimeChange = vi.fn()
+    render(<ModelSelector runtimeKey="__draft__" onRuntimeSelectionChange={runtimeChange} />)
+    await clickByRole(/, AruHub$/)
+    const dropdown = within(screen.getByTestId('model-selector-dropdown'))
+    const search = dropdown.getByRole('searchbox', { name: 'Search models' })
+    for (const query of ['Aru', 'Fable Model', 'claude-fable-5-1']) {
+      fireEvent.change(search, { target: { value: query } })
+      expect(dropdown.getByRole('button', { name: /claude-fable-5-1/ })).toBeInTheDocument()
+    }
+    fireEvent.click(dropdown.getByRole('button', { name: /claude-fable-5-1/ }))
+    expect(runtimeChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      providerId: 'relay', modelId: 'claude-fable-5-1',
+    }))
   })
 
   it.each(['unknown', 'mixed', 'anthropic'] as const)(
@@ -130,7 +197,7 @@ describe('ModelSelector', () => {
     },
   )
 
-  it('keeps the current Claude Official catalog visible when the API returns legacy settings models', async () => {
+  function renderClaudeOfficialWithLegacyModels() {
     const legacyModels: ModelInfo[] = [
       { id: 'claude-opus-4-7', name: 'Opus 4.7', description: 'Legacy Opus', context: '1m' },
       { id: 'claude-sonnet-4-6', name: 'Sonnet 4.6', description: 'Legacy Sonnet', context: '200k' },
@@ -158,14 +225,41 @@ describe('ModelSelector', () => {
       isLoading: false,
     })
 
-    render(<ModelSelector runtimeKey="session-claude-legacy" />)
+    const onRuntimeChange = vi.fn()
+    render(<ModelSelector runtimeKey="session-claude-legacy" onRuntimeSelectionChange={onRuntimeChange} />)
+    return onRuntimeChange
+  }
+
+  it('keeps the current Claude Official catalog visible when the API returns legacy settings models', async () => {
+    const onRuntimeChange = renderClaudeOfficialWithLegacyModels()
 
     await clickByRole(/Opus 4\.7/i)
 
     expect(screen.getByRole('button', { name: /Fable 5\.1/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Opus 5\.5/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Opus 5 / })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Opus 4\.8/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Sonnet 5/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Sonnet 5\.5/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Sonnet 5 / })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: /Opus 4\.7/ }).length).toBeGreaterThan(0)
+    await clickByRole(/Opus 5\.5/)
+    expect(onRuntimeChange).toHaveBeenCalledWith(expect.objectContaining({
+      providerId: null, modelId: 'claude-opus-5-5',
+    }))
+  })
+
+  it('selects Sonnet 5.5 from the Claude Official catalog instead of the Sonnet 5 it supersedes', async () => {
+    const onRuntimeChange = renderClaudeOfficialWithLegacyModels()
+
+    await clickByRole(/Opus 4\.7/i)
+    await clickByRole(/Sonnet 5\.5/)
+
+    expect(onRuntimeChange).toHaveBeenCalledWith(expect.objectContaining({
+      providerId: null, modelId: 'claude-sonnet-5-5',
+    }))
+    expect(onRuntimeChange).not.toHaveBeenCalledWith(expect.objectContaining({
+      modelId: 'claude-sonnet-5',
+    }))
   })
 
   it('does not query official OAuth status when mounted', () => {
@@ -265,9 +359,13 @@ describe('ModelSelector', () => {
     const fetchGrokStatus = vi.fn(async () => {
       useHahaGrokOAuthStore.setState({ status: { loggedIn: false } })
     })
+    const fetchDeepSeekStatus = vi.fn(async () => {
+      useHahaDeepSeekOAuthStore.setState({ status: { loggedIn: false } })
+    })
     useHahaOAuthStore.setState({ fetchStatus: fetchClaudeStatus })
     useHahaOpenAIOAuthStore.setState({ fetchStatus: fetchOpenAIStatus })
     useHahaGrokOAuthStore.setState({ fetchStatus: fetchGrokStatus })
+    useHahaDeepSeekOAuthStore.setState({ fetchStatus: fetchDeepSeekStatus })
     useSettingsStore.setState({
       locale: 'en',
       availableModels: MODELS,
@@ -300,6 +398,7 @@ describe('ModelSelector', () => {
     expect(fetchClaudeStatus).toHaveBeenCalledTimes(1)
     expect(fetchOpenAIStatus).toHaveBeenCalledTimes(1)
     expect(fetchGrokStatus).toHaveBeenCalledTimes(1)
+    expect(fetchDeepSeekStatus).toHaveBeenCalledTimes(1)
     expect(useTabStore.getState().activeTabId).toBe(SETTINGS_TAB_ID)
     expect(screen.queryByTestId('model-selector-dropdown')).not.toBeInTheDocument()
   })
@@ -308,9 +407,11 @@ describe('ModelSelector', () => {
     const fetchClaudeStatus = vi.fn(async () => {})
     const fetchOpenAIStatus = vi.fn(async () => {})
     const fetchGrokStatus = vi.fn(async () => {})
+    const fetchDeepSeekStatus = vi.fn(async () => {})
     useHahaOAuthStore.setState({ status: { loggedIn: false }, fetchStatus: fetchClaudeStatus })
     useHahaOpenAIOAuthStore.setState({ status: { loggedIn: false }, fetchStatus: fetchOpenAIStatus })
     useHahaGrokOAuthStore.setState({ status: { loggedIn: false }, fetchStatus: fetchGrokStatus })
+    useHahaDeepSeekOAuthStore.setState({ status: { loggedIn: false }, fetchStatus: fetchDeepSeekStatus })
     useSettingsStore.setState({
       locale: 'en',
       currentModel: {
@@ -333,6 +434,7 @@ describe('ModelSelector', () => {
     expect(fetchClaudeStatus).not.toHaveBeenCalled()
     expect(fetchOpenAIStatus).not.toHaveBeenCalled()
     expect(fetchGrokStatus).not.toHaveBeenCalled()
+    expect(fetchDeepSeekStatus).not.toHaveBeenCalled()
     expect(useUIStore.getState().pendingSettingsTab).toBe('providers')
     expect(useTabStore.getState().activeTabId).toBe(SETTINGS_TAB_ID)
   })
@@ -596,7 +698,7 @@ describe('ModelSelector', () => {
     })
   })
 
-  it('defaults blank provider-scoped runtime selections to the active provider main model', async () => {
+  it('defaults blank runtime selections to the model selected in settings', async () => {
     useSettingsStore.setState({
       locale: 'en',
       availableModels: [
@@ -628,17 +730,20 @@ describe('ModelSelector', () => {
 
     render(<ModelSelector runtimeKey="blank-session" />)
 
-    const trigger = screen.getByRole('button', { name: /deepseek-v4-flash/i })
+    const trigger = screen.getByRole('button', { name: /deepseek-v4-pro/i })
     await act(async () => {
       fireEvent.click(trigger)
       await Promise.resolve()
     })
 
-    const flashOption = screen
-      .getAllByRole('button', { name: /deepseek-v4-flash/i })
-      .find((button) => button.textContent?.includes('Main Model'))
-    expect(flashOption).toBeDefined()
-    expect(flashOption?.className).toContain('border-[var(--color-model-option-selected-border)]')
+    const configuredOption = screen
+      .getAllByRole('button', { name: /deepseek-v4-pro/i })
+      .find((button) => button.textContent?.includes('Sonnet Model'))
+    expect(configuredOption).toBeDefined()
+    // 「素」 menu selection: the hover fill at rest plus the terracotta check.
+    expect(configuredOption).toHaveAttribute('aria-current', 'true')
+    expect(configuredOption?.className).toContain('bg-[var(--color-surface-hover)]')
+    expect(configuredOption?.querySelector('svg.lucide-check')).toHaveClass('text-[var(--color-brand)]')
   })
 
   it('closes the focus ring on both halves of the segmented control', () => {
@@ -666,8 +771,8 @@ describe('ModelSelector', () => {
     // The ring traces `border-radius`. Each half is rounded on one side only,
     // so without this the focused half drew a box that was round down one edge
     // and square down the other.
-    expect(modelHalf).toHaveClass('rounded-l-[var(--radius-md)]', 'focus-visible:rounded-[var(--radius-md)]')
-    expect(effortHalf).toHaveClass('rounded-r-[var(--radius-md)]', 'focus-visible:rounded-[var(--radius-md)]')
+    expect(modelHalf).toHaveClass('rounded-l-[var(--radius-sm)]', 'focus-visible:rounded-[var(--radius-sm)]')
+    expect(effortHalf).toHaveClass('rounded-r-[var(--radius-sm)]', 'focus-visible:rounded-[var(--radius-sm)]')
   })
 
   // On the phone composer this control sits between two 44px buttons and opens
@@ -978,6 +1083,7 @@ describe('ModelSelector', () => {
     })
     useSettingsStore.setState({
       locale: 'en',
+      effortLevel: 'max',
       availableModels: openAIModels,
       currentModel: openAIModels[0],
       activeProviderName: 'ChatGPT Official',
@@ -1089,7 +1195,52 @@ describe('ModelSelector', () => {
     })
   })
 
-  it('keeps xhigh when switching from GPT-5.6-Sol to a compatible Kimi provider', async () => {
+  it('toggles Fast only for ChatGPT Official OAuth and keeps it across effort and model changes', async () => {
+    const setSessionRuntime = vi.fn()
+    useHahaOpenAIOAuthStore.setState({
+      status: { loggedIn: true, expiresAt: null, email: null, accountId: null },
+      fetchStatus: async () => {},
+    })
+    useSettingsStore.setState({ locale: 'zh', effortLevel: 'high' })
+    useProviderStore.setState({ providers: [], activeId: OPENAI_OFFICIAL_PROVIDER_ID, hasLoadedProviders: true })
+    useChatStore.setState({ setSessionRuntime } as Partial<ReturnType<typeof useChatStore.getState>>)
+    useSessionRuntimeStore.getState().setSelection('fast-session', {
+      providerId: OPENAI_OFFICIAL_PROVIDER_ID, modelId: 'gpt-6-sol', effortLevel: 'high',
+    })
+
+    render(<ModelSelector runtimeKey="fast-session" />)
+    await clickByRole('推理强度: 高')
+    const fast = screen.getByRole('switch', { name: 'Fast 模式' })
+    expect(fast).not.toBeChecked()
+    expect(screen.getByText(/1.5/)).toBeInTheDocument()
+    fireEvent.click(fast)
+    expect(fast).toBeChecked()
+    expect(setSessionRuntime).toHaveBeenLastCalledWith('fast-session', {
+      providerId: OPENAI_OFFICIAL_PROVIDER_ID, modelId: 'gpt-6-sol', effortLevel: 'high', openAIFastMode: true,
+    })
+    fireEvent.keyDown(screen.getByRole('slider', { name: '推理强度' }), { key: 'ArrowLeft' })
+    expect(useSessionRuntimeStore.getState().selections['fast-session']).toMatchObject({ effortLevel: 'medium', openAIFastMode: true })
+    await clickByRole(/GPT-6-Sol/i)
+    await clickByRole(/GPT-6-Luna/i)
+    expect(useSessionRuntimeStore.getState().selections['fast-session']).toMatchObject({ modelId: 'gpt-6-luna', openAIFastMode: true })
+    await clickByRole('推理强度: 中 · Fast 模式')
+    fireEvent.click(screen.getByRole('switch', { name: 'Fast 模式' }))
+    expect(useSessionRuntimeStore.getState().selections['fast-session']).toMatchObject({ openAIFastMode: false })
+    expect(setSessionRuntime).toHaveBeenLastCalledWith('fast-session', expect.objectContaining({ openAIFastMode: false }))
+  })
+
+  it('never offers the OAuth Fast switch for Claude Official or API-key providers', async () => {
+    useSettingsStore.setState({ locale: 'en', effortLevel: 'high' })
+    useProviderStore.setState({ providers: [], activeId: null, hasLoadedProviders: true })
+    useSessionRuntimeStore.getState().setSelection('claude-session', {
+      providerId: null, modelId: 'claude-opus-4-8', effortLevel: 'high',
+    })
+    render(<ModelSelector runtimeKey="claude-session" />)
+    await clickByRole('Effort: High')
+    expect(screen.queryByRole('switch', { name: 'Fast mode' })).not.toBeInTheDocument()
+  })
+
+  it('keeps xhigh but drops OAuth Fast when switching from GPT-5.6-Sol to Kimi', async () => {
     const solModel: ModelInfo = {
       id: 'gpt-5.6-sol',
       name: 'GPT-5.6-Sol',
@@ -1133,6 +1284,7 @@ describe('ModelSelector', () => {
       providerId: OPENAI_OFFICIAL_PROVIDER_ID,
       modelId: 'gpt-5.6-sol',
       effortLevel: 'xhigh',
+      openAIFastMode: true,
     })
     useChatStore.setState({
       setSessionRuntime,
@@ -1232,10 +1384,227 @@ describe('ModelSelector', () => {
     expect(screen.queryByRole('button', { name: /Effort:/i })).not.toBeInTheDocument()
   })
 
+  describe('DeepSeek Account', () => {
+    const savedProvider = {
+      id: 'provider-a',
+      presetId: 'custom',
+      name: 'Provider A',
+      apiKey: '***',
+      baseUrl: 'https://api.example.com',
+      apiFormat: 'anthropic' as const,
+      models: { main: 'provider-main', haiku: '', sonnet: '', opus: '' },
+    }
+
+    function useSavedProviderActive() {
+      useSettingsStore.setState({
+        locale: 'en',
+        availableModels: MODELS,
+        currentModel: MODELS[0],
+        activeProviderName: 'Provider A',
+      })
+      useProviderStore.setState({
+        providers: [savedProvider],
+        activeId: 'provider-a',
+        hasLoadedProviders: true,
+        isLoading: false,
+      })
+      useHahaOAuthStore.setState({ status: { loggedIn: false }, fetchStatus: async () => {} })
+      useHahaOpenAIOAuthStore.setState({ status: { loggedIn: false }, fetchStatus: async () => {} })
+      useHahaGrokOAuthStore.setState({ status: { loggedIn: false }, fetchStatus: async () => {} })
+    }
+
+    it('does not offer DeepSeek Account models while signed out', async () => {
+      useSavedProviderActive()
+      useHahaDeepSeekOAuthStore.setState({ status: { loggedIn: false }, fetchStatus: async () => {} })
+
+      render(<ModelSelector runtimeKey="session-ds-out" />)
+      await clickByRole(/provider-main/i)
+
+      const dropdown = screen.getByTestId('model-selector-dropdown')
+      expect(dropdown.textContent).toContain('Provider A')
+      expect(dropdown.textContent).not.toContain('DeepSeek Account')
+      expect(dropdown.textContent).not.toContain('deepseek-v4')
+    })
+
+    it('lists the account models once signed in and selects one for the session', async () => {
+      useSavedProviderActive()
+      useHahaDeepSeekOAuthStore.setState({
+        status: { loggedIn: true, name: 'Ada', contact: 'a***@example.com' },
+        fetchStatus: async () => {},
+      })
+
+      render(<ModelSelector runtimeKey="session-ds-in" />)
+      await clickByRole(/provider-main/i)
+
+      const dropdown = screen.getByTestId('model-selector-dropdown')
+      expect(dropdown.textContent).toContain('DeepSeek Account')
+      // The account listing names V4.1 Flash `deepseek-flash`, not the
+      // API-key route's `deepseek-v4-flash`, and the `[1m]` alias row stands
+      // for the listed `deepseek-v4-pro` instead of repeating it.
+      expect(dropdown.textContent).not.toContain('deepseek-v4-flash')
+      expect(within(dropdown).getAllByRole('button', { name: /DeepSeek-V4-Pro/ })).toHaveLength(1)
+      await act(async () => {
+        fireEvent.click(within(dropdown).getByRole('button', { name: /DeepSeek-V4\.1-Flash/ }))
+        await Promise.resolve()
+      })
+
+      expect(useSessionRuntimeStore.getState().selections['session-ds-in']).toMatchObject({
+        providerId: 'deepseek-account',
+        modelId: 'deepseek-flash',
+      })
+    })
+
+    it('builds the account alias rows from the mapping saved in Settings', async () => {
+      useSavedProviderActive()
+      useProviderStore.setState({
+        deepSeekAccountModels: {
+          main: 'deepseek-flash',
+          haiku: 'deepseek-flash',
+          sonnet: 'deepseek-v4-pro',
+          opus: 'deepseek-v4-pro',
+        },
+      })
+      useHahaDeepSeekOAuthStore.setState({
+        status: { loggedIn: true, name: null, contact: null },
+        fetchStatus: async () => {},
+      })
+
+      render(<ModelSelector runtimeKey="session-ds-saved" />)
+      await clickByRole(/provider-main/i)
+
+      const dropdown = screen.getByTestId('model-selector-dropdown')
+      const flash = within(dropdown).getByRole('button', { name: /DeepSeek-V4\.1-Flash/ })
+      expect(flash.textContent).toContain('Main Model · Haiku Model')
+      const pro = within(dropdown).getByRole('button', { name: /DeepSeek-V4-Pro/ })
+      expect(pro.textContent).toContain('Sonnet Model · Opus Model')
+      // The default mapping's `[1m]` alias is not what the user saved.
+      expect(dropdown.textContent).not.toContain('deepseek-v4-pro[1m]')
+      await act(async () => {
+        fireEvent.click(pro)
+        await Promise.resolve()
+      })
+      expect(useSessionRuntimeStore.getState().selections['session-ds-saved']).toMatchObject({
+        providerId: 'deepseek-account',
+        modelId: 'deepseek-v4-pro',
+      })
+    })
+
+    it('offers the models of the live account listing while the account is the default provider', async () => {
+      useHahaOAuthStore.setState({ status: { loggedIn: false }, fetchStatus: async () => {} })
+      useHahaOpenAIOAuthStore.setState({ status: { loggedIn: false }, fetchStatus: async () => {} })
+      useHahaGrokOAuthStore.setState({ status: { loggedIn: false }, fetchStatus: async () => {} })
+      useHahaDeepSeekOAuthStore.setState({ status: { loggedIn: true, name: null, contact: null }, fetchStatus: async () => {} })
+      const listed = [
+        { id: 'deepseek-v4-pro[1m]', name: 'DeepSeek-V4-Pro', description: 'Main model', context: '1048576' },
+        { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash', description: 'Haiku model', context: '1048576' },
+        { id: 'deepseek-v5-preview', name: 'DeepSeek-V5-Preview', description: '', context: '' },
+      ]
+      useSettingsStore.setState({
+        locale: 'en',
+        availableModels: listed,
+        currentModel: listed[0],
+        activeProviderName: 'DeepSeek Account',
+      })
+      useProviderStore.setState({
+        providers: [],
+        activeId: 'deepseek-account',
+        hasLoadedProviders: true,
+        isLoading: false,
+      })
+
+      render(<ModelSelector runtimeKey="session-ds-live" />)
+      await clickByRole(/DeepSeek-V4-Pro/i)
+
+      const dropdown = screen.getByTestId('model-selector-dropdown')
+      await act(async () => {
+        fireEvent.click(within(dropdown).getByRole('button', { name: /DeepSeek-V5-Preview/ }))
+        await Promise.resolve()
+      })
+      expect(useSessionRuntimeStore.getState().selections['session-ds-live']).toMatchObject({
+        providerId: 'deepseek-account',
+        modelId: 'deepseek-v5-preview',
+      })
+    })
+
+    it('keeps a restored DeepSeek Account selection instead of falling back to the saved provider', () => {
+      useSavedProviderActive()
+      useHahaDeepSeekOAuthStore.setState({ status: null, fetchStatus: async () => {} })
+      useSessionRuntimeStore.getState().setSelection('session-ds-restored', {
+        providerId: 'deepseek-account',
+        modelId: 'deepseek-v4-pro[1m]',
+      })
+
+      render(<ModelSelector runtimeKey="session-ds-restored" />)
+
+      expect(screen.getByRole('button', { name: /DeepSeek-V4-Pro, DeepSeek Account/ })).toBeInTheDocument()
+    })
+
+    it('fetches the DeepSeek sign-in status when the selector opens', async () => {
+      useSavedProviderActive()
+      const fetchStatus = vi.fn(async () => {})
+      useHahaDeepSeekOAuthStore.setState({ status: null, fetchStatus })
+
+      render(<ModelSelector runtimeKey="session-ds-lazy" />)
+      expect(fetchStatus).not.toHaveBeenCalled()
+      await clickByRole(/provider-main/i)
+
+      expect(fetchStatus).toHaveBeenCalledTimes(1)
+    })
+
+    it('opens the selector instead of routing to settings when DeepSeek is the only login', async () => {
+      useSettingsStore.setState({ locale: 'en', currentModel: undefined, activeProviderName: null })
+      useProviderStore.setState({ providers: [], activeId: null, hasLoadedProviders: true, isLoading: false })
+      useHahaOAuthStore.setState({ status: { loggedIn: false }, fetchStatus: async () => {} })
+      useHahaOpenAIOAuthStore.setState({ status: { loggedIn: false }, fetchStatus: async () => {} })
+      useHahaGrokOAuthStore.setState({ status: { loggedIn: false }, fetchStatus: async () => {} })
+      useHahaDeepSeekOAuthStore.setState({
+        status: { loggedIn: true, name: null, contact: null },
+        fetchStatus: async () => {},
+      })
+
+      render(<ModelSelector runtimeKey="session-ds-only" />)
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button'))
+        await Promise.resolve()
+      })
+
+      expect(useUIStore.getState().pendingSettingsTab).not.toBe('providers')
+      expect(screen.getByTestId('model-selector-dropdown').textContent).toContain('DeepSeek Account')
+    })
+
+    it('opens the selector after the status fetch finds a DeepSeek login nobody had checked yet', async () => {
+      useSettingsStore.setState({ locale: 'en', currentModel: undefined, activeProviderName: null })
+      useProviderStore.setState({ providers: [], activeId: null, hasLoadedProviders: true, isLoading: false })
+      useHahaOAuthStore.setState({ status: null, fetchStatus: async () => {
+        useHahaOAuthStore.setState({ status: { loggedIn: false } })
+      } })
+      useHahaOpenAIOAuthStore.setState({ status: null, fetchStatus: async () => {
+        useHahaOpenAIOAuthStore.setState({ status: { loggedIn: false } })
+      } })
+      useHahaGrokOAuthStore.setState({ status: null, fetchStatus: async () => {
+        useHahaGrokOAuthStore.setState({ status: { loggedIn: false } })
+      } })
+      useHahaDeepSeekOAuthStore.setState({ status: null, fetchStatus: async () => {
+        useHahaDeepSeekOAuthStore.setState({ status: { loggedIn: true, name: null, contact: null } })
+      } })
+
+      render(<ModelSelector runtimeKey="session-ds-late" />)
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button'))
+        await Promise.resolve()
+      })
+
+      await waitFor(() => {
+        expect(screen.getByTestId('model-selector-dropdown').textContent).toContain('DeepSeek Account')
+      })
+      expect(useUIStore.getState().pendingSettingsTab).not.toBe('providers')
+    })
+  })
+
   it('replaces a stale Grok runtime model with the current official default', async () => {
     const grokModels: ModelInfo[] = [{
-      id: 'grok-4.6',
-      name: 'Grok 4.6',
+      id: 'grok-4.7',
+      name: 'Grok 4.7',
       description: "SpaceXAI's latest frontier model",
       context: '500000',
       defaultReasoningEffort: 'high',
@@ -1266,14 +1635,29 @@ describe('ModelSelector', () => {
     render(<ModelSelector runtimeKey="session-stale-grok" />)
 
     expect(screen.queryByText('grok-build')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Grok 4.6, Grok Official' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Grok 4.7, Grok Official' })).toBeInTheDocument()
     await waitFor(() => {
       expect(useSessionRuntimeStore.getState().selections['session-stale-grok']).toEqual({
         providerId: 'grok-official',
-        modelId: 'grok-4.6',
+        modelId: 'grok-4.7',
         effortLevel: 'high',
       })
     })
+  })
+
+  it('keeps temporary side chat model choices within its inherited provider', async () => {
+    useProviderStore.setState({ providers: ['a', 'b'].map(id => ({ id, presetId: 'custom', name: `Provider ${id}`, apiKey: 'fixture', baseUrl: 'https://fixture.invalid', apiFormat: 'anthropic' as const, models: { main: `model-${id}`, sonnet: `alternate-${id}`, haiku: '', opus: '' } })), activeId: 'a', hasLoadedProviders: true })
+    useSessionRuntimeStore.getState().setSelection('side-model', { providerId: 'a', modelId: 'model-a', effortLevel: 'high' })
+    render(<ModelSelector runtimeKey="side-model" lockedProviderId="a" />)
+    await clickByRole(/model-a/i)
+    const dropdown = screen.getByTestId('model-selector-dropdown')
+    expect(dropdown.textContent).toContain('alternate-a')
+    expect(dropdown.textContent).not.toContain('Provider b')
+    expect(dropdown.textContent).not.toContain('Claude Official')
+    await clickByRole(/alternate-a/i)
+    expect(useSessionRuntimeStore.getState().selections['side-model']?.effortLevel).toBe('high')
+    const effort = screen.queryByRole('button', { name: /effort:/i })
+    if (effort) expect(effort).toBeDisabled()
   })
 
   it('hides official provider sections when OAuth is not logged in', async () => {
@@ -1357,5 +1741,24 @@ describe('ModelSelector', () => {
     expect(dropdown.style.top).toBe('158px')
     expect(dropdown.style.left).toBe('160px')
     expect(dropdown.style.width).toBe('360px')
+  })
+})
+
+describe('delegation catalog', () => {
+  it('uses server provider identity without reconciling it against stale global providers', async () => {
+    useSettingsStore.setState({ locale: 'en' })
+    const fetchProviders = vi.fn()
+    useProviderStore.setState({ hasLoadedProviders: true, providers: [], fetchProviders })
+    const onRuntimeSelectionChange = vi.fn()
+    render(<ModelSelector ariaLabel="Delegated model" runtimeSelection={{ providerId: 'server-one', modelId: 'same' }} onRuntimeSelectionChange={onRuntimeSelectionChange} runtimeChoices={[
+      { providerId: 'server-one', providerName: 'Channel one', isDefault: false, models: [{ id: 'same', name: 'Same', description: '', context: '', supportedReasoningEfforts: [] }] },
+      { providerId: 'server-two', providerName: 'Channel two', isDefault: false, models: [{ id: 'same', name: 'Same', description: '', context: '', supportedReasoningEfforts: [] }] },
+    ]} />)
+    expect(screen.getByRole('button', { name: 'Delegated model' })).toHaveTextContent('Channel one')
+    await clickByRole('Delegated model')
+    const matches = screen.getAllByRole('button', { name: 'Same' })
+    fireEvent.click(matches[1]!)
+    expect(onRuntimeSelectionChange).toHaveBeenCalledWith(expect.objectContaining({ providerId: 'server-two', modelId: 'same' }))
+    expect(fetchProviders).not.toHaveBeenCalled()
   })
 })

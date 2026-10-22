@@ -1,4 +1,13 @@
-import { useState } from 'react'
+import { ContentRouter } from './ContentRouter'
+vi.mock('../../pages/ActiveSession', () => ({ ActiveSession: () => null }))
+vi.mock('../../pages/Settings', () => ({ Settings: () => null }))
+vi.mock('../../pages/ScheduledTasks', () => ({ ScheduledTasks: () => null }))
+vi.mock('../../pages/ExtensionMarket', () => ({ ExtensionMarket: () => null }))
+vi.mock('../../pages/TerminalSettings', () => ({ TerminalSettings: () => null }))
+vi.mock('../../pages/EmptySession', () => ({
+  EmptySession: () => <input aria-label="Draft text" />,
+}))
+import { Profiler, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import '@testing-library/jest-dom'
@@ -66,7 +75,6 @@ vi.mock('../../i18n', () => ({
       'sidebar.noMatching': 'No matching sessions',
       'sidebar.sessionListFailed': 'Session list failed',
       'sidebar.refreshSessions': 'Refresh sessions',
-      'sidebar.indexDegraded': 'Using standard history loading',
       'search.global.trigger': 'Search chats',
       'sidebar.projects': 'Projects',
       'sidebar.projectMenu': 'Project menu',
@@ -140,6 +148,7 @@ vi.mock('../../i18n', () => ({
       'sidebar.collapse': 'Collapse sidebar',
       'sidebar.expand': 'Expand sidebar',
       'session.lastUpdated': 'last updated {time}',
+      'sidebar.sessionStatus.attention': 'Needs you',
       'session.timeJustNow': 'just now',
       'session.timeMinutes': '{n}m ago',
       'session.timeHours': '{n}h ago',
@@ -231,7 +240,6 @@ vi.mock('./ProjectEditorModal', () => ({
 }))
 
 import { Sidebar } from './Sidebar'
-import { ChatInput } from '../chat/ChatInput'
 import { useChatStore } from '../../stores/chatStore'
 import { useSessionStore } from '../../stores/sessionStore'
 import { useTabStore } from '../../stores/tabStore'
@@ -246,10 +254,9 @@ import type { PerSessionState } from '../../stores/chatStore'
 const PROJECT_ORDER_STORAGE_KEY = 'orion-sidebar-project-order'
 const PROJECT_PINNED_STORAGE_KEY = 'orion-sidebar-pinned-projects'
 const PROJECT_HIDDEN_STORAGE_KEY = 'orion-sidebar-hidden-projects'
+const PROJECT_COLLAPSED_STORAGE_KEY = 'orion-sidebar-collapsed-projects'
 const PROJECT_ORGANIZATION_STORAGE_KEY = 'orion-sidebar-project-organization'
 const PROJECT_SORT_STORAGE_KEY = 'orion-sidebar-project-sort'
-const realCreateSession = useSessionStore.getInitialState().createSession
-const realFetchSessions = useSessionStore.getInitialState().fetchSessions
 
 function makeSession(
   id: string,
@@ -297,6 +304,13 @@ function makeChatSessionState(overrides: Partial<PerSessionState> = {}): PerSess
   }
 }
 
+// 一条挂起的授权请求，形状与 store 里的一致：`pendingPermission` 是最新一条的镜像，
+// `pendingPermissions` 是全集。
+const openRequest: Partial<PerSessionState> = {
+  pendingPermission: { requestId: 'r1', toolName: 'Bash', toolUseId: 'tu-1', input: {} },
+  pendingPermissions: { r1: { requestId: 'r1', toolName: 'Bash', toolUseId: 'tu-1', input: {} } },
+}
+
 function createDeferred<T>() {
   let resolve!: (value: T) => void
   let reject!: (reason?: unknown) => void
@@ -329,8 +343,8 @@ function makeDesktopUiPreferencesResponse({
       sidebar,
       projectDisplayNames,
       profile: {
-        displayName: 'cc-haha',
-        subtitle: 'github.com/NanmiCoder/cc-haha',
+        displayName: 'Orion',
+        subtitle: 'github.com/Edisonzszs/orion-agent',
         avatarFile: null,
         avatarUpdatedAt: null,
       },
@@ -347,7 +361,7 @@ function makeDesktopUiPreferencesResponse({
   }
 }
 
-function SidebarDrawerHarness({ request }: { request: Promise<DesktopUiPreferencesResponse> }) {
+function SidebarRemountHarness({ request }: { request: Promise<DesktopUiPreferencesResponse> }) {
   const [open, setOpen] = useState(true)
   const [preferencesRequest, setPreferencesRequest] = useState<
     Promise<DesktopUiPreferencesResponse> | null
@@ -356,11 +370,10 @@ function SidebarDrawerHarness({ request }: { request: Promise<DesktopUiPreferenc
   return (
     <>
       <button type="button" onClick={() => setOpen((current) => !current)}>
-        {open ? 'Close drawer harness' : 'Open drawer harness'}
+        {open ? 'Unmount sidebar harness' : 'Mount sidebar harness'}
       </button>
       {open && (
         <Sidebar
-          isMobile
           desktopUiPreferencesRequest={preferencesRequest}
           onDesktopUiPreferencesConsumed={(consumedRequest) => {
             setPreferencesRequest((current) => current === consumedRequest ? null : current)
@@ -457,13 +470,16 @@ describe('Sidebar', () => {
     window.localStorage.removeItem(PROJECT_ORDER_STORAGE_KEY)
     window.localStorage.removeItem(PROJECT_PINNED_STORAGE_KEY)
     window.localStorage.removeItem(PROJECT_HIDDEN_STORAGE_KEY)
+    window.localStorage.removeItem(PROJECT_COLLAPSED_STORAGE_KEY)
     window.localStorage.removeItem(PROJECT_ORGANIZATION_STORAGE_KEY)
     window.localStorage.removeItem(PROJECT_SORT_STORAGE_KEY)
 
     useTabStore.setState({ tabs: [], activeTabId: null })
+    useUIStore.setState({ newSessionDraft: null })
     useSessionStore.setState({
       sessions: [],
       projectHistory: {},
+      projectSessionTotals: {},
       recentSessionIds: new Set(),
       recentProjectBoundaries: {},
       historicalSessionIds: new Set(),
@@ -495,14 +511,16 @@ describe('Sidebar', () => {
       hydrateProjectDisplayNames({}, Number.MAX_SAFE_INTEGER)
     })
     useTabStore.setState({ tabs: [], activeTabId: null })
+    useUIStore.setState({ newSessionDraft: null })
     window.localStorage.removeItem(PROJECT_ORDER_STORAGE_KEY)
     window.localStorage.removeItem(PROJECT_PINNED_STORAGE_KEY)
     window.localStorage.removeItem(PROJECT_HIDDEN_STORAGE_KEY)
+    window.localStorage.removeItem(PROJECT_COLLAPSED_STORAGE_KEY)
     window.localStorage.removeItem(PROJECT_ORGANIZATION_STORAGE_KEY)
     window.localStorage.removeItem(PROJECT_SORT_STORAGE_KEY)
   })
 
-  it('opens a new tab when creating a session from the sidebar', async () => {
+  it('opens an editable draft without allocating a session from the sidebar', async () => {
     createSession.mockResolvedValue('session-new-1')
 
     render(<Sidebar />)
@@ -512,31 +530,164 @@ describe('Sidebar', () => {
     })
 
     await waitFor(() => {
-      expect(createSession).toHaveBeenCalled()
-      expect(connectToSession).toHaveBeenCalledWith('session-new-1')
+      expect(useUIStore.getState().newSessionDraft?.workDir).toBe('')
+      expect(createSession).not.toHaveBeenCalled()
+      expect(connectToSession).not.toHaveBeenCalled()
     })
 
-    expect(useTabStore.getState().tabs).toEqual([
-      { sessionId: 'session-new-1', title: 'New Session', type: 'session', status: 'idle' },
-    ])
-    expect(useTabStore.getState().activeTabId).toBe('session-new-1')
+    expect(useTabStore.getState().tabs).toEqual([])
+    expect(useTabStore.getState().activeTabId).toBeNull()
     expect(screen.getByRole('complementary')).not.toHaveAttribute('data-desktop-drag-region')
     expect(screen.getByTestId('sidebar-title-region')).toHaveAttribute('data-desktop-drag-region')
   })
 
-  // The header used to render both the full product name and the short
-  // wordmark and hide one with a container query, so the app answered to two
-  // names depending on how far the sidebar had been dragged. Only the short
-  // one ships now — and the long one must not linger in the DOM, since a
-  // display-hidden copy still reaches screen readers and in-page search.
+  it('answers the Cmd+N request like the New Session item, in the project on screen', async () => {
+    createSession.mockResolvedValue('session-from-shortcut')
+    useSessionStore.setState({
+      sessions: [
+        makeSession('alpha-1', 'Alpha Session', '/workspace/alpha', new Date().toISOString()),
+      ],
+    })
+    useTabStore.setState({
+      tabs: [{ sessionId: 'alpha-1', title: 'Alpha Session', type: 'session', status: 'idle' }],
+      activeTabId: 'alpha-1',
+    })
+
+    render(<Sidebar />)
+    expect(createSession).not.toHaveBeenCalled()
+
+    await act(async () => {
+      useUIStore.getState().requestNewSession()
+    })
+
+    await waitFor(() => {
+      expect(useUIStore.getState().newSessionDraft?.workDir).toBe('/workspace/alpha')
+      expect(createSession).not.toHaveBeenCalled()
+      expect(connectToSession).not.toHaveBeenCalled()
+    })
+    expect(useTabStore.getState().activeTabId).toBeNull()
+    expect(useTabStore.getState().tabs.map((tab) => tab.sessionId)).toEqual(['alpha-1'])
+  })
+
+  it('retains the effective draft project on another Cmd+N before the first send', () => {
+    useUIStore.getState().startNewSessionDraft('/workspace/changed-draft')
+    useTabStore.setState({ activeTabId: null })
+    render(<Sidebar />)
+    const revision = useUIStore.getState().newSessionDraft!.revision
+    act(() => useUIStore.getState().requestNewSession())
+    expect(useUIStore.getState().newSessionDraft).toEqual({ workDir: '/workspace/changed-draft', revision, hasContent: false })
+    expect(createSession).not.toHaveBeenCalled()
+  })
+
+  // Production order: the first paint has no active tab, so ContentRouter
+  // makes the desktop draft before the saved tabs are restored. That empty
+  // draft used to swallow every later "New session" into a project-less
+  // composer and announce a draft that did not exist.
+  it('lands New Session in the restored chat project although a draft was made before the tabs came back', () => {
+    useSessionStore.setState({ sessions: [makeSession('alpha-1', 'Alpha', '/workspace/alpha', new Date().toISOString())] })
+    render(<><Sidebar /><ContentRouter /></>)
+    const startupDraft = useUIStore.getState().newSessionDraft
+    expect(startupDraft?.workDir).toBe('')
+
+    act(() => useTabStore.setState({
+      tabs: [{ sessionId: 'alpha-1', title: 'Alpha', type: 'session', status: 'idle' }],
+      activeTabId: 'alpha-1',
+    }))
+    fireEvent.click(screen.getByRole('button', { name: 'New Session' }))
+
+    expect(useUIStore.getState().newSessionDraft?.workDir).toBe('/workspace/alpha')
+    expect(addToast).not.toHaveBeenCalled()
+    // Moved, not replaced: the same composer, so nothing in it is lost.
+    expect(useUIStore.getState().newSessionDraft).toEqual({ ...startupDraft, workDir: '/workspace/alpha' })
+    expect(useTabStore.getState().activeTabId).toBeNull()
+    expect(screen.getByTestId('new-session-draft-panel')).not.toHaveAttribute('inert')
+    expect(createSession).not.toHaveBeenCalled()
+  })
+
+  it('moves an empty draft to the project whose + was pressed, without a toast', () => {
+    useSessionStore.setState({ sessions: [makeSession('alpha', 'Alpha', '/workspace/alpha', new Date().toISOString())] })
+    useUIStore.getState().startNewSessionDraft('/workspace/previous')
+    const { revision } = useUIStore.getState().newSessionDraft!
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: 'New session in alpha' }))
+    expect(useUIStore.getState().newSessionDraft?.workDir).toBe('/workspace/alpha')
+    expect(addToast).not.toHaveBeenCalled()
+    expect(useUIStore.getState().newSessionDraft).toEqual({ workDir: '/workspace/alpha', revision, hasContent: false })
+    expect(useTabStore.getState().activeTabId).toBeNull()
+  })
+
+  it('starts a blank session from an empty draft that had a project', () => {
+    useUIStore.getState().startNewSessionDraft('/workspace/previous')
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: 'New project' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New blank session' }))
+    expect(useUIStore.getState().newSessionDraft?.workDir).toBe('')
+    expect(addToast).not.toHaveBeenCalled()
+  })
+
+  it('returns to the same unsent composer through real sidebar navigation after closing settings', () => {
+    useSessionStore.setState({ sessions: [makeSession('old', 'Old', '/workspace/old', new Date().toISOString())] })
+    useTabStore.setState({ tabs: [{ sessionId: 'old', title: 'Old', type: 'session', status: 'idle' }], activeTabId: 'old' })
+    render(<><Sidebar /><ContentRouter /></>)
+    fireEvent.click(screen.getByRole('button', { name: 'New Session' }))
+    const composer = screen.getByLabelText('Draft text')
+    fireEvent.change(composer, { target: { value: 'Keep these unsent edits' } })
+    const draft = useUIStore.getState().newSessionDraft
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    act(() => useTabStore.getState().closeTab(useTabStore.getState().activeTabId!))
+    expect(useTabStore.getState().activeTabId).toBe('old')
+    fireEvent.click(screen.getByRole('button', { name: 'New Session' }))
+    expect(screen.getByLabelText('Draft text')).toBe(composer)
+    expect(composer).toHaveValue('Keep these unsent edits')
+    expect(useUIStore.getState().newSessionDraft).toBe(draft)
+    expect(screen.getByTestId('new-session-draft-panel')).not.toHaveAttribute('inert')
+  })
+
+  it('preserves an unsent draft when another project requests a new chat and explains the return', () => {
+    useSessionStore.setState({ sessions: [makeSession('alpha', 'Alpha', '/workspace/alpha', new Date().toISOString())] })
+    useUIStore.getState().startNewSessionDraft('/workspace/unsent')
+    // What the composer reports once something is typed or attached.
+    useUIStore.getState().setNewSessionDraftContent(useUIStore.getState().newSessionDraft!.revision, true)
+    const draft = useUIStore.getState().newSessionDraft
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: 'New session in alpha' }))
+    expect(useUIStore.getState().newSessionDraft).toBe(draft)
+    expect(useTabStore.getState().activeTabId).toBeNull()
+    expect(addToast).toHaveBeenCalledWith({ type: 'info', message: 'sidebar.draftResumed' })
+  })
+
+  it('returns to an unsent draft in the same project without a toast', () => {
+    useSessionStore.setState({ sessions: [makeSession('alpha', 'Alpha', '/workspace/alpha', new Date().toISOString())] })
+    useUIStore.getState().startNewSessionDraft('/workspace/alpha')
+    useUIStore.getState().setNewSessionDraftContent(useUIStore.getState().newSessionDraft!.revision, true)
+    const draft = useUIStore.getState().newSessionDraft
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: 'New session in alpha' }))
+    expect(useUIStore.getState().newSessionDraft).toBe(draft)
+    expect(addToast).not.toHaveBeenCalled()
+  })
+
+  it('does not replay a Cmd+N request made before the sidebar mounted', async () => {
+    useUIStore.getState().requestNewSession()
+
+    render(<Sidebar />)
+    await act(async () => {})
+
+    expect(createSession).not.toHaveBeenCalled()
+  })
+
+  // The header used to render both "Orion Agent" and "orion agent" and hide
+  // one with a container query, so the app answered to two names depending on
+  // how far the sidebar had been dragged. Only the short one ships now — and
+  // the long one must not linger in the DOM, since a display-hidden copy still
+  // reaches screen readers and in-page search.
   it('renders one wordmark and it is the short one', () => {
     render(<Sidebar />)
 
     const region = screen.getByTestId('sidebar-title-region')
 
     expect(region).toHaveTextContent('orion agent')
-    expect(region).not.toHaveTextContent('Orion Agent')
-    expect(within(region).getByText('agent')).toHaveClass('text-[var(--color-brand)]')
+    expect(region).not.toHaveTextContent('Claude Code')
   })
 
   it('groups sessions by project and expands overflow rows', () => {
@@ -563,7 +714,10 @@ describe('Sidebar', () => {
     expect(screen.getByText('beta')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Alpha newest/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Alpha hidden/ })).not.toBeInTheDocument()
-    expect(screen.getByTestId('sidebar-project-session-list-workspace-alpha').parentElement).toHaveClass('pl-5')
+    // Rows span the full width (so the selected card does) and carry the
+    // indent themselves: `pl-8` lands the title on the project name's line.
+    expect(screen.getByRole('button', { name: /Alpha newest/ })).toHaveClass('pl-8')
+    expect(screen.getByTestId('sidebar-project-count-workspace-alpha')).toHaveTextContent('11')
     expect(screen.getByRole('button', { name: 'Collapse alpha' })).toHaveAttribute('data-state', 'open')
     expect(screen.getByTestId('sidebar-project-icon-workspace-alpha')).toHaveAttribute('data-icon-state', 'open')
 
@@ -571,6 +725,143 @@ describe('Sidebar', () => {
 
     expect(screen.getByRole('button', { name: /Alpha hidden/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Collapse display' })).toBeInTheDocument()
+  })
+
+  describe('a folded project with a session waiting on the user', () => {
+    // Eleven sessions against a six-row preview: the last two are past the fold.
+    function seedFoldedProject() {
+      const base = new Date('2026-05-15T10:00:00.000Z').getTime()
+      useSessionStore.setState({
+        sessions: Array.from({ length: 11 }, (_, index) => (
+          makeSession(
+            `alpha-${index + 1}`,
+            index === 10 ? 'Alpha waiting' : index === 9 ? 'Alpha folded' : `Alpha ${index + 1}`,
+            '/workspace/alpha',
+            new Date(base - index * 1000).toISOString(),
+          )
+        )),
+      })
+    }
+
+    it('keeps the waiting row on screen while its quiet neighbour stays folded away', () => {
+      seedFoldedProject()
+      useChatStore.setState({
+        sessions: { 'alpha-11': makeChatSessionState({ chatState: 'tool_executing', ...openRequest }) },
+      } as Partial<ReturnType<typeof useChatStore.getState>>)
+
+      render(<Sidebar />)
+
+      // On a phone the dot on the menu button points at this row, and there is no
+      // tab strip to fall back on: a row folded out of the drawer would end the
+      // signal one step short.
+      const waitingRow = screen.getByRole('button', { name: /Alpha waiting/ })
+      expect(within(waitingRow).getByLabelText('Waiting for your approval')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Alpha folded/ })).not.toBeInTheDocument()
+    })
+
+    it('folds the row away again once it stops waiting', () => {
+      seedFoldedProject()
+      useChatStore.setState({
+        sessions: { 'alpha-11': makeChatSessionState({ chatState: 'tool_executing', ...openRequest }) },
+      } as Partial<ReturnType<typeof useChatStore.getState>>)
+      render(<Sidebar />)
+      expect(screen.getByRole('button', { name: /Alpha waiting/ })).toBeInTheDocument()
+
+      act(() => {
+        useChatStore.setState({
+          sessions: {
+            'alpha-11': makeChatSessionState({ chatState: 'tool_executing', pendingPermission: null, pendingPermissions: {} }),
+          },
+        } as Partial<ReturnType<typeof useChatStore.getState>>)
+      })
+
+      expect(screen.queryByRole('button', { name: /Alpha waiting/ })).not.toBeInTheDocument()
+    })
+
+    it('keeps the open session and a waiting one visible together, in list order', () => {
+      seedFoldedProject()
+      useTabStore.setState({
+        tabs: [{ sessionId: 'alpha-10', title: 'Alpha folded', type: 'session', status: 'idle' }],
+        activeTabId: 'alpha-10',
+      })
+      useChatStore.setState({
+        sessions: { 'alpha-11': makeChatSessionState({ chatState: 'tool_executing', ...openRequest }) },
+      } as Partial<ReturnType<typeof useChatStore.getState>>)
+
+      render(<Sidebar />)
+
+      const rows = screen.getAllByRole('button', { name: /^Alpha / }).map((row) => row.textContent ?? '')
+      expect(rows.at(-2)).toContain('Alpha folded')
+      expect(rows.at(-1)).toContain('Alpha waiting')
+    })
+  })
+
+  it('stays still while a session streams and updates only when it starts or stops running (#1480)', () => {
+    // Every streamed token rewrote the chat-store session map. The sidebar read
+    // the whole map, so each token re-rendered every project and row — with a
+    // few hundred sessions and two long /goal runs streaming, the window spent
+    // most of its time here and a click on New Session waited seconds.
+    const base = new Date('2026-05-15T10:00:00.000Z').getTime()
+    useSessionStore.setState({
+      sessions: [
+        makeSession('alpha-1', 'Alpha streaming', '/workspace/alpha', new Date(base).toISOString()),
+        makeSession('alpha-2', 'Alpha quiet', '/workspace/alpha', new Date(base - 1000).toISOString()),
+      ],
+    })
+    useChatStore.setState({
+      sessions: { 'alpha-1': makeChatSessionState({ chatState: 'streaming' }) },
+    } as Partial<ReturnType<typeof useChatStore.getState>>)
+    const onRender = vi.fn()
+    render(<Profiler id="sidebar" onRender={onRender}><Sidebar /></Profiler>)
+    expect(within(screen.getByRole('button', { name: /Alpha streaming/ })).getByLabelText('Session running')).toBeInTheDocument()
+
+    onRender.mockClear()
+    for (const chunk of ['Run', 'Running the', 'Running the tests']) {
+      act(() => {
+        useChatStore.setState((state) => ({
+          sessions: {
+            ...state.sessions,
+            'alpha-1': { ...state.sessions['alpha-1']!, streamingText: chunk, streamingResponseChars: chunk.length },
+          },
+        }))
+      })
+    }
+    expect(onRender).not.toHaveBeenCalled()
+
+    act(() => {
+      useChatStore.setState((state) => ({
+        sessions: { ...state.sessions, 'alpha-1': { ...state.sessions['alpha-1']!, chatState: 'idle' } },
+      }))
+    })
+    expect(onRender).toHaveBeenCalled()
+    expect(within(screen.getByRole('button', { name: /Alpha streaming/ })).queryByLabelText('Session running')).not.toBeInTheDocument()
+
+    onRender.mockClear()
+    act(() => {
+      useChatStore.setState((state) => ({
+        sessions: { ...state.sessions, 'alpha-2': makeChatSessionState({ chatState: 'thinking' }) },
+      }))
+    })
+    expect(onRender).toHaveBeenCalled()
+    expect(within(screen.getByRole('button', { name: /Alpha quiet/ })).getByLabelText('Session running')).toBeInTheDocument()
+  })
+
+  it('keeps row times current on its own once streaming no longer re-renders it (#1480)', () => {
+    // Row times used to refresh only because every streamed token re-rendered
+    // the sidebar. Without that they need their own clock.
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-05-15T10:00:00.000Z'))
+    useSessionStore.setState({
+      sessions: [makeSession('alpha-1', 'Alpha quiet', '/workspace/alpha', '2026-05-15T10:00:00.000Z')],
+    })
+    render(<Sidebar />)
+    const row = () => screen.getByRole('button', { name: /Alpha quiet/ })
+    expect(within(row()).getByText('just now')).toBeInTheDocument()
+
+    act(() => {
+      vi.advanceTimersByTime(10 * 60_000)
+    })
+    expect(within(row()).getByText('10m ago')).toBeInTheDocument()
   })
 
   it('does not show a fold control when a project is at or below the collapse threshold', () => {
@@ -755,6 +1046,28 @@ describe('Sidebar', () => {
     expect(screen.getByTestId('sidebar-project-icon-workspace-alpha')).toHaveAttribute('data-icon-state', 'closed')
   })
 
+  it('restores a collapsed project group after a remount', () => {
+    const now = new Date().toISOString()
+    useSessionStore.setState({
+      sessions: [
+        makeSession('alpha-1', 'Alpha Session', '/workspace/alpha', now),
+        makeSession('beta-1', 'Beta Session', '/workspace/beta', now),
+      ],
+    })
+
+    const { unmount } = render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse alpha' }))
+    expect(JSON.parse(window.localStorage.getItem(PROJECT_COLLAPSED_STORAGE_KEY) ?? '[]')).toEqual(['/workspace/alpha'])
+
+    // A fresh mount stands in for an app restart: the group must stay collapsed.
+    unmount()
+    render(<Sidebar />)
+
+    expect(screen.getByRole('button', { name: 'Expand alpha' })).toHaveAttribute('data-state', 'closed')
+    expect(screen.queryByRole('button', { name: /Alpha Session/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Beta Session/ })).toBeInTheDocument()
+  })
+
   it('uses a bounded per-project session scroller for large expanded groups', () => {
     const base = new Date('2026-05-15T10:00:00.000Z').getTime()
     useSessionStore.setState({
@@ -768,12 +1081,43 @@ describe('Sidebar', () => {
     const expandButton = screen.getByRole('button', { name: 'Expand display' })
     expect(expandButton).toHaveAttribute('aria-expanded', 'false')
     expect(expandButton.parentElement).toHaveClass('justify-start')
-    expect(expandButton).toHaveClass('text-[var(--color-text-tertiary)]', 'opacity-75')
+    expect(expandButton).toHaveClass('text-[var(--color-text-tertiary)]', 'pl-8')
 
     fireEvent.click(expandButton)
 
     expect(screen.getByTestId('sidebar-project-session-list-workspace-alpha')).toHaveClass('max-h-[420px]', 'overflow-y-auto')
     expect(screen.getByRole('button', { name: 'Collapse display' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('offers automatic history expansion when the preview contains exactly six rows', async () => {
+    const base = new Date('2026-05-15T10:00:00.000Z').getTime()
+    useSessionStore.setState({
+      sessions: Array.from({ length: 6 }, (_, index) => (
+        makeSession(`alpha-${index + 1}`, `Alpha ${index + 1}`, '/workspace/alpha', new Date(base - index * 1000).toISOString())
+      )),
+      projectSessionTotals: { '/workspace/alpha': 42 },
+    })
+
+    render(<Sidebar />)
+
+    const expandButton = screen.getByRole('button', { name: 'Expand display' })
+    const scroller = screen.getByTestId('sidebar-project-session-list-workspace-alpha')
+    const outer = screen.getByTestId('sidebar-session-scroll-area')
+    outer.getBoundingClientRect = () => ({ top: 0, bottom: 900 } as DOMRect)
+    scroller.getBoundingClientRect = () => ({ top: 100, bottom: 400 } as DOMRect)
+    Object.defineProperties(scroller, {
+      clientHeight: { configurable: true, value: 420 },
+      scrollHeight: { configurable: true, value: 300 },
+    })
+    fireEvent.click(expandButton)
+
+    expect(scroller).toHaveClass('max-h-[420px]', 'overflow-y-auto')
+    await waitFor(() => {
+      expect(sessionsApiMock.listProjectHistory).toHaveBeenCalledWith(
+        expect.objectContaining({ projectRoot: '/workspace/alpha', limit: 50 }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      )
+    })
   })
 
   it('scrolls older sessions into their existing project and releases them on collapse', async () => {
@@ -821,48 +1165,20 @@ describe('Sidebar', () => {
     })
 
     await waitFor(() => {
-      expect(createSession).toHaveBeenCalledWith('/workspace/alpha')
-      expect(connectToSession).toHaveBeenCalledWith('session-alpha-new')
+      expect(useUIStore.getState().newSessionDraft?.workDir).toBe('/workspace/alpha')
+      expect(createSession).not.toHaveBeenCalled()
     })
   })
 
-  it('keeps the project cwd in the composer when the post-create session refresh is stale', async () => {
-    const existingSession = makeSession(
-      'tmp-existing',
-      'Existing tmp session',
-      '/private/tmp',
-      new Date().toISOString(),
-    )
-    sessionsApiMock.create.mockResolvedValue({
-      sessionId: 'tmp-project-new',
-      workDir: '/private/tmp',
-    })
-    sessionsApiMock.list.mockResolvedValue({
-      sessions: [existingSession],
-      total: 1,
-    })
-    sessionsApiMock.getGitInfo.mockImplementation(() => new Promise(() => {}))
-    useSessionStore.setState({
-      sessions: [existingSession],
-      createSession: realCreateSession,
-      fetchSessions: realFetchSessions,
-    })
-
-    render(
-      <>
-        <Sidebar />
-        <ChatInput variant="hero" />
-      </>,
-    )
-
+  it('keeps the selected project in the draft without a post-create metadata race', () => {
+    const existing = makeSession('tmp-existing', 'Existing tmp session', '/private/tmp', new Date().toISOString())
+    useSessionStore.setState({ sessions: [existing] })
+    render(<Sidebar />)
     fireEvent.click(screen.getByRole('button', { name: 'New session in tmp' }))
-
-    expect(await screen.findByRole('button', { name: 'repoLaunch.launchLocation: tmp' }))
-      .toBeInTheDocument()
-    expect(sessionsApiMock.create).toHaveBeenCalledWith({ workDir: '/private/tmp' })
-    expect(useSessionStore.getState().sessions).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: 'tmp-project-new', workDir: '/private/tmp' }),
-    ]))
+    expect(useUIStore.getState().newSessionDraft?.workDir).toBe('/private/tmp')
+    expect(sessionsApiMock.create).not.toHaveBeenCalled()
+    expect(createSession).not.toHaveBeenCalled()
+    expect(useSessionStore.getState().sessions).toEqual([existing])
   })
 
   it('shows project header menus and starts a blank project session', async () => {
@@ -884,8 +1200,8 @@ describe('Sidebar', () => {
     })
 
     await waitFor(() => {
-      expect(createSession).toHaveBeenCalledWith(undefined)
-      expect(connectToSession).toHaveBeenCalledWith('session-blank-project')
+      expect(useUIStore.getState().newSessionDraft?.workDir).toBe('')
+      expect(createSession).not.toHaveBeenCalled()
     })
   })
 
@@ -917,7 +1233,7 @@ describe('Sidebar', () => {
     expect(header).toHaveAttribute('title', '/workspace/alpha')
 
     fireEvent.click(screen.getByRole('button', { name: 'New session in Custom alpha' }))
-    await waitFor(() => expect(createSession).toHaveBeenCalledWith('/workspace/alpha'))
+    await waitFor(() => expect(useUIStore.getState().newSessionDraft?.workDir).toBe('/workspace/alpha'))
   })
 
   it('creates a named project at its resolved root while launching the selected source folder', async () => {
@@ -1577,7 +1893,7 @@ describe('Sidebar', () => {
     })
 
     await waitFor(() => {
-      expect(createSession).toHaveBeenCalledWith('/workspace/beta')
+      expect(useUIStore.getState().newSessionDraft?.workDir).toBe('/workspace/beta')
       expect(screen.getByText('beta')).toBeInTheDocument()
     })
     expect(JSON.parse(window.localStorage.getItem(PROJECT_HIDDEN_STORAGE_KEY) ?? '[]')).toEqual([])
@@ -1629,13 +1945,13 @@ describe('Sidebar', () => {
     expect(JSON.parse(window.localStorage.getItem(PROJECT_HIDDEN_STORAGE_KEY) ?? '[]')).toEqual(['/workspace/alpha'])
   })
 
-  it('invalidates stale bootstrap preferences before a mobile drawer remount', async () => {
+  it('invalidates stale bootstrap preferences before a sidebar remount', async () => {
     const preferencesResponse = createDeferred<DesktopUiPreferencesResponse>()
     useSessionStore.setState({
       sessions: [makeSession('alpha-1', 'Alpha Session', '/workspace/alpha', new Date().toISOString())],
     })
 
-    render(<SidebarDrawerHarness request={preferencesResponse.promise} />)
+    render(<SidebarRemountHarness request={preferencesResponse.promise} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Project actions for alpha' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Hide from Sidebar' }))
@@ -1650,8 +1966,8 @@ describe('Sidebar', () => {
       })
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close drawer harness' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Open drawer harness' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Unmount sidebar harness' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Mount sidebar harness' }))
     expect(screen.queryByTestId('sidebar-project-group-workspace-alpha')).not.toBeInTheDocument()
 
     await act(async () => {
@@ -1789,10 +2105,35 @@ describe('Sidebar', () => {
     })
 
     await waitFor(() => {
-      expect(createSession).toHaveBeenCalledWith('D:\\workspace\\code\\cc-haha')
+      expect(useUIStore.getState().newSessionDraft?.workDir).toBe('D:\\workspace\\code\\cc-haha')
     })
     expect(JSON.parse(window.localStorage.getItem(PROJECT_HIDDEN_STORAGE_KEY) ?? '[]')).toEqual(['D:\\'])
     expect(desktopUiPreferencesApiMock.updateSidebarPreferences).not.toHaveBeenCalled()
+  })
+
+  it('starts a new session in the project root when the active session ran in an isolated worktree', async () => {
+    createSession.mockResolvedValue('new-from-worktree')
+    const now = new Date().toISOString()
+    useSessionStore.setState({
+      sessions: [{
+        ...makeSession('worktree-active', 'Worktree Session', '/workspace/repo/.claude/worktrees/desktop-main-12345678', now),
+        projectRoot: '/workspace/repo',
+      }],
+    })
+    useTabStore.setState({
+      tabs: [{ sessionId: 'worktree-active', title: 'Worktree Session', type: 'session', status: 'idle' }],
+      activeTabId: 'worktree-active',
+    })
+
+    render(<Sidebar />)
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'New Session' }))
+    })
+
+    await waitFor(() => {
+      expect(useUIStore.getState().newSessionDraft?.workDir).toBe('/workspace/repo')
+    })
   })
 
   it('right-aligns running status, worktree marker, and update time on session rows', () => {
@@ -1853,22 +2194,13 @@ describe('Sidebar', () => {
     expect(idleMeta).not.toHaveClass('min-w-[78px]')
   })
 
-  it('shows a toast when session creation fails', async () => {
+  it('opens a draft even when server session creation is unavailable', () => {
     createSession.mockRejectedValue(new Error('boom'))
-
     render(<Sidebar />)
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'New Session' }))
-    })
-
-    await waitFor(() => {
-      expect(addToast).toHaveBeenCalledWith({
-        type: 'error',
-        message: 'boom',
-      })
-    })
-
+    fireEvent.click(screen.getByRole('button', { name: 'New Session' }))
+    expect(useUIStore.getState().newSessionDraft?.workDir).toBe('')
+    expect(createSession).not.toHaveBeenCalled()
+    expect(addToast).not.toHaveBeenCalled()
     expect(useTabStore.getState().tabs).toEqual([])
   })
 
@@ -2032,8 +2364,17 @@ describe('Sidebar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Batch manage' }))
     fireEvent.click(screen.getByRole('button', { name: /First Session/ }))
 
-    expect(screen.getByRole('button', { name: /First Session/ }).parentElement).toHaveClass('mb-0.5')
+    expect(screen.getByRole('button', { name: /First Session/ }).parentElement).toHaveClass('mb-px')
     expect(screen.getByRole('button', { name: /First Session/ })).toHaveClass('sidebar-session-row--selected')
+    // Both the batch selection and the open session are the white card lifted
+    // off the sidebar ground: paper fill, hairline ring, raised shadow step.
+    for (const name of [/First Session/, /Second Session/]) {
+      expect(screen.getByRole('button', { name })).toHaveClass(
+        'bg-[var(--color-sidebar-item-active)]',
+        'shadow-[0_0_0_1px_var(--color-border),var(--shadow-raised)]',
+      )
+    }
+    expect(screen.getByRole('button', { name: /Third Session/ })).not.toHaveClass('bg-[var(--color-sidebar-item-active)]')
     expect(screen.getByRole('button', { name: /Second Session/ })).toHaveClass('sidebar-session-row--active')
     expect(screen.getByRole('button', { name: /Third Session/ })).toHaveClass('sidebar-session-row--idle')
   })
@@ -2101,45 +2442,68 @@ describe('Sidebar', () => {
     expect(screen.getByTestId('sidebar-settings-dock')).toHaveClass('absolute', 'bottom-0')
   })
 
-  it('keeps mobile navigation focused on chat sessions', async () => {
-    const onRequestClose = vi.fn()
-    createSession.mockResolvedValue('session-mobile-new')
+  // 「素」: refresh and batch-manage are list maintenance, not peers of search.
+  // They moved from beside the search box into the projects header, where the
+  // other list actions already sit, and must stay reachable there.
+  it('keeps refresh and batch-manage in the projects header instead of beside search', () => {
+    useSessionStore.setState({
+      sessions: [makeSession('alpha-1', 'Alpha one', '/workspace/alpha', '2026-05-15T10:00:00.000Z')],
+    })
+    render(<Sidebar />)
+
+    const header = screen.getByTestId('sidebar-projects-header')
+    const search = screen.getByTestId('sidebar-search-controls-section')
+    for (const name of ['Refresh sessions', 'Batch manage', 'Project menu']) {
+      expect(within(header).getByRole('button', { name })).toBeInTheDocument()
+      expect(within(search).queryByRole('button', { name })).not.toBeInTheDocument()
+    }
+
+    // Still a working toggle from its new home, and held in sight while on.
+    fireEvent.click(within(header).getByRole('button', { name: 'Batch manage' }))
+    const exit = within(header).getByRole('button', { name: 'Cancel batch mode' })
+    expect(exit).toHaveAttribute('aria-pressed', 'true')
+    expect(exit.parentElement).toHaveClass('opacity-100')
+  })
+
+  it('keeps the refresh control reachable while the first load is still in flight', async () => {
+    useSessionStore.setState({ sessions: [], isLoading: true })
+    render(<Sidebar />)
+    await waitFor(() => expect(fetchSessions).toHaveBeenCalledTimes(1))
+
+    const refresh = within(screen.getByTestId('sidebar-projects-header')).getByRole('button', { name: 'Refresh sessions' })
+    expect(refresh.querySelector('svg')).toHaveClass('animate-spin')
+    fireEvent.click(refresh)
+    await waitFor(() => expect(fetchSessions).toHaveBeenCalledTimes(2))
+  })
+
+  it('swaps the relative time for a short waiting label on a session that needs the user', () => {
+    useSessionStore.setState({
+      sessions: [makeSession('waiting', 'Waiting row', '/workspace/alpha', new Date(Date.now() - 20 * 60_000).toISOString())],
+    })
+    useChatStore.setState({
+      sessions: { waiting: makeChatSessionState({ chatState: 'tool_executing', ...openRequest }) },
+    } as Partial<ReturnType<typeof useChatStore.getState>>)
+    render(<Sidebar />)
+
+    const row = screen.getByRole('button', { name: /Waiting row/ })
+    expect(within(row).getByLabelText('Waiting for your approval')).toBeInTheDocument()
+    expect(within(row).getByText('Needs you')).toHaveAttribute('aria-hidden', 'true')
+    expect(within(row).queryByText('20m ago')).not.toBeInTheDocument()
+  })
+
+  it('draws the worktree branch only on sessions that really run in their own checkout', () => {
+    const at = new Date(Date.now() - 5 * 60_000).toISOString()
     useSessionStore.setState({
       sessions: [
-        {
-          id: 'session-1',
-          title: 'Open Session',
-          createdAt: new Date().toISOString(),
-          modifiedAt: new Date().toISOString(),
-          messageCount: 1,
-          projectPath: '/workspace/project',
-          workDir: '/workspace/project',
-          workDirExists: true,
-        },
+        // git spells the root through /private, the shell does not: same place.
+        { ...makeSession('tmp', 'Temp project', '/private/var/folders/x/T/proj', at), workDir: '/var/folders/x/T/proj' },
+        { ...makeSession('wt', 'Worktree run', '/workspace/alpha', at), workDir: '/workspace/alpha/.claude/worktrees/feature' },
       ],
     })
+    render(<Sidebar />)
 
-    render(<Sidebar isMobile onRequestClose={onRequestClose} />)
-
-    expect(screen.queryByRole('button', { name: 'Scheduled' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Extension Market' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    expect(useTabStore.getState().activeTabId).toBe('__settings__')
-    expect(onRequestClose).toHaveBeenCalledTimes(1)
-    onRequestClose.mockClear()
-
-    fireEvent.click(screen.getByRole('button', { name: /Open Session/ }))
-    expect(onRequestClose).toHaveBeenCalledTimes(1)
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'New Session' }))
-    })
-
-    await waitFor(() => {
-      expect(createSession).toHaveBeenCalled()
-    })
-    expect(onRequestClose).toHaveBeenCalledTimes(2)
+    expect(within(screen.getByRole('button', { name: /Temp project/ })).queryByText('worktree')).not.toBeInTheDocument()
+    expect(within(screen.getByRole('button', { name: /Worktree run/ })).getByText('worktree')).toHaveClass('sr-only')
   })
 
   it('keeps one unified extension market entry in desktop navigation', () => {
@@ -2189,7 +2553,7 @@ describe('Sidebar', () => {
     expect(screen.getByRole('button', { name: /Indexed row/ })).toBeInTheDocument()
     expect(screen.queryByTestId('sidebar-index-progress')).not.toBeInTheDocument()
     expect(screen.queryByText(/2\s*\/\s*10/)).not.toBeInTheDocument()
-    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
   it.each(['ready', 'off'] as const)('hides visible index status when state is %s', (state) => {
@@ -2234,33 +2598,35 @@ describe('Sidebar', () => {
     render(<Sidebar />)
 
     expect(screen.getByRole('button', { name: /Fallback row/ })).toBeInTheDocument()
-    expect(screen.getByTestId('sidebar-index-degraded')).toHaveTextContent('Using standard history loading')
+    expect(screen.queryByTestId('sidebar-index-degraded')).not.toBeInTheDocument()
+    expect(screen.queryByText('Using standard history loading')).not.toBeInTheDocument()
     expect(screen.queryByText('Session list failed')).not.toBeInTheDocument()
     expect(addToast).not.toHaveBeenCalled()
   })
 
-  it('announces a session list failure and offers a retry', () => {
-    useSessionStore.setState({ sessions: [], isLoading: false, error: 'upstream exploded' })
+  it('keeps a failed refresh off the sidebar so polling cannot flash a banner', () => {
+    useSessionStore.setState({
+      sessions: [makeSession('kept-row', 'Kept row', '/workspace/alpha', '2026-07-15T00:00:00.000Z')],
+      isLoading: false,
+      error: 'upstream exploded',
+    })
 
     render(<Sidebar />)
 
-    const alert = screen.getByRole('alert')
-    expect(alert).toHaveTextContent('Session list failed')
-    expect(alert).toHaveTextContent('upstream exploded')
-
-    fetchSessions.mockClear()
-    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
-    expect(fetchSessions).toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /Kept row/ })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText('Session list failed')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   })
 
-  it('does not claim there are no sessions while the list is failing', () => {
+  it('does not replace an empty list with a failure banner', () => {
     useSessionStore.setState({ sessions: [], isLoading: false, error: 'upstream exploded' })
 
     render(<Sidebar />)
 
-    // Showing "no sessions" next to the failure reads as "the list is empty",
-    // which is a different fact from "we could not load the list".
-    expect(screen.queryByText('No sessions')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText('Session list failed')).not.toBeInTheDocument()
+    expect(screen.getByText('No sessions')).toBeInTheDocument()
   })
 
   it('says there are no sessions once the list loads empty', () => {
@@ -2441,52 +2807,31 @@ describe('Sidebar', () => {
     }
   })
 
-  // The live region exists for the one transition a user can perceive: history
-  // is being served the slow way. Building/ready/off are silent there too, so a
+  // No index state is announced. Even the degraded fallback only swaps the
+  // source the list is read from — the rows themselves do not change — so a
   // screen reader is not told about work that needs no reaction.
-  it.each(['building', 'ready', 'off'] as const)('stays silent in the live region while %s', (state) => {
+  it.each(['building', 'ready', 'off', 'degraded'] as const)('stays silent while the index is %s', (state) => {
     useSessionStore.setState({
       sessions: [makeSession('live-row', 'Live row', '/workspace/alpha', '2026-07-15T00:00:00.000Z')],
       indexStatus: {
         mode: state === 'off' ? 'off' : 'on',
         state,
         discovered: 10,
-        indexed: state === 'building' ? 2 : 10,
-        degradedSources: 0,
+        indexed: state === 'ready' ? 10 : 2,
+        degradedSources: state === 'degraded' ? 1 : 0,
         databaseBytes: 4096,
         walBytes: 0,
         lastUpdatedAt: '2026-07-15T00:00:00.000Z',
-        lastErrorCode: null,
+        lastErrorCode: state === 'degraded' ? 'source_unreadable' : null,
       },
     })
 
     render(<Sidebar />)
 
-    expect(screen.getByRole('status')).toBeEmptyDOMElement()
-  })
-
-  it('announces the degraded fallback in the live region', () => {
-    useSessionStore.setState({
-      sessions: [makeSession('live-row', 'Live row', '/workspace/alpha', '2026-07-15T00:00:00.000Z')],
-      indexStatus: {
-        mode: 'on',
-        state: 'degraded',
-        discovered: 10,
-        indexed: 2,
-        degradedSources: 1,
-        databaseBytes: 4096,
-        walBytes: 0,
-        lastUpdatedAt: '2026-07-15T00:00:00.000Z',
-        lastErrorCode: 'source_unreadable',
-      },
-    })
-
-    render(<Sidebar />)
-
-    const liveRegion = screen.getByRole('status')
-    expect(liveRegion).toHaveTextContent('Using standard history loading')
-    expect(liveRegion).not.toHaveTextContent('2/10')
-    expect(screen.getByTestId('sidebar-index-degraded')).toHaveAttribute('aria-hidden', 'true')
+    expect(screen.getByRole('button', { name: /Live row/ })).toBeInTheDocument()
+    expect(screen.queryByTestId('sidebar-index-degraded')).not.toBeInTheDocument()
+    expect(screen.queryByText('Using standard history loading')).not.toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
   it('refreshes sessions manually and through low-frequency visible polling', async () => {
@@ -2572,65 +2917,15 @@ describe('Sidebar', () => {
     })
   })
 
-  // The whole drawer is touch-only: it has no hover, and nothing can be focused
-  // through `pointer-events: none`. Every control gated on `group-hover` was
-  // therefore either dead or an invisible tap target, and the 53 tests above
-  // never saw it because they all render the desktop sidebar.
-  describe('touch drawer controls', () => {
-    const renderWithProject = (isMobile: boolean) => {
-      useSessionStore.setState({
-        sessions: [makeSession('alpha-1', 'Alpha newest', '/workspace/alpha', new Date('2026-05-15T10:00:00.000Z').toISOString())],
-      })
-      return render(<Sidebar isMobile={isMobile} />)
-    }
-
-    it('keeps the project row actions hover-gated on desktop', () => {
-      renderWithProject(false)
-
-      const actions = screen.getByRole('button', { name: 'Project actions for alpha' })
-      expect(actions).toHaveClass('h-7', 'w-7')
-      expect(actions.parentElement).toHaveClass('pointer-events-none', 'opacity-0')
+  it('keeps the project row actions hover-gated on desktop', () => {
+    useSessionStore.setState({
+      sessions: [makeSession('alpha-1', 'Alpha newest', '/workspace/alpha', new Date('2026-05-15T10:00:00.000Z').toISOString())],
     })
+    render(<Sidebar />)
 
-    it('leaves the project row actions tappable at 44px in the drawer', () => {
-      renderWithProject(true)
-
-      const actions = screen.getByRole('button', { name: 'Project actions for alpha' })
-      const create = screen.getByRole('button', { name: 'New session in alpha' })
-      expect(actions).toHaveClass('h-11', 'w-11')
-      expect(create).toHaveClass('h-11', 'w-11')
-      // Both live in one row, so they need a gap wide enough not to catch a
-      // thumb aimed at the other.
-      expect(actions.parentElement).toHaveClass('opacity-100', 'gap-1.5')
-      expect(actions.parentElement).not.toHaveClass('pointer-events-none')
-    })
-
-    it('stops rendering the projects header actions as an invisible tap target', () => {
-      renderWithProject(true)
-
-      // These kept `pointer-events` while sitting at `opacity: 0` — visually
-      // absent on a phone, yet still firing on tap.
-      const menu = screen.getByRole('button', { name: 'Project menu' })
-      expect(menu).toHaveClass('h-11', 'w-11')
-      expect(menu.parentElement).toHaveClass('opacity-100')
-      expect(menu.parentElement).not.toHaveClass('opacity-0')
-    })
-
-    it('raises the search row and overflow toggle to the touch minimum', () => {
-      renderWithProject(true)
-
-      expect(screen.getByRole('button', { name: 'Refresh sessions' })).toHaveClass('h-11', 'w-11')
-      expect(screen.getByRole('button', { name: 'Batch manage' })).toHaveClass('h-11', 'w-11')
-      // Same flex row as the two above; at h-9 it left the row ragged.
-      expect(screen.getAllByRole('button', { name: 'Search chats' })[0]).toHaveClass('h-11')
-    })
-
-    it('raises the task view bell to the touch minimum as well', () => {
-      renderWithProject(true)
-
-      // 铃铛跟旁边的折叠按钮同处标题行；停在 32px 会是这行里唯一打不中的目标。
-      expect(screen.getByRole('button', { name: 'Task view' })).toHaveClass('h-11', 'w-11')
-    })
+    const actions = screen.getByRole('button', { name: 'Project actions for alpha' })
+    expect(actions).toHaveClass('h-7', 'w-7')
+    expect(actions.parentElement).toHaveClass('pointer-events-none', 'opacity-0')
   })
 
   describe('task view', () => {
@@ -2771,7 +3066,9 @@ describe('Sidebar', () => {
       seedSessions()
       useChatStore.setState({
         sessions: {
-          'today-1': makeChatSessionState({ chatState: 'permission_pending' }),
+          // chatState 故意不是 'permission_pending'：`status` 消息会在卡片还开着时
+          // 把它改成别的，只看 chatState 的实现在这里会熄灯。
+          'today-1': makeChatSessionState({ chatState: 'tool_executing', ...openRequest }),
         },
       } as Partial<ReturnType<typeof useChatStore.getState>>)
 
@@ -2782,6 +3079,71 @@ describe('Sidebar', () => {
       const waitingRow = within(runningGroup).getByRole('button', { name: /Today Session/ })
       expect(within(waitingRow).getByLabelText('Waiting for your approval')).toBeInTheDocument()
       expect(within(waitingRow).queryByLabelText('Session running')).not.toBeInTheDocument()
+    })
+
+    it('does not call a session waiting from chatState alone, since no card exists for it', async () => {
+      seedSessions()
+      useChatStore.setState({
+        sessions: {
+          'today-1': makeChatSessionState({ chatState: 'permission_pending' }),
+        },
+      } as Partial<ReturnType<typeof useChatStore.getState>>)
+
+      render(<Sidebar />)
+      await act(async () => { toggleBell() })
+
+      const runningGroup = screen.getByTestId('sidebar-task-group-running')
+      const row = within(runningGroup).getByRole('button', { name: /Today Session/ })
+      expect(within(row).queryByLabelText('Waiting for your approval')).not.toBeInTheDocument()
+      expect(within(row).getByLabelText('Session running')).toBeInTheDocument()
+    })
+
+    it('marks a waiting session in the project view too, in place of the running spinner', () => {
+      seedSessions()
+      // 没有为它开 tab：侧边栏要能标出没有 tab 的会话，tab 栏那边看不到它。
+      useChatStore.setState({
+        sessions: {
+          'today-1': makeChatSessionState({ chatState: 'tool_executing', ...openRequest }),
+          'yesterday-1': makeChatSessionState({ chatState: 'thinking' }),
+        },
+      } as Partial<ReturnType<typeof useChatStore.getState>>)
+
+      render(<Sidebar />)
+
+      const waitingRow = screen.getByRole('button', { name: /Today Session/ })
+      expect(within(waitingRow).getByLabelText('Waiting for your approval')).toBeInTheDocument()
+      expect(within(waitingRow).queryByLabelText('Session running')).not.toBeInTheDocument()
+
+      // 只是在跑、没有在等的会话仍然转圈。
+      const busyRow = screen.getByRole('button', { name: /^Yesterday Session/ })
+      expect(within(busyRow).getByLabelText('Session running')).toBeInTheDocument()
+      expect(within(busyRow).queryByLabelText('Waiting for your approval')).not.toBeInTheDocument()
+    })
+
+    it('hands a project-view row back to the spinner once the request is answered', () => {
+      seedSessions()
+      useChatStore.setState({
+        sessions: {
+          'today-1': makeChatSessionState({ chatState: 'tool_executing', ...openRequest }),
+        },
+      } as Partial<ReturnType<typeof useChatStore.getState>>)
+
+      render(<Sidebar />)
+      expect(within(screen.getByRole('button', { name: /Today Session/ })).getByLabelText('Waiting for your approval'))
+        .toBeInTheDocument()
+
+      // 往返：授权被处理后标志要撤掉，会话还在跑，所以回到转圈。
+      act(() => {
+        useChatStore.setState({
+          sessions: {
+            'today-1': makeChatSessionState({ chatState: 'tool_executing', pendingPermission: null, pendingPermissions: {} }),
+          },
+        } as Partial<ReturnType<typeof useChatStore.getState>>)
+      })
+
+      const row = screen.getByRole('button', { name: /Today Session/ })
+      expect(within(row).queryByLabelText('Waiting for your approval')).not.toBeInTheDocument()
+      expect(within(row).getByLabelText('Session running')).toBeInTheDocument()
     })
 
     it('lights the bell when the organize menu picks by time, because they are one state', async () => {
@@ -2845,39 +3207,16 @@ describe('Sidebar', () => {
       expect(useTabStore.getState().tabs.map((tab) => tab.sessionId)).toContain('yesterday-1')
     })
 
-    it('takes the bell out of the collapsed rail entirely', () => {
+    it('takes the bell out of reach while the sidebar is collapsed', () => {
       seedSessions()
       useUIStore.setState({ sidebarOpen: false } as Partial<ReturnType<typeof useUIStore.getState>>)
 
       render(<Sidebar />)
 
-      // 折叠态不渲染会话列表，切不动视图的铃铛只会让人点空——连同 GitHub
-      // 链接一起从折叠分支里整棵摘掉，而不是夹宽占位。
-      expect(screen.queryByTestId('sidebar-task-view-toggle')).not.toBeInTheDocument()
+      // 折叠态不渲染会话列表，能聚焦或被读出来但切不动视图的铃铛只会让人点空。
+      // `sidebar-copy--hidden` 只夹宽度和透明度，所以两条都得自己钉住。
+      expect(screen.getByTestId('sidebar-task-view-toggle')).toHaveAttribute('tabindex', '-1')
       expect(screen.queryByRole('button', { name: 'Task view' })).not.toBeInTheDocument()
-    })
-
-    it('pins the expand toggle at the top of the collapsed rail, above the mark', () => {
-      useUIStore.setState({ sidebarOpen: false } as Partial<ReturnType<typeof useUIStore.getState>>)
-
-      render(<Sidebar />)
-
-      const toggle = screen.getByTestId('sidebar-expand-button')
-      const titleRegion = screen.getByTestId('sidebar-title-region')
-
-      // The toggle is the header's first interactive element — same slot the
-      // collapse button occupies when expanded, so the control never moves.
-      expect(titleRegion.querySelector('button')).toBe(toggle)
-
-      // The brand mark sits below the toggle on the rail.
-      const brandRow = screen.getByText('agent').closest('div') as HTMLElement
-      const mark = brandRow.querySelector('svg')
-      expect(mark).not.toBeNull()
-      expect(toggle.compareDocumentPosition(brandRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-
-      // Collapsed chrome (GitHub link) leaves the DOM instead of squatting on
-      // invisible height above the toggle.
-      expect(screen.queryByTitle('GitHub')).not.toBeInTheDocument()
     })
 
     it('keeps the bell reachable once the sidebar is expanded again', () => {

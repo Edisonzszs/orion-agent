@@ -58,7 +58,7 @@ import {
   splitSysPromptPrefix,
   toolToAPISchema,
 } from "../../utils/api.js";
-import { getOauthAccountInfo } from "../../utils/auth.js";
+import { getOauthAccountUuid } from "../../utils/auth.js";
 import {
   getBedrockExtraBodyParamsBetas,
   getMergedBetas,
@@ -159,6 +159,7 @@ import {
   modelSupportsAdvisor,
 } from "src/utils/advisor.js";
 import { getAgentContext } from "src/utils/agentContext.js";
+import { getAgentProfile } from "src/utils/agentProfile.js";
 import { isClaudeAISubscriber } from "src/utils/auth.js";
 import {
   getToolSearchBetaHeader,
@@ -195,6 +196,8 @@ import { endQueryProfile, queryCheckpoint } from "src/utils/queryProfiler.js";
 import {
   modelSupportsAdaptiveThinking,
   modelUsesBoundThinking,
+  modelRejectsManualThinking,
+  modelRequiresThinking,
   modelSupportsThinking,
   resolveModelThinkingEnabled,
   shouldSendExplicitDisabledThinking,
@@ -226,7 +229,11 @@ import {
   stopSessionActivity,
 } from "../../utils/sessionActivity.js";
 import { isOpenAIPolicyError } from "../openaiAuth/policyError.js"
-import { shouldTriggerNonStreamingFallbackForEmptyStream } from "./streamFallback.js";
+import {
+  shouldTriggerNonStreamingFallbackForEmptyStream,
+  StreamEndedEarlyError,
+  type StreamEndedEarlyEvidence,
+} from "./streamFallback.js";
 import { StreamAssistantCommitBuffer } from "./streamAssistantCommitBuffer.js";
 import {
   commitOutputLimitResponse,
@@ -279,15 +286,18 @@ import {
   checkResponseForCacheBreak,
   recordPromptState,
 } from "./promptCacheBreakDetection.js";
+import { recordPromptSnapshot } from "./promptSnapshot.js";
 import { withStreamRetry } from "./streamRetry.js";
 import {
+  type ApiAttemptBudget,
   CannotRetryError,
   FallbackTriggeredError,
+  getStreamRetryKind,
   is529Error,
-  isRetryableStreamError,
+  isRetryableStreamTransportError,
+  isStreamRequestRejection,
   RetriableStreamError,
   type RetryContext,
-  shouldRetryStreamAfterTransportDisconnect,
   withRetry,
 } from "./withRetry.js";
 
@@ -604,7 +614,7 @@ export function getAPIMetadata() {
       ...extra,
       device_id: getOrCreateUserID(),
       // Only include OAuth account UUID when actively using OAuth authentication
-      account_uuid: getOauthAccountInfo()?.accountUuid ?? "",
+      account_uuid: getOauthAccountUuid(),
       session_id: getSessionId(),
     }),
   };
@@ -789,6 +799,8 @@ export type Options = {
   // so the model can pace itself. `remaining` is computed by the caller
   // (query.ts decrements across the agentic loop).
   taskBudget?: { total: number; remaining?: number };
+  /** Shared across every retry layer of this request (see ApiAttemptBudget). */
+  apiAttemptBudget?: ApiAttemptBudget;
 };
 
 export async function queryModelWithoutStreaming({
@@ -824,6 +836,7 @@ export async function queryModelWithoutStreaming({
         ),
       options.model,
       messages,
+      { signal, apiAttemptBudget: options.apiAttemptBudget },
     );
   })) {
     if (message.type === "assistant") {
@@ -874,6 +887,7 @@ export async function* queryModelWithStreaming({
         ),
       options.model,
       messages,
+      { signal, apiAttemptBudget: options.apiAttemptBudget },
     );
   });
 }
@@ -930,6 +944,7 @@ export async function* executeNonStreamingRequest(
     signal: AbortSignal;
     initialConsecutive529Errors?: number;
     querySource?: QuerySource;
+    apiAttemptBudget?: ApiAttemptBudget;
   },
   paramsFromContext: (context: RetryContext) => BetaMessageStreamParams,
   onAttempt: (attempt: number, start: number, maxOutputTokens: number) => void,
@@ -1006,6 +1021,7 @@ export async function* executeNonStreamingRequest(
       signal: retryOptions.signal,
       initialConsecutive529Errors: retryOptions.initialConsecutive529Errors,
       querySource: retryOptions.querySource,
+      apiAttemptBudget: retryOptions.apiAttemptBudget,
     },
   );
 
@@ -1229,7 +1245,7 @@ async function* queryModel(
   }
 
   let advisorModel: string | undefined;
-  if (isAgenticQuery && isAdvisorEnabled()) {
+  if (getAgentProfile() !== "lean" && isAgenticQuery && isAdvisorEnabled()) {
     let advisorOption = options.advisorModel;
 
     const advisorExperiment = getExperimentAdvisorModels();
@@ -1640,6 +1656,16 @@ async function* queryModel(
     });
   }
 
+  // Desktop-only prompt snapshot sidecar for the trajectory view. Gated and
+  // fire-and-forget internally: never awaited, never throws.
+  recordPromptSnapshot({
+    systemPrompt,
+    tools: allTools,
+    model: options.model,
+    querySource: options.querySource,
+    agentId: options.agentId,
+  });
+
   const newContext: LLMRequestNewContext | undefined = isBetaTracingEnabled()
     ? {
         systemPrompt: systemPrompt.join("\n\n"),
@@ -1713,7 +1739,23 @@ async function* queryModel(
         : [];
     const extraBodyParams = getExtraBodyParams(bedrockBetas);
 
-    const hasThinking = resolveModelThinkingEnabled(
+    // Resolve the final budget before selecting thinking, including retry overrides.
+    const maxOutputTokens =
+      retryContext?.maxTokensOverride ||
+      options.maxOutputTokensOverride ||
+      getMaxOutputTokensForModel(options.model)
+    // CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING only selects a manual budget, so it
+    // cannot apply to models that reject budget_tokens.
+    const usesAdaptiveThinking =
+      (modelRequiresThinking(options.model) ||
+        modelRejectsManualThinking(options.model) ||
+        !isEnvTruthy(process.env.CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING)) &&
+      modelSupportsAdaptiveThinking(options.model)
+    // Manual thinking needs at least 1024 tokens and room for the answer.
+    // Keep the explicit output cap; disable optional thinking when it cannot fit.
+    const thinkingFitsOutputBudget =
+      usesAdaptiveThinking || modelRequiresThinking(options.model) || maxOutputTokens > 1024
+    const hasThinking = thinkingFitsOutputBudget && resolveModelThinkingEnabled(
       options.model,
       thinkingConfig.type !== 'disabled' &&
         !isEnvTruthy(process.env.CLAUDE_CODE_DISABLE_THINKING),
@@ -1739,6 +1781,20 @@ async function* queryModel(
       options.model,
     )
 
+    // The installed SDK's effort type predates xhigh, which configureEffortParams supports.
+    const configuredEffort = outputConfig.effort as string | null | undefined
+
+    // Opus 5 and Haiku 5.5 reject disabled thinking above high effort. Preserve
+    // the user's explicit thinking choice and use the highest compatible effort.
+    const modelId = options.model.toLowerCase()
+    if (
+      sendsExplicitDisabledThinking &&
+      (modelId.includes('claude-opus-5') || modelId.includes('claude-haiku-5-5')) &&
+      (configuredEffort === 'xhigh' || configuredEffort === 'max')
+    ) {
+      outputConfig.effort = 'high'
+    }
+
     configureTaskBudgetParams(
       options.taskBudget,
       outputConfig as BetaOutputConfig & { task_budget?: TaskBudgetParam },
@@ -1758,23 +1814,13 @@ async function* queryModel(
       }
     }
 
-    // Retry context gets preference because it tries to course correct if we exceed the context window limit
-    const maxOutputTokens =
-      retryContext?.maxTokensOverride ||
-      options.maxOutputTokensOverride ||
-      getMaxOutputTokensForModel(options.model);
-
     let thinking: BetaMessageStreamParams['thinking'] | undefined = undefined
 
     // IMPORTANT: Do not change the adaptive-vs-budget thinking selection below
     // without notifying the model launch DRI and research. This is a sensitive
     // setting that can greatly affect model quality and bashing.
     if (hasThinking && modelCanThink) {
-      if (
-        (modelUsesBoundThinking(options.model) ||
-          !isEnvTruthy(process.env.CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING)) &&
-        modelSupportsAdaptiveThinking(options.model)
-      ) {
+      if (usesAdaptiveThinking) {
         // For models that support adaptive thinking, always use adaptive
         // thinking without a budget.
         thinking = {
@@ -1967,7 +2013,16 @@ async function* queryModel(
   const contentBlocks: (BetaContentBlock | ConnectorTextBlock)[] = [];
   let usage: NonNullableUsage = EMPTY_USAGE;
   let costUSD = 0;
+  let hasStreamingUsage = false;
   let stopReason: BetaStopReason | null = null;
+  // True while the last content-bearing event was a message_delta carrying a
+  // stop_reason. Gateways that omit the blank line after their final SSE event
+  // lose message_stop inside the SDK decoder (#1481); like the official CLI, a
+  // reply whose stop_reason was not followed by more content is complete.
+  let stopReasonIsTerminal = false;
+  const completedBlockIndexes = new Set<number>();
+  const completedToolUseIds = new Set<string>();
+  const handledStopReasons = new Set<BetaStopReason>();
   let didFallBackToNonStreaming = false;
   let fallbackMessage: AssistantMessage | undefined;
   let maxOutputTokens = 0;
@@ -1975,6 +2030,23 @@ async function* queryModel(
   let research: unknown = undefined;
   let isFastModeRequest = isFastMode; // Keep separate state as it may change if falling back
   let isAdvisorInProgress = false;
+
+  const preservePartialText = () => {
+    if (!partialMessage || stopReason === "max_tokens" || stopReason === "model_context_window_exceeded") return;
+    for (const [index, block] of contentBlocks.entries()) {
+      if (block?.type !== "text" || !block.text || completedBlockIndexes.has(index)) continue;
+      completedBlockIndexes.add(index);
+      const partialTextMessage: AssistantMessage = {
+        message: { ...partialMessage, content: [block], usage },
+        requestId: streamRequestId ?? undefined,
+        type: "assistant",
+        uuid: randomUUID(),
+        timestamp: new Date().toISOString(),
+      };
+      newMessages.push(partialTextMessage);
+      assistantCommitBuffer.add(partialTextMessage, "text");
+    }
+  };
 
   try {
     queryCheckpoint("query_client_creation_start");
@@ -2048,6 +2120,7 @@ async function* queryModel(
         ...(isFastModeEnabled() ? { fastMode: isFastMode } : false),
         signal,
         querySource: options.querySource,
+        apiAttemptBudget: options.apiAttemptBudget,
       },
     );
 
@@ -2070,6 +2143,7 @@ async function* queryModel(
     contentBlocks.length = 0;
     usage = EMPTY_USAGE;
     stopReason = null;
+    stopReasonIsTerminal = false;
     isAdvisorInProgress = false;
 
     // Streaming idle timeout watchdog: abort the stream if no chunks arrive
@@ -2167,7 +2241,13 @@ async function* queryModel(
       }
       // Snapshot the active budget so a fire reports the value it was armed
       // with, even if the phase (first-token → idle) flips between arm and fire.
-      const idleMs = currentStreamIdleTimeoutMs;
+      // While a tool_use input is open, the upstream emits its JSON one complete
+      // key/value at a time and only pings in between (the SDK drops pings), so
+      // a long `content` value is legitimately silent. The tool-input guard owns
+      // that gap; the idle budget must not cut it shorter (#1536).
+      const idleMs = toolInputDurationGuard.hasActiveInput()
+        ? Math.max(currentStreamIdleTimeoutMs, STREAM_TOOL_INPUT_MAX_DURATION_MS)
+        : currentStreamIdleTimeoutMs;
       const warningMs = idleMs / 2;
       streamIdleWarningTimer = setTimeout(
         (warnMs) => {
@@ -2338,6 +2418,7 @@ async function* queryModel(
             break;
           }
           case "content_block_start":
+            stopReasonIsTerminal = false;
             switch (part.content_block.type) {
               case "tool_use":
                 contentBlocks[part.index] = {
@@ -2345,6 +2426,7 @@ async function* queryModel(
                   input: "",
                 };
                 toolInputDurationGuard.start(part.index);
+                resetStreamIdleTimer();
                 break;
               case "server_tool_use":
                 contentBlocks[part.index] = {
@@ -2397,6 +2479,7 @@ async function* queryModel(
             }
             break;
           case "content_block_delta": {
+            stopReasonIsTerminal = false;
             const contentBlock = contentBlocks[part.index];
             const delta = part.delta as typeof part.delta | ConnectorTextDelta;
             if (!contentBlock) {
@@ -2518,7 +2601,11 @@ async function* queryModel(
             break;
           }
           case "content_block_stop": {
+            if (completedBlockIndexes.has(part.index)) continue;
+            stopReasonIsTerminal = false;
+            completedBlockIndexes.add(part.index);
             toolInputDurationGuard.stop(part.index);
+            resetStreamIdleTimer();
             const contentBlock = contentBlocks[part.index];
             if (!contentBlock) {
               logEvent("tengu_streaming_error", {
@@ -2538,6 +2625,10 @@ async function* queryModel(
                   part.type as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS,
               });
               throw new Error("Message not found");
+            }
+            if (contentBlock.type === "tool_use" || contentBlock.type === "server_tool_use") {
+              if (completedToolUseIds.has(contentBlock.id)) continue;
+              completedToolUseIds.add(contentBlock.id);
             }
             const m: AssistantMessage = {
               message: {
@@ -2567,6 +2658,7 @@ async function* queryModel(
           }
           case "message_delta": {
             usage = updateUsage(usage, part.usage);
+            hasStreamingUsage = true;
             // Capture research from message_delta if available (internal only).
             // Always overwrite with the latest value. Also write back to
             // already-yielded messages since message_delta arrives after
@@ -2594,12 +2686,23 @@ async function* queryModel(
             // replacement ({ ...lastMsg.message, usage }) would disconnect
             // the queued reference; direct mutation ensures the transcript
             // captures the final values.
-            stopReason = part.delta.stop_reason;
+            // Some providers append usage-only deltas with null/omitted stop
+            // fields. They must not erase the terminal state already received.
+            const hasStopReason = part.delta.stop_reason != null;
+            const isNewStopReason = hasStopReason && !handledStopReasons.has(part.delta.stop_reason);
+            if (hasStopReason) {
+              stopReason = part.delta.stop_reason;
+              stopReasonIsTerminal = true;
+              handledStopReasons.add(stopReason);
+            }
 
             const lastMsg = newMessages.at(-1);
             if (lastMsg) {
               lastMsg.message.usage = usage;
               lastMsg.message.stop_reason = stopReason;
+              if (hasStopReason) {
+                lastMsg.message.stop_sequence = part.delta.stop_sequence ?? null;
+              }
             }
 
             // Max-token recovery needs the completed assistant blocks before
@@ -2607,7 +2710,7 @@ async function* queryModel(
             // terminal message and can continue from the partial response.
             const outputLimitCommit = commitOutputLimitResponse(
               assistantCommitBuffer,
-              stopReason,
+              isNewStopReason ? stopReason : null,
             );
             if (outputLimitCommit) {
               for (const committedMessage of outputLimitCommit.messages) {
@@ -2615,16 +2718,8 @@ async function* queryModel(
               }
             }
 
-            // Update cost
-            const costUSDForPart = calculateUSDCost(resolvedModel, usage);
-            costUSD += addToTotalSessionCost(
-              costUSDForPart,
-              usage,
-              options.model,
-            );
-
             const refusalMessage = getErrorMessageIfRefusal(
-              part.delta.stop_reason,
+              isNewStopReason ? part.delta.stop_reason : null,
               options.model,
             );
             if (refusalMessage) {
@@ -2634,7 +2729,7 @@ async function* queryModel(
               yield refusalMessage;
             }
 
-            if (stopReason === "max_tokens") {
+            if (isNewStopReason && stopReason === "max_tokens") {
               logEvent("tengu_max_tokens_reached", {
                 max_tokens: maxOutputTokens,
               });
@@ -2645,7 +2740,7 @@ async function* queryModel(
               });
             }
 
-            if (stopReason === "model_context_window_exceeded") {
+            if (isNewStopReason && stopReason === "model_context_window_exceeded") {
               logEvent("tengu_context_window_exceeded", {
                 max_tokens: maxOutputTokens,
                 output_tokens: usage.output_tokens,
@@ -2721,6 +2816,34 @@ async function* queryModel(
           );
       }
 
+      // Recorded on an early-EOF error so the surfaced message shows whether
+      // the provider cut the reply mid-block or only dropped message_stop.
+      // Count open blocks before preservePartialText closes partial text.
+      const openBlockCountAtEof = contentBlocks.filter(
+        (block, index) => block && !completedBlockIndexes.has(index),
+      ).length;
+      const streamEndEvidence = (): StreamEndedEarlyEvidence => {
+        const snapshot = streamWatchdogState.snapshot();
+        return {
+          eventCount: snapshot.eventCount,
+          lastEventType: snapshot.lastEventType ?? null,
+          stopReason,
+          messageStopReceived: snapshot.messageStopReceived,
+          openBlockCount: openBlockCountAtEof,
+          elapsedMs: Date.now() - start,
+        };
+      };
+
+      // Preserve visible text when the socket closes before its block_stop.
+      // Never synthesize a completed tool or unsigned thinking block from EOF.
+      preservePartialText();
+      if (signal.aborted) {
+        for (const committedMessage of assistantCommitBuffer.flushWithoutToolUse()) {
+          yield committedMessage;
+        }
+        throw new APIUserAbortError();
+      }
+
       // Detect when the stream completed without producing any assistant messages.
       // This covers two proxy failure modes:
       // 1. No events at all (!partialMessage): proxy returned 200 with non-SSE body
@@ -2736,7 +2859,8 @@ async function* queryModel(
       // That's a legitimate empty response, not an incomplete stream. However,
       // stop_reason=tool_use with no completed tool block is incomplete: some
       // OpenAI-compatible streams send only finish_reason=tool_calls, and we
-      // need the non-streaming fallback to recover the full tool call.
+      // need the non-streaming fallback (or, without it, a re-sent stream) to
+      // recover the full tool call.
       if (
         shouldTriggerNonStreamingFallbackForEmptyStream({
           hasMessageStart: partialMessage !== undefined,
@@ -2746,10 +2870,10 @@ async function* queryModel(
       ) {
         logForDebugging(
           !partialMessage
-            ? "Stream completed without receiving message_start event - triggering non-streaming fallback"
+            ? "Stream completed without receiving message_start event"
             : stopReason === "tool_use"
-              ? "Stream completed with tool_use stop but no completed tool block - triggering non-streaming fallback"
-            : "Stream completed with message_start but no content blocks completed - triggering non-streaming fallback",
+              ? "Stream completed with tool_use stop but no completed tool block"
+            : "Stream completed with message_start but no content blocks completed",
           { level: "error" },
         );
         logEvent("tengu_stream_no_events", {
@@ -2758,7 +2882,21 @@ async function* queryModel(
           request_id: (streamRequestId ??
             "unknown") as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS,
         });
-        throw new Error("Stream ended without receiving any events");
+        throw new StreamEndedEarlyError("no_events", streamEndEvidence());
+      }
+
+      // A clean socket EOF is not a successful Anthropic response. Explicit
+      // output limits already have a recovery message and may omit message_stop.
+      // A missing message_stop alone is tolerated once the stop_reason was the
+      // last content event (see stopReasonIsTerminal).
+      if (
+        stopReason !== "max_tokens" &&
+        stopReason !== "model_context_window_exceeded" &&
+        ((!streamWatchdogState.snapshot().messageStopReceived && !stopReasonIsTerminal) ||
+          stopReason === null ||
+          contentBlocks.some((block, index) => block && !completedBlockIndexes.has(index)))
+      ) {
+        throw new StreamEndedEarlyError("incomplete", streamEndEvidence());
       }
 
       // No tool boundary was crossed, so completed thinking/text blocks were
@@ -2815,8 +2953,80 @@ async function* queryModel(
         streamMaxDurationTimer = null;
       }
 
+      // A user interrupt may make the SDK iterator throw a transport error or
+      // finish without message_stop. Keep the visible text in the transcript
+      // and propagate the interrupt, not that incidental provider error.
+      if (signal.aborted) {
+        preservePartialText();
+        for (const committedMessage of assistantCommitBuffer.flushWithoutToolUse()) {
+          yield committedMessage;
+        }
+        throw new APIUserAbortError();
+      }
+
       // A safety rejection is terminal, including for non-streaming fallback.
       if (isOpenAIPolicyError(streamingError)) throw streamingError
+
+      // When the flag is enabled, skip the non-streaming fallback and let the
+      // error propagate to withRetry. The mid-stream fallback causes double tool
+      // execution when streaming tool execution is active: the partial stream
+      // starts a tool, then the non-streaming retry produces the same tool_use
+      // and runs it again. See inc-4258.
+      const disableFallback =
+        isEnvTruthy(process.env.CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK) ||
+        getFeatureValue_CACHED_MAY_BE_STALE(
+          "tengu_disable_streaming_to_non_streaming_fallback",
+          false,
+        );
+
+      // The attempt can be discarded and re-sent as a new stream only while
+      // nothing from it reached the consumer and no server-side tool work
+      // began. A completed local tool_use does not close that window: the
+      // commit buffer holds it until the response completes, and query.ts only
+      // executes tools from yielded assistant messages, so it has not run.
+      const canReplay =
+        !assistantCommitBuffer.hasCommitted() &&
+        !streamWatchdogState.snapshot().serverToolUseStarted;
+      const streamEndedIncomplete =
+        streamingError instanceof StreamEndedEarlyError &&
+        streamingError.reason === "incomplete";
+      const retryKind = getStreamRetryKind({
+        error: streamingError,
+        canReplay,
+        streamIdleAborted,
+        signalAborted: signal.aborted,
+        // The fallback below never replays an attempt that completed a tool
+        // block, so such a truncation can only recover as a new stream.
+        nonStreamingFallbackAvailable:
+          !disableFallback &&
+          !assistantCommitBuffer.hasCrossedSideEffectBoundary(),
+        transientRetryAllowed:
+          newMessages.length === 0 ||
+          canRetryOpenAICodexStreamWithBufferedContent(
+            streamResponse as Response | undefined,
+            !canReplay,
+          ),
+      });
+
+      // Never replay a response through the non-streaming fallback after it
+      // committed output, server-side work began or a local tool completed.
+      // Keep displayable blocks, but discard uncommitted local tools. Partial
+      // text from a clean EOF that cannot be re-streamed is also surfaced with
+      // an error, rather than silently accepted or replaced by a second response.
+      // A request the upstream rejected inside the stream is surfaced as well:
+      // the non-streaming copy would get the same answer.
+      if (
+        retryKind === null &&
+        (!canReplay ||
+          streamEndedIncomplete ||
+          assistantCommitBuffer.hasCrossedSideEffectBoundary() ||
+          isStreamRequestRejection(streamingError))
+      ) {
+        for (const committedMessage of assistantCommitBuffer.flushWithoutToolUse()) {
+          yield committedMessage;
+        }
+        throw streamingError;
+      }
 
       // Instrumentation: if the watchdog had already fired and the for-await
       // threw (rather than exiting cleanly), record that the loop DID exit and
@@ -2874,89 +3084,36 @@ async function* queryModel(
         }
       }
 
-      // A watchdog stall is recoverable while the failed attempt is still
-      // side-effect-free. Completed thinking/text and partial local tool JSON
-      // stay buffered, so re-establishing the stream cannot duplicate a tool.
-      // A completed local tool block or any server-side tool activity closes
-      // this retry boundary permanently for the attempt.
-      if (
-        streamIdleAborted &&
-        streamingError instanceof StreamWatchdogTimeoutError &&
-        streamingError.safeToRetryStream() &&
-        !assistantCommitBuffer.hasCrossedSideEffectBoundary() &&
-        !signal.aborted
-      ) {
-        logForDebugging(
-          `Watchdog timeout before content/tool output, will retry stream: ${errorMessage(
-            streamingError,
-          )}`,
-          { level: "warn" },
-        );
-        throw new RetriableStreamError(streamingError, assistantCommitBuffer.flush());
-      }
-
-      // The socket under the stream died mid-response (stale pooled keep-alive
-      // connection, proxy/NAT dropping a reused one, upstream edge reset). It
-      // arrives as a bare transport error inside the SSE body, so withRetry
-      // (stream creation only) and isRetryableStreamError (SSE error payloads)
-      // both miss it, and with the non-streaming fallback disabled the turn
-      // would die on a fault a plain re-send clears. Recover on the same
-      // side-effect boundary the watchdog retry uses.
-      if (
-        shouldRetryStreamAfterTransportDisconnect({
-          error: streamingError,
-          hasCrossedSideEffectBoundary:
-            assistantCommitBuffer.hasCrossedSideEffectBoundary(),
-          streamIdleAborted,
-          signalAborted: signal.aborted,
-        })
-      ) {
+      // A recoverable failure — an idle stall, a dead socket, a truncated or
+      // cleanly closed stream, an upstream api_error/overloaded_error — arrives
+      // inside the SSE body, so withRetry (stream creation only) misses it, and
+      // with the non-streaming fallback disabled the turn would die on a fault
+      // a plain re-send clears. withStreamRetry re-sends it with backoff.
+      if (retryKind !== null) {
         // Nothing arrived at all, so the connection was already dead when the
         // request went out — the pool is serving closed sockets. Stop reusing
         // it so the retry opens a fresh one. A disconnect after message_start
         // is a live connection that broke later; that pool stays trusted.
-        if (partialMessage === undefined) {
+        if (
+          partialMessage === undefined &&
+          isRetryableStreamTransportError(streamingError)
+        ) {
           disableKeepAlive();
         }
         logForDebugging(
-          `Mid-stream transport disconnect before any tool output, will retry stream: ${errorMessage(
+          `Mid-stream ${retryKind} failure before any output was committed, will retry stream: ${errorMessage(
             streamingError,
           )}`,
           { level: "warn" },
         );
-        throw new RetriableStreamError(streamingError, assistantCommitBuffer.flush());
-      }
-
-      if (
-        (newMessages.length === 0 ||
-          canRetryOpenAICodexStreamWithBufferedContent(
-            streamResponse as Response | undefined,
-            assistantCommitBuffer.hasCrossedSideEffectBoundary(),
-          )) &&
-        !streamIdleAborted &&
-        !signal.aborted &&
-        isRetryableStreamError(streamingError)
-      ) {
-        logForDebugging(
-          `Transient mid-stream error before any output, will retry stream: ${errorMessage(
-            streamingError,
-          )}`,
-          { level: "warn" },
+        // Completed text/thinking ride along for a retries-exhausted error; an
+        // uncommitted local tool_use is dropped with the attempt.
+        throw new RetriableStreamError(
+          streamingError,
+          assistantCommitBuffer.flushWithoutToolUse(),
+          retryKind,
         );
-        throw new RetriableStreamError(streamingError, assistantCommitBuffer.flush());
       }
-
-      // When the flag is enabled, skip the non-streaming fallback and let the
-      // error propagate to withRetry. The mid-stream fallback causes double tool
-      // execution when streaming tool execution is active: the partial stream
-      // starts a tool, then the non-streaming retry produces the same tool_use
-      // and runs it again. See inc-4258.
-      const disableFallback =
-        isEnvTruthy(process.env.CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK) ||
-        getFeatureValue_CACHED_MAY_BE_STALE(
-          "tengu_disable_streaming_to_non_streaming_fallback",
-          false,
-        );
 
       if (disableFallback) {
         logForDebugging(
@@ -3050,6 +3207,7 @@ async function* queryModel(
           signal,
           initialConsecutive529Errors: is529Error(streamingError) ? 1 : 0,
           querySource: options.querySource,
+          apiAttemptBudget: options.apiAttemptBudget,
         },
         paramsFromContext,
         (attempt, _startTime, tokens) => {
@@ -3320,9 +3478,14 @@ async function* queryModel(
     // until the generator itself is GC'd (see GH #32920).
     releaseStreamResources();
 
-    // Non-streaming fallback cost: the streaming path tracks cost in the
-    // message_delta handler before any yield. Fallback pushes to newMessages
-    // then yields, so tracking must be here to survive .return() at the yield.
+    if (hasStreamingUsage) {
+      costUSD += addToTotalSessionCost(
+        calculateUSDCost(resolvedModel, usage), usage, options.model,
+      );
+    }
+
+    // Track fallback separately: it is a different request. Keep accounting
+    // here to survive .return() while the consumer handles a yielded message.
     if (fallbackMessage) {
       const fallbackUsage = normalizeUsage(fallbackMessage.message.usage);
       fallbackMessage.message.usage = fallbackUsage;

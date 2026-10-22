@@ -1,13 +1,17 @@
+import { isLeanCompatibleSkill } from '../../utils/agentProfile.js'
 import type { Command } from '../../types/command.js'
 import type { LoadedPlugin } from '../../types/plugin.js'
 import type { CapabilityMentionCandidate, CapabilityMentionResponse } from '../../types/composerMention.js'
 
 type Brand = { pluginId: string, id: string, displayName?: string, description?: string }
 export type CapabilityMentionSnapshot = {
+  agentProfile?: 'lean'
   commands: Command[]
   enabledPlugins: LoadedPlugin[]
   failedPluginIds?: string[]
   brands?: Brand[]
+  /** Defaults to the command's own `isEnabled`, which reads this process's state. */
+  isEnabled?: (command: Command) => boolean
 }
 
 /** Serialize only exact invocation identities, never third-party description text. */
@@ -19,14 +23,18 @@ export function buildCapabilityMentions(snapshot: CapabilityMentionSnapshot): Ca
     const brand = brands.get(source)
     return brand && /^[a-z][a-z0-9-]*$/.test(brand.id) ? `/connectors/${brand.id}.svg` : undefined
   }
+  const isEnabled = snapshot.isEnabled ?? ((command: Command) => command.isEnabled?.() !== false)
   const skills: CapabilityMentionCandidate[] = []
   const names = new Set<string>()
   for (const command of snapshot.commands) {
-    if (command.type !== 'prompt' || command.disableModelInvocation || command.disableNonInteractive || command.userInvocable === false || command.isHidden || command.isEnabled?.() === false || command.source === 'builtin') continue
+    if (command.type !== 'prompt' || command.disableModelInvocation || command.disableNonInteractive || command.userInvocable === false || command.isHidden || !isEnabled(command) || command.source === 'builtin') continue
     const pluginId = command.source === 'plugin' ? command.pluginInfo?.repository : undefined
     if (command.source === 'plugin' && (!pluginId || !enabled.has(pluginId))) continue
     // Match SkillTool discovery, including described plugin prompt commands.
     if (!['bundled', 'skills', 'commands_DEPRECATED'].includes(command.loadedFrom ?? '') && !command.hasUserSpecifiedDescription && !command.whenToUse) continue
+    // Lean SkillTool drops incompatible commands before resolving a name, so
+    // one must not claim the name of a compatible command listed after it.
+    if (snapshot.agentProfile === 'lean' && !isLeanCompatibleSkill(command)) continue
     if (!command.name || names.has(command.name)) continue
     names.add(command.name)
     const source = pluginId ?? command.source
@@ -40,7 +48,7 @@ export function buildCapabilityMentions(snapshot: CapabilityMentionSnapshot): Ca
       modelText: `Use the Skill tool with skill: ${JSON.stringify(command.name)} for this request.` })
   }
   const plugins: CapabilityMentionCandidate[] = []
-  for (const plugin of enabled.values()) {
+  for (const plugin of snapshot.agentProfile === 'lean' ? [] : enabled.values()) {
     const skillNames = skills.filter(skill => skill.source === plugin.source).map(skill => skill.name)
     const mcpServerNames = Object.keys(plugin.mcpServers ?? {}).map(name => `plugin:${plugin.name}:${name}`)
     // Hooks, LSP settings and marketplace availability alone are not a callable capability.
@@ -55,12 +63,35 @@ export function buildCapabilityMentions(snapshot: CapabilityMentionSnapshot): Ca
   return { skills: skills.sort(sort), plugins: plugins.sort(sort) }
 }
 
+/**
+ * Env of the CLI a session with this runtime selection would run.
+ *
+ * `providerId` follows the session runtime contract: an id selects that
+ * provider, `claude-official` is the Claude subscription, and omitting it
+ * inherits the active provider. Unknown or unreadable providers yield no env,
+ * which hides provider-backed skills rather than offering one that would fail.
+ */
+export async function resolveMentionRuntimeEnv(providerId?: string): Promise<Record<string, string>> {
+  const [{ ProviderService }, { CLAUDE_OFFICIAL_PROVIDER_ID }] = await Promise.all([
+    import('./providerService.js'), import('../types/provider.js'),
+  ])
+  const providerService = new ProviderService()
+  try {
+    const id = providerId ?? (await providerService.listProviders()).activeId
+    if (!id || id === CLAUDE_OFFICIAL_PROVIDER_ID) return {}
+    return await providerService.getProviderRuntimeEnv(id)
+  } catch {
+    return {}
+  }
+}
+
 /** Cache-only local discovery: never installs packages, connects MCP, or logs in. */
-export async function listCapabilityMentions(cwd: string): Promise<CapabilityMentionResponse> {
-  const [local, plugins, { loadInstalledPluginsForProject }, { loadPluginMcpServers }, { ALL_CONNECTORS }, { resetSettingsCache }, { clearInstalledPluginsCache }] = await Promise.all([
+export async function listCapabilityMentions(cwd: string, options: { providerId?: string; agentProfile?: 'lean' } = {}): Promise<CapabilityMentionResponse> {
+  const [local, plugins, { loadInstalledPluginsForProject }, { loadPluginMcpServers }, { ALL_CONNECTORS }, { resetSettingsCache }, { clearInstalledPluginsCache }, { getInitializedBundledSkills }, { IMAGEGEN_SKILL_NAME, isImagegenAvailable }, runtimeEnv] = await Promise.all([
     import('../../skills/loadSkillsDir.js'), import('../../utils/plugins/loadPluginCommands.js'),
     import('../../utils/plugins/pluginLoader.js'), import('../../utils/plugins/mcpPluginIntegration.js'), import('../../services/connectors/catalog.js'),
     import('../../utils/settings/settingsCache.js'), import('../../utils/plugins/installedPluginsManager.js'),
+    import('../../skills/bundled/index.js'), import('../../skills/bundled/imagegen.js'), resolveMentionRuntimeEnv(options.providerId),
   ])
   // Reuse the runtime's installed-skill loaders, without importing built-in
   // login commands (which require provider credentials even for discovery).
@@ -73,7 +104,8 @@ export async function listCapabilityMentions(cwd: string): Promise<CapabilityMen
   const [pluginCommands, pluginSkills] = await Promise.all([
     plugins.loadPluginCommandsFromEnabledPlugins(state.enabled), plugins.loadPluginSkillsFromEnabledPlugins(state.enabled),
   ])
-  const commands = [...localCommands, ...pluginCommands, ...pluginSkills]
+  // getCommands() order: an enabled bundled skill shadows a same-named disk skill.
+  const commands = [...getInitializedBundledSkills(), ...localCommands, ...pluginCommands, ...pluginSkills]
   const enabledPlugins = await Promise.all(state.enabled.map(async plugin => {
     const specs = Array.isArray(plugin.manifest.mcpServers) ? plugin.manifest.mcpServers : [plugin.manifest.mcpServers]
     // Unexpanded MCPB bundles may require preparation; mentioning must not unpack/install them.
@@ -81,5 +113,10 @@ export async function listCapabilityMentions(cwd: string): Promise<CapabilityMen
     try { return { ...plugin, mcpServers: plugin.mcpServers ?? await loadPluginMcpServers(plugin, state.errors) } }
     catch { return { ...plugin, mcpServers: undefined } }
   }))
-  return buildCapabilityMentions({ commands, enabledPlugins, failedPluginIds: state.errors.map(error => error.source), brands: ALL_CONNECTORS })
+  // imagegen's provider is injected into each session's CLI, never into this
+  // server, so its own isEnabled() would hide it for every provider.
+  const isEnabled = (command: Command) => command.source === 'bundled' && command.name === IMAGEGEN_SKILL_NAME
+    ? isImagegenAvailable(runtimeEnv)
+    : command.isEnabled?.() !== false
+  return buildCapabilityMentions({ agentProfile: options.agentProfile, commands, enabledPlugins, failedPluginIds: state.errors.map(error => error.source), brands: ALL_CONNECTORS, isEnabled })
 }

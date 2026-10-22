@@ -1,3 +1,5 @@
+import { getAgentProfile } from './utils/agentProfile.js'
+import { isPendingSessionMessage } from './utils/sessionMessageInbox.js'
 // biome-ignore-all assist/source/organizeImports: ANT-ONLY import markers must not be reordered
 import { OpenAICodexTurnState } from './services/openaiAuth/turnState.js'
 import type {
@@ -7,6 +9,7 @@ import type {
 import type { CanUseToolFn } from './hooks/useCanUseTool.js'
 import { FallbackTriggeredError } from './services/api/withRetry.js'
 import {
+  AUTOCOMPACT_THRASHING_MESSAGE,
   calculateTokenWarningState,
   isAutoCompactEnabled,
   type AutoCompactTrackingState,
@@ -59,6 +62,7 @@ import {
 } from './utils/messages.js'
 import { generateToolUseSummary } from './services/toolUseSummary/toolUseSummaryGenerator.js'
 import { prependUserContext, appendSystemContext } from './utils/api.js'
+import { recordUserContextSnapshot } from './services/api/promptSnapshot.js'
 import {
   createAttachmentMessage,
   filterDuplicateMemoryAttachments,
@@ -106,6 +110,7 @@ import { handleStopHooks } from './query/stopHooks.js'
 import { buildQueryConfig } from './query/config.js'
 import { productionDeps, type QueryDeps } from './query/deps.js'
 import type { Terminal, Continue } from './query/transitions.js'
+import { consumeTeamPlanTurnPause } from './utils/swarm/teamPlanTurnBoundary.js'
 import { feature } from 'bun:bundle'
 import {
   getCurrentTurnTokenBudget,
@@ -335,7 +340,7 @@ async function* queryLoop(
     // nothing in prod). Turn-0 user-input discovery still blocks in
     // userInputAttachments — that's the one signal where there's no prior
     // work to hide under.
-    const pendingSkillPrefetch = skillPrefetch?.startSkillDiscoveryPrefetch(
+    const pendingSkillPrefetch = getAgentProfile() === 'lean' ? undefined : skillPrefetch?.startSkillDiscoveryPrefetch(
       null,
       messages,
       toolUseContext,
@@ -458,7 +463,12 @@ async function* queryLoop(
     )
 
     queryCheckpoint('query_autocompact_start')
-    const { compactionResult, consecutiveFailures } = await deps.autocompact(
+    const {
+      compactionResult,
+      consecutiveFailures,
+      consecutiveRapidRefills,
+      rapidRefillBreakerTripped,
+    } = await deps.autocompact(
       messagesForQuery,
       toolUseContext,
       {
@@ -530,6 +540,7 @@ async function* queryLoop(
         turnId: deps.uuid(),
         turnCounter: 0,
         consecutiveFailures: 0,
+        consecutiveRapidRefills: consecutiveRapidRefills ?? 0,
       }
 
       const postCompactMessages = buildPostCompactMessages(compactionResult)
@@ -540,6 +551,17 @@ async function* queryLoop(
 
       // Continue on with the current query call using the post compact messages
       messagesForQuery = postCompactMessages
+    } else if (rapidRefillBreakerTripped) {
+      // Compaction keeps succeeding without freeing usable room (#1544).
+      // End the turn with an explanation instead of compacting every turn
+      // until the provider rejects the request; the next user turn starts a
+      // fresh tracking chain, so auto-compact is not disabled for the session.
+      yield createAssistantAPIErrorMessage({
+        content: AUTOCOMPACT_THRASHING_MESSAGE,
+        error: 'invalid_request',
+        businessErrorCode: BUSINESS_ERROR_CODES.AUTOCOMPACT_THRASHING,
+      })
+      return { reason: 'rapid_refill_breaker' }
     } else if (consecutiveFailures !== undefined) {
       // Autocompact failed — propagate failure count so the circuit breaker
       // can stop retrying on the next iteration.
@@ -661,6 +683,10 @@ async function* queryLoop(
 
     let attemptWithFallback = true
 
+    // Desktop-only prompt snapshot of the user context prepended below
+    // (CLAUDE.md, currentDate, ...). Fire-and-forget; deduped per scope.
+    recordUserContextSnapshot({ userContext, agentId: toolUseContext.agentId })
+
     queryCheckpoint('query_api_loop_start')
     try {
       while (attemptWithFallback) {
@@ -709,6 +735,7 @@ async function* queryLoop(
                 toolUseContext.options.effortValueOverridesEnv,
               advisorModel: appState.advisorModel,
               skipCacheWrite,
+              apiAttemptBudget: toolUseContext.apiAttemptBudget,
               agentId: toolUseContext.agentId,
               addNotification: toolUseContext.addNotification,
               ...(params.taskBudget && {
@@ -1424,6 +1451,12 @@ async function* queryLoop(
     }
     queryCheckpoint('query_tool_execution_end')
 
+    // All tool results must be yielded before ending the planning turn. Do not
+    // ask the model (or a tool-summary model) to continue while humans review.
+    if (consumeTeamPlanTurnPause(toolUseContext.abortController)) {
+      return { reason: 'completed' }
+    }
+
     // Generate tool use summary after tool batch completes — passed to next recursive call
     let nextPendingToolUseSummary:
       | Promise<ToolUseSummaryMessage | null>
@@ -1601,6 +1634,10 @@ async function* queryLoop(
       [...messagesForQuery, ...assistantMessages, ...toolResults],
       querySource,
     )) {
+      // Stop may remove a peer command while attachment discovery is awaiting.
+      if (attachment.type === 'attachment' && attachment.attachment.type === 'queued_command' &&
+        attachment.attachment.origin?.kind === 'channel' && attachment.attachment.origin.server === 'session-collaboration' &&
+        !isPendingSessionMessage(attachment.attachment.source_uuid)) continue
       yield attachment
       toolResults.push(attachment)
     }

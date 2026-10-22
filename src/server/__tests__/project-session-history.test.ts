@@ -60,7 +60,57 @@ function request(params: Record<string, string>, method = 'GET') {
   return handleSessionsApi(new Request(url, { method }), url, ['api', 'sessions', 'project-history'])
 }
 
+function sidebarRequest(params: Record<string, string>) {
+  const url = new URL(`http://127.0.0.1/api/sessions?${new URLSearchParams(params)}`)
+  return handleSessionsApi(new Request(url), url, ['api', 'sessions'])
+}
+
 describe('logical project session history', () => {
+  it('hydrates only a bounded preview for every logical project', async () => {
+    const anotherRoot = path.join(configDir, 'another-project')
+    const rows = await Promise.all([
+      seed(0),
+      seed(1),
+      seed(2),
+      seed(3, { root: anotherRoot }),
+      seed(4, { root: anotherRoot }),
+      seed(5, { root: anotherRoot }),
+    ])
+    const service = new SessionService(gateway(rows, 'on'))
+    const internals = service as unknown as { hydrateIndexedSession: (...args: unknown[]) => Promise<unknown> }
+    const hydrate = spyOn(internals, 'hydrateIndexedSession')
+    try {
+      const preview = await service.listProjectPreviews(2)
+
+      expect(preview.sessions.map(session => session.id)).toEqual([
+        idFor(0), idFor(1), idFor(3), idFor(4),
+      ])
+      expect(preview.projects).toEqual([
+        { projectRoot, total: 3 },
+        { projectRoot: anotherRoot, total: 3 },
+      ])
+      expect(preview.total).toBe(6)
+      expect(hydrate).toHaveBeenCalledTimes(4)
+    } finally { hydrate.mockRestore() }
+  })
+
+  it('validates sidebar preview limits at the API boundary', async () => {
+    await seed(0)
+    const response = await sidebarRequest({ view: 'sidebar', perProjectLimit: '1' })
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      sessions: [expect.objectContaining({ id: idFor(0) })],
+      projects: [{ projectRoot, total: 1 }],
+      total: 1,
+    })
+    for (const params of [
+      { view: 'unknown' },
+      { view: 'sidebar', perProjectLimit: '0' },
+      { view: 'sidebar', perProjectLimit: '2junk' },
+    ]) expect((await sidebarRequest(params)).status).toBe(400)
+  })
+
   it.each(['off', 'on', 'shadow'] as const)('groups root, external and removed worktree transcripts in %s mode', async (mode) => {
     const rows = [
       await seed(0),
@@ -119,6 +169,45 @@ describe('logical project session history', () => {
   it('uses complete file metadata while the on index is degraded', async () => {
     const rows = await Promise.all([0, 1, 2].map(n => seed(n)))
     const index = gateway(rows.slice(0, 1), 'on', 'degraded')
+    const readIndex = spyOn(index, 'listSessions')
+    try {
+      const page = await new SessionService(index).listProjectHistory({ projectRoot })
+      expect(page.sessions.map(session => session.id)).toEqual(rows.map(row => row.id))
+      expect(readIndex).not.toHaveBeenCalled()
+    } finally { readIndex.mockRestore() }
+  })
+
+  it('serves sidebar previews from a degraded index and reads only the failed transcripts from disk', async () => {
+    const rows = await Promise.all([0, 1, 2, 3].map(n => seed(n)))
+    // Row 1's index row is stale (its transcript was rewritten after its last
+    // successful projection); row 2 never reached the index.
+    const indexed = [rows[0]!, { ...rows[1]!, title: 'Stale 1', modifiedAt: '2030-01-01T00:00:00.000Z' }, rows[3]!]
+    const failedPaths = [rows[1]!.transcriptPath, rows[2]!.transcriptPath]
+    const index: LocalIndexGateway = {
+      ...gateway(indexed, 'on', 'degraded'),
+      getSourceScopedFailurePaths: () => failedPaths,
+    }
+    const service = new SessionService(index)
+    const readIndex = spyOn(index, 'listSessions')
+    const internals = service as unknown as { scanSessionListSummary: (filePath: string, ...args: unknown[]) => Promise<unknown> }
+    const scan = spyOn(internals, 'scanSessionListSummary')
+    try {
+      const preview = await service.listProjectPreviews(6)
+      expect(preview.sessions.map(session => [session.id, session.title])).toEqual(
+        rows.map((row, n) => [row.id, `History ${n}`]),
+      )
+      expect(preview.projects).toEqual([{ projectRoot, total: 4 }])
+      expect(readIndex).toHaveBeenCalled()
+      expect(scan.mock.calls.map(call => call[0]).sort()).toEqual([...failedPaths].sort())
+    } finally { readIndex.mockRestore(); scan.mockRestore() }
+  })
+
+  it('keeps scanning files for a degraded index whose failure is not tied to one transcript', async () => {
+    const rows = await Promise.all([0, 1, 2].map(n => seed(n)))
+    const index: LocalIndexGateway = {
+      ...gateway(rows.slice(0, 1), 'on', 'degraded'),
+      getSourceScopedFailurePaths: () => null,
+    }
     const readIndex = spyOn(index, 'listSessions')
     try {
       const page = await new SessionService(index).listProjectHistory({ projectRoot })

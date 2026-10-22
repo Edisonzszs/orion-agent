@@ -1,11 +1,12 @@
 /**
  * Provider Service — preset-based provider configuration
  *
- * Storage: ~/.claude/orion/providers.json (lightweight index)
- * Active provider env vars written to ~/.claude/orion/settings.json
+ * Storage: ~/.claude/cc-haha/providers.json (lightweight index)
+ * Active provider env vars written to ~/.claude/cc-haha/settings.json
  * (isolated from the original Claude Code's ~/.claude/settings.json)
  */
 
+import { PRODUCT_DATA_DIR_NAME } from '../../constants/orionProduct.js'
 import * as fs from 'fs/promises'
 import * as path from 'path'
 import * as os from 'os'
@@ -16,8 +17,10 @@ import { readRecoverableJsonFile } from './recoverableJsonFile.js'
 import { ManagedSettingsService } from './managedSettingsService.js'
 import { anthropicToOpenaiChat } from '../proxy/transform/anthropicToOpenaiChat.js'
 import { anthropicToOpenaiResponses } from '../proxy/transform/anthropicToOpenaiResponses.js'
+import { anthropicToGemini, type GeminiRequest } from '../proxy/transform/anthropicToGemini.js'
+import { geminiResponseToAnthropic } from '../proxy/streaming/geminiStreamToAnthropic.js'
 import { resolveRequestCompatibility } from '../proxy/transform/requestCompatibility.js'
-import { hoistToolResultMediaForCompatibility } from '../proxy/transform/anthropicMediaHoist.js'
+import { hoistToolResultMediaForCompatibility, shouldHoistNestedToolResultMedia } from '../proxy/transform/anthropicMediaHoist.js'
 import { openaiChatToAnthropic } from '../proxy/transform/openaiChatToAnthropic.js'
 import { openaiResponsesToAnthropic } from '../proxy/transform/openaiResponsesToAnthropic.js'
 import type { AnthropicRequest } from '../proxy/transform/types.js'
@@ -31,6 +34,15 @@ import {
   GROK_OFFICIAL_PROVIDER,
   isGrokOfficialProviderId,
 } from './grokOfficialProvider.js'
+import {
+  DEEPSEEK_ACCOUNT_PROVIDER,
+  isDeepSeekAccountProviderId,
+} from './deepseekAccountProvider.js'
+import { hahaDeepSeekOAuthService } from './hahaDeepSeekOAuthService.js'
+import {
+  CLAUDE_OFFICIAL_DEFAULT_MODELS,
+} from './claudeOfficialRuntime.js'
+import { SettingsService } from './settingsService.js'
 import { hahaGrokOAuthService } from './hahaGrokOAuthService.js'
 import {
   CURRENT_PROVIDER_INDEX_SCHEMA_VERSION,
@@ -42,12 +54,17 @@ import {
   getManagedEnvKeys,
   getPresetAuthStrategy,
   getPresetDefaultEnv,
+  getPresetModelApiFormats,
+  getPresetUpstreamHeaders,
   normalizeImageGeneration,
   normalizeModelMapping,
   normalizeProvidersIndex,
   providerNeedsProxy,
+  resolveProviderApiFormat,
   resolveProviderApiKey,
 } from './providerRuntimeEnv.js'
+import { resolveModelApiBaseUrl, resolveModelApiRule, type ModelApiFormatRule } from '../../shared/modelApiFormats.js'
+import { applyUpstreamHeaders, resolveUpstreamHeaders } from '../proxy/upstreamHeaders.js'
 import {
   getNetworkProxyFetchOptions,
   loadNetworkSettings,
@@ -63,19 +80,32 @@ import type {
   ProviderTestResult,
   ProviderTestStepResult,
   ApiFormat,
+  ModelApiFormat,
+  ModelMapping,
   ProviderAuthStrategy,
   RequestCompatibility,
 } from '../types/provider.js'
 import {
   BUILT_IN_PROVIDER_IDS,
+  CLAUDE_OFFICIAL_PROVIDER_ID,
+  DEEPSEEK_ACCOUNT_PROVIDER_ID,
+  GROK_OFFICIAL_PROVIDER_ID,
+  OPENAI_OFFICIAL_PROVIDER_ID,
+  isBuiltInProviderId,
 } from '../types/provider.js'
-import { PRODUCT_DATA_DIR_NAME } from '../../constants/orionProduct.js'
+
+type ProviderAuthStatus = {
+  hasAuth: boolean
+  source: 'cc-haha-provider' | 'claude-oauth' | 'openai-oauth' | 'grok-oauth' | 'deepseek-oauth' | 'original-settings' | 'env' | 'none'
+  activeProvider?: string
+}
 
 const DEFAULT_INDEX: ProvidersIndex = {
   schemaVersion: CURRENT_PROVIDER_INDEX_SCHEMA_VERSION,
   activeId: null,
   providers: [],
   providerOrder: [...BUILT_IN_PROVIDER_IDS],
+  officialProviderModels: {},
 }
 
 function isPermutation(candidateIds: string[], expectedIds: string[]): boolean {
@@ -166,6 +196,7 @@ function appendNewProviderToOrder(providerOrder: string[], providerId: string, e
 export class ProviderService {
   private static serverPort = 3456
   private managedSettingsService = new ManagedSettingsService()
+  private settingsService = new SettingsService()
 
   static setServerPort(port: number): void {
     ProviderService.serverPort = port
@@ -238,17 +269,85 @@ export class ProviderService {
   }
 
   async getProvider(id: string): Promise<SavedProvider> {
+    const index = await this.readIndex()
     if (isOpenAIOfficialProviderId(id)) {
-      return OPENAI_OFFICIAL_PROVIDER
+      return {
+        ...OPENAI_OFFICIAL_PROVIDER,
+        models: this.resolveOfficialProviderModels(index, OPENAI_OFFICIAL_PROVIDER_ID),
+      }
     }
     if (isGrokOfficialProviderId(id)) {
-      return GROK_OFFICIAL_PROVIDER
+      return {
+        ...GROK_OFFICIAL_PROVIDER,
+        models: this.resolveOfficialProviderModels(index, GROK_OFFICIAL_PROVIDER_ID),
+      }
+    }
+    if (isDeepSeekAccountProviderId(id)) {
+      return {
+        ...DEEPSEEK_ACCOUNT_PROVIDER,
+        models: this.resolveOfficialProviderModels(index, DEEPSEEK_ACCOUNT_PROVIDER_ID),
+      }
     }
 
-    const index = await this.readIndex()
     const provider = index.providers.find((p) => p.id === id)
     if (!provider) throw ApiError.notFound(`Provider not found: ${id}`)
     return provider
+  }
+
+  private resolveOfficialProviderModels(
+    index: ProvidersIndex,
+    id: (typeof BUILT_IN_PROVIDER_IDS)[number],
+  ): ModelMapping {
+    const configured = index.officialProviderModels[id]
+    if (configured) return normalizeModelMapping(configured)
+    if (id === OPENAI_OFFICIAL_PROVIDER_ID) return OPENAI_OFFICIAL_PROVIDER.models
+    if (id === GROK_OFFICIAL_PROVIDER_ID) return GROK_OFFICIAL_PROVIDER.models
+    if (id === DEEPSEEK_ACCOUNT_PROVIDER_ID) return DEEPSEEK_ACCOUNT_PROVIDER.models
+    return CLAUDE_OFFICIAL_DEFAULT_MODELS
+  }
+
+  async getOfficialProviderModels(id: string): Promise<ModelMapping> {
+    if (!isBuiltInProviderId(id)) {
+      throw ApiError.notFound(`Official provider not found: ${id}`)
+    }
+    const index = await this.readIndex()
+    return this.resolveOfficialProviderModels(index, id)
+  }
+
+  async updateOfficialProviderModels(
+    id: string,
+    models: ModelMapping,
+  ): Promise<ModelMapping> {
+    if (!isBuiltInProviderId(id)) {
+      throw ApiError.notFound(`Official provider not found: ${id}`)
+    }
+
+    const index = await this.readIndex()
+    const normalized = normalizeModelMapping(models)
+    index.officialProviderModels = {
+      ...index.officialProviderModels,
+      [id]: normalized,
+    }
+    await this.writeIndex(index)
+
+    if (id === CLAUDE_OFFICIAL_PROVIDER_ID) {
+      if (index.activeId === null) {
+        await this.settingsService.updateOfficialModelMapping(normalized)
+      }
+      return normalized
+    }
+
+    if (index.activeId === id) {
+      const provider = id === OPENAI_OFFICIAL_PROVIDER_ID
+        ? { ...OPENAI_OFFICIAL_PROVIDER, models: normalized }
+        : id === DEEPSEEK_ACCOUNT_PROVIDER_ID
+          ? { ...DEEPSEEK_ACCOUNT_PROVIDER, models: normalized }
+          : { ...GROK_OFFICIAL_PROVIDER, models: normalized }
+      await this.syncToSettings(provider)
+      await this.updateManagedSettings({ model: normalized.main, modelContext: undefined })
+    }
+
+    return normalized
   }
 
   async addProvider(input: CreateProviderInput): Promise<SavedProvider> {
@@ -293,7 +392,12 @@ export class ProviderService {
 
     const existing = index.providers[idx]
     const imageGeneration = input.imageGeneration
-      ? normalizeImageGeneration(input.imageGeneration)
+      ? normalizeImageGeneration({
+        ...existing.imageGeneration,
+        ...input.imageGeneration,
+        baseUrl: input.imageGeneration.baseUrl,
+        apiKey: input.imageGeneration.apiKey,
+      })
       : input.imageGeneration
     const updated: SavedProvider = {
       ...existing,
@@ -393,17 +497,33 @@ export class ProviderService {
   async activateProvider(id: string): Promise<void> {
     const index = await this.readIndex()
     const provider = isOpenAIOfficialProviderId(id)
-      ? OPENAI_OFFICIAL_PROVIDER
+      ? {
+          ...OPENAI_OFFICIAL_PROVIDER,
+          models: this.resolveOfficialProviderModels(index, OPENAI_OFFICIAL_PROVIDER_ID),
+        }
       : isGrokOfficialProviderId(id)
-        ? GROK_OFFICIAL_PROVIDER
-        : index.providers.find((p) => p.id === id)
+        ? {
+            ...GROK_OFFICIAL_PROVIDER,
+            models: this.resolveOfficialProviderModels(index, GROK_OFFICIAL_PROVIDER_ID),
+          }
+        : isDeepSeekAccountProviderId(id)
+          ? {
+              ...DEEPSEEK_ACCOUNT_PROVIDER,
+              models: this.resolveOfficialProviderModels(index, DEEPSEEK_ACCOUNT_PROVIDER_ID),
+            }
+          : index.providers.find((p) => p.id === id)
     if (!provider) throw ApiError.notFound(`Provider not found: ${id}`)
 
     index.activeId = id
     await this.writeIndex(index)
 
-    if (provider.runtimeKind === 'openai_oauth' || provider.runtimeKind === 'grok_oauth') {
+    if (
+      provider.runtimeKind === 'openai_oauth' ||
+      provider.runtimeKind === 'grok_oauth' ||
+      provider.runtimeKind === 'deepseek_oauth'
+    ) {
       await this.syncToSettings(provider)
+      await this.updateManagedSettings({ model: provider.models.main, modelContext: undefined })
     } else if (provider.presetId === 'official') {
       await this.clearProviderFromSettings()
     } else {
@@ -416,6 +536,9 @@ export class ProviderService {
     index.activeId = null
     await this.writeIndex(index)
     await this.clearProviderFromSettings()
+    await this.settingsService.updateOfficialModelMapping(
+      this.resolveOfficialProviderModels(index, CLAUDE_OFFICIAL_PROVIDER_ID),
+    )
   }
 
   // --- Settings sync ---
@@ -487,65 +610,38 @@ export class ProviderService {
   // --- Auth status ---
 
   /**
-   * Check whether any usable auth exists:
-   *  1. The active Orion-managed provider or built-in OAuth provider has auth
-   *  2. Claude Official has a desktop-managed OAuth token
-   *  3. process.env already has ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN
-   *  4. Original ~/.claude/settings.json contains one of those auth variables
-   *  5. None of the above → needs setup
+   * Check whether a provider can authenticate.
+   *
+   * Without `providerId` this evaluates the global default (`activeId`, where
+   * null is Claude Official) and keeps its historical fallbacks: a default
+   * without a credential of its own still counts ANTHROPIC_API_KEY /
+   * ANTHROPIC_AUTH_TOKEN from process.env or the original
+   * ~/.claude/settings.json. (Desktop sessions on that default also start the
+   * CLI without the inherited variables; the env fallback is left as it was.)
+   *
+   * With `providerId` (a saved provider id or a built-in id) only a
+   * credential the CLI started for that provider receives counts, so a saved
+   * provider or built-in account never borrows ambient credentials. For
+   * Claude Official that is its desktop OAuth, then the original
+   * ~/.claude/settings.json, whose env the CLI applies itself. process.env
+   * does not count: conversationService strips the inherited ANTHROPIC_*
+   * variables from every CLI started with an explicit runtime provider
+   * (Claude Official's is null), so a credential found only there leaves
+   * that CLI at "Not logged in". An unknown id has no auth.
    */
-  async checkAuthStatus(): Promise<{
-    hasAuth: boolean
-    source: 'orion-provider' | 'claude-oauth' | 'openai-oauth' | 'grok-oauth' | 'original-settings' | 'env' | 'none'
-    activeProvider?: string
-  }> {
-    // 1–2. Check the selected provider, including Claude Official (activeId=null).
+  async checkAuthStatus(providerId?: string): Promise<ProviderAuthStatus> {
     const index = await this.readIndex()
-    if (index.activeId) {
-      if (isOpenAIOfficialProviderId(index.activeId)) {
-        const tokens = await hahaOpenAIOAuthService.ensureFreshTokens()
-        if (tokens?.accessToken && tokens.refreshToken) {
-          return {
-            hasAuth: true,
-            source: 'openai-oauth',
-            activeProvider: OPENAI_OFFICIAL_PROVIDER.name,
-          }
-        }
-        return {
-          hasAuth: false,
-          source: 'none',
-          activeProvider: OPENAI_OFFICIAL_PROVIDER.name,
-        }
-      }
-      if (isGrokOfficialProviderId(index.activeId)) {
-        const tokens = await hahaGrokOAuthService.ensureFreshTokens()
-        if (tokens?.accessToken && tokens.refreshToken) {
-          return {
-            hasAuth: true,
-            source: 'grok-oauth',
-            activeProvider: GROK_OFFICIAL_PROVIDER.name,
-          }
-        }
-        return {
-          hasAuth: false,
-          source: 'none',
-          activeProvider: GROK_OFFICIAL_PROVIDER.name,
-        }
-      }
+    return providerId === undefined
+      ? this.evaluateProviderAuth(index, index.activeId ?? CLAUDE_OFFICIAL_PROVIDER_ID, true)
+      : this.evaluateProviderAuth(index, providerId, false)
+  }
 
-      const provider = index.providers.find(p => p.id === index.activeId)
-      if (provider) {
-        const presetDefaultEnv = getPresetDefaultEnv(provider.presetId)
-        const needsProxy = providerNeedsProxy(
-          provider.apiFormat ?? 'anthropic',
-          provider.supportsNestedToolResultMedia,
-        )
-        const authEnv = buildProviderAuthEnv(provider, presetDefaultEnv, needsProxy)
-        if (Object.values(authEnv).some(value => value.length > 0)) {
-          return { hasAuth: true, source: 'orion-provider', activeProvider: provider.name }
-        }
-      }
-    } else {
+  private async evaluateProviderAuth(
+    index: ProvidersIndex,
+    id: string,
+    globalDefault: boolean,
+  ): Promise<ProviderAuthStatus> {
+    if (id === CLAUDE_OFFICIAL_PROVIDER_ID) {
       const tokens = await hahaOAuthService.ensureFreshTokens()
       if (tokens?.accessToken) {
         return {
@@ -554,14 +650,65 @@ export class ProviderService {
           activeProvider: 'Claude Official',
         }
       }
+      return globalDefault ? this.checkAmbientAuth() : this.checkOriginalSettingsAuth()
+    }
+    if (isOpenAIOfficialProviderId(id)) {
+      const tokens = await hahaOpenAIOAuthService.ensureFreshTokens()
+      const hasAuth = !!(tokens?.accessToken && tokens.refreshToken)
+      return {
+        hasAuth,
+        source: hasAuth ? 'openai-oauth' : 'none',
+        activeProvider: OPENAI_OFFICIAL_PROVIDER.name,
+      }
+    }
+    if (isGrokOfficialProviderId(id)) {
+      const tokens = await hahaGrokOAuthService.ensureFreshTokens()
+      const hasAuth = !!(tokens?.accessToken && tokens.refreshToken)
+      return {
+        hasAuth,
+        source: hasAuth ? 'grok-oauth' : 'none',
+        activeProvider: GROK_OFFICIAL_PROVIDER.name,
+      }
+    }
+    if (isDeepSeekAccountProviderId(id)) {
+      const tokens = await hahaDeepSeekOAuthService.loadTokens()
+      return {
+        hasAuth: !!tokens,
+        source: tokens ? 'deepseek-oauth' : 'none',
+        activeProvider: DEEPSEEK_ACCOUNT_PROVIDER.name,
+      }
     }
 
-    // 3. Check process.env (covers .env file + inherited env)
+    const provider = index.providers.find(p => p.id === id)
+    if (provider) {
+      const presetDefaultEnv = getPresetDefaultEnv(provider.presetId)
+      const needsProxy = providerNeedsProxy(
+        provider.apiFormat ?? 'anthropic',
+        provider.supportsNestedToolResultMedia,
+      )
+      const authEnv = buildProviderAuthEnv(provider, presetDefaultEnv, needsProxy)
+      if (Object.values(authEnv).some(value => value.length > 0)) {
+        return { hasAuth: true, source: 'cc-haha-provider', activeProvider: provider.name }
+      }
+    }
+    if (globalDefault) return this.checkAmbientAuth()
+    return provider
+      ? { hasAuth: false, source: 'none', activeProvider: provider.name }
+      : { hasAuth: false, source: 'none' }
+  }
+
+  /** The global default's fallbacks: process.env, then the original settings file. */
+  private async checkAmbientAuth(): Promise<ProviderAuthStatus> {
+    // process.env covers .env files and the inherited environment.
     if (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN) {
       return { hasAuth: true, source: 'env' }
     }
 
-    // 4. Check original ~/.claude/settings.json
+    return this.checkOriginalSettingsAuth()
+  }
+
+  /** The original ~/.claude/settings.json, whose env the CLI applies at startup. */
+  private async checkOriginalSettingsAuth(): Promise<ProviderAuthStatus> {
     try {
       const originalPath = path.join(this.getConfigDir(), 'settings.json')
       const raw = await fs.readFile(originalPath, 'utf-8')
@@ -587,6 +734,8 @@ export class ProviderService {
     apiFormat: ApiFormat
     supportsNestedToolResultMedia: boolean
     authStrategy: ProviderAuthStrategy
+    modelApiFormats: ModelApiFormatRule<ModelApiFormat>[]
+    upstreamHeaders: Record<string, string>
     requestCompatibility?: RequestCompatibility
   } | null> {
     const toProxyConfig = (provider: SavedProvider) => {
@@ -596,14 +745,20 @@ export class ProviderService {
         name: provider.name,
         baseUrl: provider.baseUrl,
         apiKey: resolveProviderApiKey(provider, presetDefaultEnv),
-        apiFormat: provider.apiFormat ?? 'anthropic',
+        apiFormat: resolveProviderApiFormat(provider),
         supportsNestedToolResultMedia: provider.supportsNestedToolResultMedia ?? true,
         authStrategy: provider.authStrategy ?? getPresetAuthStrategy(provider.presetId),
+        modelApiFormats: getPresetModelApiFormats(provider.presetId),
+        upstreamHeaders: getPresetUpstreamHeaders(provider.presetId),
         ...(provider.requestCompatibility !== undefined && { requestCompatibility: provider.requestCompatibility }),
       }
     }
     if (providerId) {
-      if (isOpenAIOfficialProviderId(providerId) || isGrokOfficialProviderId(providerId)) {
+      if (
+        isOpenAIOfficialProviderId(providerId) ||
+        isGrokOfficialProviderId(providerId) ||
+        isDeepSeekAccountProviderId(providerId)
+      ) {
         return null
       }
       return toProxyConfig(await this.getProvider(providerId))
@@ -611,7 +766,11 @@ export class ProviderService {
 
     const index = await this.readIndex()
     if (!index.activeId) return null
-    if (isOpenAIOfficialProviderId(index.activeId) || isGrokOfficialProviderId(index.activeId)) {
+    if (
+      isOpenAIOfficialProviderId(index.activeId) ||
+      isGrokOfficialProviderId(index.activeId) ||
+      isDeepSeekAccountProviderId(index.activeId)
+    ) {
       return null
     }
     const provider = await this.getProvider(index.activeId).catch(() => null)
@@ -624,6 +783,8 @@ export class ProviderService {
     apiFormat: ApiFormat
     supportsNestedToolResultMedia: boolean
     authStrategy: ProviderAuthStrategy
+    modelApiFormats: ModelApiFormatRule<ModelApiFormat>[]
+    upstreamHeaders: Record<string, string>
     requestCompatibility?: RequestCompatibility
   } | null> {
     return this.getProviderForProxy()
@@ -638,7 +799,8 @@ export class ProviderService {
     const provider = await this.getProvider(id)
     const baseUrl = provider.baseUrl
     const modelId = overrides?.modelId || provider.models.main
-    const apiFormat = provider.apiFormat ?? 'anthropic'
+    // The per-model rule is resolved by testProviderConfig, same as the proxy.
+    const apiFormat = resolveProviderApiFormat(provider)
     const authStrategy = provider.authStrategy ?? getPresetAuthStrategy(provider.presetId)
     const presetDefaultEnv = getPresetDefaultEnv(provider.presetId)
     const apiKey = resolveProviderApiKey(provider, presetDefaultEnv)
@@ -653,41 +815,64 @@ export class ProviderService {
       modelId,
       authStrategy,
       apiFormat,
+      presetId: provider.presetId,
       supportsNestedToolResultMedia: provider.supportsNestedToolResultMedia,
       requestCompatibility: provider.requestCompatibility,
     })
   }
 
   async testProviderConfig(input: TestProviderInput): Promise<ProviderTestResult> {
-    const format: ApiFormat = input.apiFormat ?? 'anthropic'
+    const modelId = normalizeModelStringForAPI(input.modelId)
     const authStrategy = input.authStrategy ?? 'api_key'
     const base = input.baseUrl.replace(/\/+$/, '')
-    const modelId = normalizeModelStringForAPI(input.modelId)
     const networkSettings = await loadNetworkSettings()
+
+    // The unsaved-config test has no saved provider to read a preset from, so the
+    // caller passes its presetId and the server resolves the same rules the proxy
+    // would. Keeps the probe honest without accepting rule data over HTTP.
+    const presetId = input.presetId ?? ''
+    const modelApiFormats = presetId ? getPresetModelApiFormats(presetId) : []
+    const upstreamHeaders = resolveUpstreamHeaders(
+      presetId ? getPresetUpstreamHeaders(presetId) : {},
+      { sessionId: connectivityProbeSessionId() },
+    )
+    // Same resolution the proxy performs, so the probe reaches what production
+    // would. Whether the *provider* needs local request handling is independent of
+    // the protocol this particular model routes to.
+    const providerFormat = resolveProviderApiFormat({ presetId, apiFormat: input.apiFormat })
+    const modelApiRule = resolveModelApiRule(modelApiFormats, modelId)
+    const format: ModelApiFormat = modelApiRule?.apiFormat ?? providerFormat
+    const routeBase = resolveModelApiBaseUrl(base, modelApiRule)
 
     // ── Step 1: Basic connectivity ───────────────────────────
     // Directly call the upstream API to verify URL, key, and model.
-    const step1 = await this.testConnectivity(base, input.apiKey, modelId, format, authStrategy, networkSettings, input.requestCompatibility)
+    const step1 = await this.testConnectivity(routeBase, input.apiKey, modelId, format, authStrategy, networkSettings, input.requestCompatibility, upstreamHeaders)
 
     // If connectivity failed, no point running step 2
     if (!step1.success) {
       return { connectivity: step1 }
     }
 
-    if (!providerNeedsProxy(format, input.supportsNestedToolResultMedia)) {
+    if (!providerNeedsProxy(providerFormat, input.supportsNestedToolResultMedia)) {
       return { connectivity: step1 }
     }
 
     // ── Step 2: Full proxy pipeline ──────────────────────────
     // Anthropic request → transform → upstream → transform back → validate
     const step2 = await this.testProxyPipeline(
-      base,
+      routeBase,
       input.apiKey,
       modelId,
       format,
       authStrategy,
       networkSettings,
       input.requestCompatibility,
+      upstreamHeaders,
+      shouldHoistNestedToolResultMedia({
+        providerApiFormat: providerFormat,
+        resolvedApiFormat: format,
+        supportsNestedToolResultMedia: input.supportsNestedToolResultMedia,
+      }),
     )
 
     return { connectivity: step1, proxy: step2 }
@@ -698,14 +883,15 @@ export class ProviderService {
     base: string,
     apiKey: string,
     modelId: string,
-    format: ApiFormat,
+    format: ModelApiFormat,
     authStrategy: ProviderAuthStrategy,
     networkSettings: NetworkSettings,
     requestCompatibility?: RequestCompatibility,
+    upstreamHeaders: Record<string, string> = {},
   ): Promise<ProviderTestStepResult> {
     const start = Date.now()
     try {
-      const { url, headers, body } = buildDirectTestRequest(base, apiKey, modelId, format, authStrategy, requestCompatibility)
+      const { url, headers, body } = buildDirectTestRequest(base, apiKey, modelId, format, authStrategy, requestCompatibility, upstreamHeaders)
       const proxyOptions = getNetworkProxyFetchOptions(networkSettings, url)
       const response = await fetch(url, {
         method: 'POST',
@@ -747,10 +933,12 @@ export class ProviderService {
     base: string,
     apiKey: string,
     modelId: string,
-    format: ApiFormat,
+    format: ModelApiFormat,
     authStrategy: ProviderAuthStrategy,
     networkSettings: NetworkSettings,
     requestCompatibility?: RequestCompatibility,
+    upstreamHeaders: Record<string, string> = {},
+    hoistNestedMedia = true,
   ): Promise<ProviderTestStepResult> {
     const start = Date.now()
     try {
@@ -767,15 +955,29 @@ export class ProviderService {
       if (format === 'openai_chat') {
         transformedBody = anthropicToOpenaiChat(anthropicReq, { requestCompatibility, budgetSource: 'explicit' })
         upstreamUrl = buildOpenaiEndpoint(base, 'chat/completions')
-        headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` }
+        headers = {}
+        applyUpstreamHeaders(headers, upstreamHeaders)
+        headers['Content-Type'] = 'application/json'
+        headers.Authorization = `Bearer ${apiKey}`
       } else if (format === 'openai_responses') {
         transformedBody = anthropicToOpenaiResponses(anthropicReq, { requestCompatibility, budgetSource: 'explicit' })
         upstreamUrl = buildOpenaiEndpoint(base, 'responses')
-        headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` }
+        headers = {}
+        applyUpstreamHeaders(headers, upstreamHeaders)
+        headers['Content-Type'] = 'application/json'
+        headers.Authorization = `Bearer ${apiKey}`
+      } else if (format === 'gemini') {
+        transformedBody = anthropicToGemini(anthropicReq, { requestCompatibility, budgetSource: 'explicit' })
+        upstreamUrl = buildGeminiEndpoint(base, modelId)
+        headers = {}
+        applyUpstreamHeaders(headers, upstreamHeaders)
+        headers['Content-Type'] = 'application/json'
+        headers['x-goog-api-key'] = apiKey
       } else {
-        transformedBody = hoistToolResultMediaForCompatibility(anthropicReq)
+        transformedBody = hoistNestedMedia ? hoistToolResultMediaForCompatibility(anthropicReq) : anthropicReq
         upstreamUrl = `${normalizeAnthropicBaseUrl(base)}/v1/messages`
         headers = {
+          ...applyUpstreamHeaders({}, upstreamHeaders),
           'Content-Type': 'application/json',
           'anthropic-version': '2023-06-01',
           ...buildAnthropicAuthHeaders(apiKey, authStrategy),
@@ -784,13 +986,14 @@ export class ProviderService {
       const proxyOptions = getNetworkProxyFetchOptions(networkSettings, upstreamUrl)
 
       // Call upstream with transformed request
-      const response = await fetch(upstreamUrl, {
+      const post = (payload: unknown) => fetch(upstreamUrl, {
         method: 'POST',
         headers,
-        body: JSON.stringify(transformedBody),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(networkSettings.aiRequestTimeoutMs),
         ...proxyOptions,
       })
+      const response = await post(transformedBody)
 
       if (!response.ok) {
         const latencyMs = Date.now() - start
@@ -805,7 +1008,13 @@ export class ProviderService {
         ? openaiChatToAnthropic(responseBody, modelId)
         : format === 'openai_responses'
           ? openaiResponsesToAnthropic(responseBody, modelId)
-          : responseBody
+          : format === 'gemini'
+            ? await geminiResponseToAnthropic(responseBody, modelId, async (continuationToken) => {
+                const continued = await post({ ...(transformedBody as GeminiRequest), continuationToken })
+                if (!continued.ok) throw new Error(`Upstream HTTP ${continued.status} on continuation`)
+                return continued.json()
+              })
+            : responseBody
 
       const latencyMs = Date.now() - start
 
@@ -828,18 +1037,30 @@ export class ProviderService {
 
 // ─── Helpers ───────────────────────────────────────────────
 
+/**
+ * A connectivity probe is not part of a conversation, but gateways that bind the
+ * wire format to the path (OpenCode Go) reject a request carrying no session id.
+ * Probes get a fresh one so the test sends the same header shape production does.
+ */
+function connectivityProbeSessionId(): string {
+  const random = globalThis.crypto?.randomUUID?.()
+  return random ? `cc-haha-probe-${random}` : 'cc-haha-probe'
+}
+
 function buildDirectTestRequest(
   base: string,
   apiKey: string,
   modelId: string,
-  format: ApiFormat,
+  format: ModelApiFormat,
   authStrategy: ProviderAuthStrategy,
   requestCompatibility?: RequestCompatibility,
+  upstreamHeaders: Record<string, string> = {},
 ): { url: string; headers: Record<string, string>; body: Record<string, unknown> } {
   const prompt = 'Say "ok" and nothing else.'
   const outputBudget = format !== 'anthropic'
     ? resolveRequestCompatibility({ model: modelId, max_tokens: 16, messages: [] }, {
-        protocol: format,
+        // Gemini has one budget field and the same policy as OpenAI Chat.
+        protocol: format === 'gemini' ? 'openai_chat' : format,
         requestCompatibility,
         budgetSource: 'explicit',
       }).outputBudget
@@ -848,25 +1069,42 @@ function buildDirectTestRequest(
     ? { [outputBudget.field]: outputBudget.effective }
     : {}
 
+  // Preset-declared headers first, so the credential and the framing headers added
+  // below always win over them.
+  const baseHeaders = applyUpstreamHeaders<Record<string, string>>({}, upstreamHeaders)
+  baseHeaders['Content-Type'] = 'application/json'
+
   if (format === 'openai_chat') {
     return {
       url: buildOpenaiEndpoint(base, 'chat/completions'),
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      headers: { ...baseHeaders, Authorization: `Bearer ${apiKey}` },
       body: { model: modelId, ...budgetParams, stream: false, messages: [{ role: 'user', content: prompt }] },
     }
   }
   if (format === 'openai_responses') {
     return {
       url: buildOpenaiEndpoint(base, 'responses'),
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      headers: { ...baseHeaders, Authorization: `Bearer ${apiKey}` },
       body: { model: modelId, ...budgetParams, input: [{ type: 'message', role: 'user', content: prompt }] },
+    }
+  }
+  if (format === 'gemini') {
+    return {
+      url: buildGeminiEndpoint(base, modelId),
+      headers: { ...baseHeaders, 'x-goog-api-key': apiKey },
+      body: {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        ...(outputBudget?.effective !== undefined && outputBudget.field !== 'omit'
+          ? { generationConfig: { maxOutputTokens: outputBudget.effective } }
+          : {}),
+      },
     }
   }
   // anthropic
   return {
     url: `${normalizeAnthropicBaseUrl(base)}/v1/messages`,
     headers: {
-      'Content-Type': 'application/json',
+      ...baseHeaders,
       'anthropic-version': '2023-06-01',
       ...buildAnthropicAuthHeaders(apiKey, authStrategy),
     },
@@ -888,9 +1126,14 @@ function buildAnthropicAuthHeaders(apiKey: string, authStrategy: ProviderAuthStr
   }
 }
 
+/** Non-stream `generateContent` for a Gemini route's base URL. */
+function buildGeminiEndpoint(base: string, modelId: string): string {
+  return `${base.replace(/\/+$/, '')}/models/${encodeURIComponent(modelId)}:generateContent`
+}
+
 function validateResponseBody(
   body: Record<string, unknown> | null,
-  format: ApiFormat,
+  format: ModelApiFormat,
 ): { ok: true; model?: string } | { ok: false; error: string } {
   if (!body) return { ok: false, error: 'Empty response — not a valid API endpoint' }
   if (body.error && typeof body.error === 'object') {
@@ -908,6 +1151,12 @@ function validateResponseBody(
       return { ok: false, error: 'Response missing output — not a valid Responses API endpoint' }
     }
     return { ok: true, model: (body.model as string) || undefined }
+  }
+  if (format === 'gemini') {
+    if (!Array.isArray(body.candidates)) {
+      return { ok: false, error: 'Response missing candidates — not a valid Gemini generateContent endpoint' }
+    }
+    return { ok: true, model: (body.modelVersion as string) || undefined }
   }
   // anthropic
   if (body.type !== 'message' || !Array.isArray(body.content)) {

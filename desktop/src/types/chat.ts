@@ -1,5 +1,6 @@
 import type { PermissionMode } from './settings'
 import type { RuntimeSelection } from './runtime'
+import type { TeamMemberActivity, TeamMemberAutoRetry } from './team'
 
 // Source: src/server/ws/events.ts
 
@@ -8,7 +9,7 @@ import type { RuntimeSelection } from './runtime'
 export type ClientMessage =
   | { type: 'prewarm_session' }
   | { type: 'sync_state' }
-  | { type: 'user_message'; content: string; attachments?: AttachmentRef[] }
+  | { type: 'user_message'; content: string; attachments?: AttachmentRef[]; sessionReferences?: Array<{ sessionId: string }> }
   | {
       type: 'permission_response'
       requestId: string
@@ -17,6 +18,8 @@ export type ClientMessage =
       updatedInput?: Record<string, unknown>
       denyMessage?: string
       permissionUpdates?: PermissionUpdate[]
+      // Execution-model switch applied together with an ExitPlanMode approval.
+      runtimeOverride?: RuntimeSelection
     }
   | {
       type: 'computer_use_permission_response'
@@ -26,6 +29,7 @@ export type ClientMessage =
   | { type: 'set_permission_mode'; mode: PermissionMode }
   | ({ type: 'set_runtime_config' } & RuntimeSelection)
   | { type: 'stop_generation' }
+  | { type: 'ask_user_question_activity'; requestId: string }
   | { type: 'stop_background_task'; taskId: string }
   | { type: 'ping' }
 
@@ -41,6 +45,7 @@ export type AttachmentRef = {
   diffSide?: 'old' | 'new'
   hunkId?: string
   note?: string
+  referenceKind?: 'chat-selection'
   quote?: string
   selectionNumber?: number
 }
@@ -75,6 +80,7 @@ export type UIAttachment = {
   diffSide?: 'old' | 'new'
   hunkId?: string
   note?: string
+  referenceKind?: 'chat-selection'
   quote?: string
   selectionNumber?: number
 }
@@ -126,16 +132,25 @@ export type ServerMessage =
       computerUseRequestIds: string[]
       turnActive: boolean
     }
-  | { type: 'user_message_replay'; content: string }
+  | { type: 'user_message_replay'; content: string; sessionReferences?: Array<{ sessionId: string }>; collaboration?: { sourceSessionId: string; messageId?: string } }
   | { type: 'message_complete'; usage: TokenUsage; timing?: TurnTiming }
   /** `complete` marks a whole thinking block; without it `text` is a stream fragment. */
   | { type: 'thinking'; text: string; complete?: boolean }
-  | { type: 'status'; state: ChatState; verb?: string; attemptStart?: boolean }
+  | {
+      type: 'status'
+      state: ChatState
+      verb?: string
+      attemptStart?: boolean
+      /** Re-sent about once a second while a compaction summary streams; absent on the first `compacting` status. */
+      compactProgress?: CompactProgress
+    }
   | {
       type: 'runtime_config_applied'
       providerId: string | null
       modelId: string
       effortLevel?: string
+      openAIFastMode?: boolean
+      requestedConfig?: { providerId: string | null; modelId: string; effortLevel?: string; openAIFastMode?: boolean }
     }
   // CLI 回传的权限模式变化（如 ExitPlanMode 退出 plan 后恢复、Shift+Tab）。
   // 桌面端据此把选择器校正回 CLI 的真实权限，避免本地影子值漂移。
@@ -156,11 +171,17 @@ export type ServerMessage =
   | { type: 'system_notification'; subtype: string; message?: string; data?: unknown }
   | { type: 'pong' }
   | { type: 'team_update'; teamName: string; members: TeamMemberStatus[]; incarnationId?: string; leadSessionId?: string; createdAt?: number }
+  | { type: 'team_plan_updated'; teamName: string; sessionId: string; planId: string; revision: number; state: string; incarnationId: string }
   | { type: 'team_created'; teamName: string; incarnationId?: string; leadSessionId?: string; createdAt?: number }
   | { type: 'team_workbench_updated'; teamName: string; incarnationId?: string; leadSessionId?: string; createdAt?: number }
   | { type: 'team_deleted'; teamName: string; incarnationId?: string; leadSessionId?: string; createdAt?: number }
   | { type: 'task_update'; taskId: string; status: string; progress?: string }
   | { type: 'session_title_updated'; sessionId: string; title: string }
+
+export type CompactProgress = {
+  /** Cumulative summary characters for the current compaction attempt; restarts from 0 on a CLI retry. */
+  outputChars: number
+}
 
 export type AgentRunStreamMessage =
   | { type: 'content_start'; blockType: 'text' | 'tool_use'; toolName?: string; toolUseId?: string; originalToolUseId?: string; parentToolUseId?: string }
@@ -216,8 +237,12 @@ export type TeamMemberStatus = {
    * Omitted when the watcher cannot tell from the roster alone, so a receiver
    * keeps whatever the last full team read established.
    */
-  activity?: 'active' | 'idle' | 'exited' | 'unknown'
+  activity?: TeamMemberActivity
   currentTask?: string
+  /** Why the last turn failed; `null` says the member has recovered. */
+  lastError?: string | null
+  /** A pending automatic continuation; `null` once it has settled. */
+  autoRetry?: TeamMemberAutoRetry | null
 }
 
 export type ComputerUseGrantFlags = {
@@ -343,7 +368,7 @@ export type UIMessage =
    * the user's own prompt render identically, which is what flattened the
    * member transcript.
    */
-  | { id: string; type: 'user_text'; content: string; modelContent?: string; transcriptMessageId?: string; timestamp: number; attachments?: UIAttachment[]; pending?: boolean; optimisticQueued?: boolean; teammateFrom?: string }
+  | { id: string; type: 'user_text'; content: string; sessionReferences?: Array<{ sessionId: string }>; collaboration?: { sourceSessionId: string; messageId?: string }; modelContent?: string; transcriptMessageId?: string; timestamp: number; attachments?: UIAttachment[]; pending?: boolean; optimisticQueued?: boolean; awaitingReplay?: boolean; teammateFrom?: string }
   | { id: string; type: 'assistant_text'; content: string; transcriptMessageId?: string; timestamp: number; model?: string }
   | { id: string; type: 'thinking'; content: string; timestamp: number }
   | {
@@ -361,7 +386,7 @@ export type UIMessage =
     }
   | { id: string; type: 'tool_result'; toolUseId: string; originalToolUseId?: string; content: unknown; isError: boolean; timestamp: number; parentToolUseId?: string }
   | { id: string; type: 'background_task'; task: BackgroundAgentTask; timestamp: number }
-  | { id: string; type: 'system'; content: string; timestamp: number }
+  | { id: string; type: 'system'; content: string; generationStopped?: boolean; transcriptMessageId?: string; timestamp: number }
   | {
       id: string
       type: 'compact_summary'
@@ -371,6 +396,8 @@ export type UIMessage =
       trigger?: 'manual' | 'auto'
       preTokens?: number
       messagesSummarized?: number
+      /** Summary characters generated so far; only meaningful while `phase` is `compacting`. */
+      outputChars?: number
       timestamp: number
     }
   | {

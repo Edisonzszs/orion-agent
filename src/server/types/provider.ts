@@ -10,12 +10,17 @@ import { z } from 'zod'
 export const CLAUDE_OFFICIAL_PROVIDER_ID = 'claude-official'
 export const OPENAI_OFFICIAL_PROVIDER_ID = 'openai-official'
 export const GROK_OFFICIAL_PROVIDER_ID = 'grok-official'
+export const DEEPSEEK_ACCOUNT_PROVIDER_ID = 'deepseek-account'
 export const PROVIDER_TOOL_SEARCH_OPT_IN_SCHEMA_VERSION = 4
 export const PROVIDER_REQUEST_COMPATIBILITY_SCHEMA_VERSION = 5
+export const PROVIDER_OFFICIAL_MODEL_SETTINGS_SCHEMA_VERSION = 6
+export const PROVIDER_IMAGE_PROTOCOL_SCHEMA_VERSION = 7
+export const PROVIDER_DEEPSEEK_ACCOUNT_MODEL_IDS_SCHEMA_VERSION = 8
 export const BUILT_IN_PROVIDER_IDS = [
   CLAUDE_OFFICIAL_PROVIDER_ID,
   OPENAI_OFFICIAL_PROVIDER_ID,
   GROK_OFFICIAL_PROVIDER_ID,
+  DEEPSEEK_ACCOUNT_PROVIDER_ID,
 ] as const
 
 export function isBuiltInProviderId(id: string | null | undefined): boolean {
@@ -28,6 +33,14 @@ export const ApiFormatSchema = z.enum([
   'openai_responses',  // OpenAI Responses API /v1/responses
 ])
 export type ApiFormat = z.infer<typeof ApiFormatSchema>
+
+/**
+ * Protocols a preset can route one model family to. Wider than ApiFormat: a
+ * gateway may serve a family only over a protocol no provider record is saved
+ * with (OpenCode Go serves Gemini only over Google `generateContent`).
+ */
+export const ModelApiFormatSchema = z.enum([...ApiFormatSchema.options, 'gemini'])
+export type ModelApiFormat = z.infer<typeof ModelApiFormatSchema>
 
 export const ProviderAuthStrategySchema = z.enum([
   'api_key',
@@ -42,6 +55,7 @@ export const ProviderRuntimeKindSchema = z.enum([
   'anthropic_compatible',
   'openai_oauth',
   'grok_oauth',
+  'deepseek_oauth',
 ])
 export type ProviderRuntimeKind = z.infer<typeof ProviderRuntimeKindSchema>
 
@@ -53,8 +67,18 @@ export const ModelMappingSchema = z.object({
   opus: z.string(),
 })
 
+export const OfficialProviderModelsSchema = z.object({
+  [CLAUDE_OFFICIAL_PROVIDER_ID]: ModelMappingSchema.optional(),
+  [OPENAI_OFFICIAL_PROVIDER_ID]: ModelMappingSchema.optional(),
+  [GROK_OFFICIAL_PROVIDER_ID]: ModelMappingSchema.optional(),
+  [DEEPSEEK_ACCOUNT_PROVIDER_ID]: ModelMappingSchema.optional(),
+}).passthrough()
+
 export const Model1mSupportSchema = z.object({
   main: z.boolean(),
+  // Defaulted rather than required: providers saved before the Fable slot
+  // existed carry no `fable` key, and a required field would reject them.
+  fable: z.boolean().default(false),
   haiku: z.boolean(),
   sonnet: z.boolean(),
   opus: z.boolean(),
@@ -87,10 +111,11 @@ export const RequestCompatibilitySchema = z.object({
 export type RequestCompatibility = z.infer<typeof RequestCompatibilitySchema>
 
 export const ImageGenerationConfigSchema = z.object({
+  protocol: z.enum(['openai_images', 'gemini_native', 'xai_images']).optional(),
   model: z.string().trim().min(1),
   baseUrl: z.string().trim().optional(),
   apiKey: z.string().trim().optional(),
-})
+}).passthrough()
 
 export const SavedProviderSchema = z.object({
   id: z.string(),
@@ -118,6 +143,7 @@ export const ProvidersIndexSchema = z.object({
   activeId: z.string().nullable(),
   providers: z.array(SavedProviderSchema),
   providerOrder: z.array(z.string()).default([]),
+  officialProviderModels: OfficialProviderModelsSchema.default({}),
 })
 
 export const CreateProviderSchema = z.object({
@@ -167,6 +193,12 @@ export const TestProviderSchema = z.object({
   apiFormat: ApiFormatSchema.default('anthropic'),
   supportsNestedToolResultMedia: SupportsNestedToolResultMediaSchema.optional(),
   requestCompatibility: RequestCompatibilitySchema.optional(),
+  /**
+   * Preset the config derives from, so an unsaved test resolves the same per-model
+   * protocol rules and upstream headers the proxy would. Only an id crosses the
+   * wire — the rules themselves stay server-side.
+   */
+  presetId: z.string().optional(),
 })
 
 export const ReorderProvidersSchema = z.object({
@@ -177,6 +209,7 @@ export const ReorderProvidersSchema = z.object({
 
 // TypeScript types
 export type ModelMapping = z.infer<typeof ModelMappingSchema>
+export type OfficialProviderModels = z.infer<typeof OfficialProviderModelsSchema>
 export type Model1mSupport = z.infer<typeof Model1mSupportSchema>
 export type ImageGenerationConfig = z.infer<typeof ImageGenerationConfigSchema>
 export type SavedProvider = z.infer<typeof SavedProviderSchema>

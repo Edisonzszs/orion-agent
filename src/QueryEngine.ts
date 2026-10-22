@@ -1,3 +1,4 @@
+import { consumeSessionMessage, isPendingSessionMessage } from './utils/sessionMessageInbox.js'
 import { feature } from 'bun:bundle'
 import type { ContentBlockParam } from '@anthropic-ai/sdk/resources/messages.mjs'
 import { randomUUID } from 'crypto'
@@ -5,6 +6,7 @@ import last from 'lodash-es/last.js'
 import {
   addToTotalGenerationDuration,
   getSessionId,
+  getMainThreadAgentType,
   isSessionPersistenceDisabled,
 } from 'src/bootstrap/state.js'
 import { isGoalLocalCommandOutputContent } from './goals/goalState.js'
@@ -21,7 +23,7 @@ import type { NonNullableUsage } from 'src/services/api/logging.js'
 import { EMPTY_USAGE } from 'src/services/api/logging.js'
 import stripAnsi from 'strip-ansi'
 import type { Command } from './commands.js'
-import { getSlashCommandToolSkills } from './commands.js'
+import { findCommand, getSlashCommandToolSkills } from './commands.js'
 import {
   COMMAND_NAME_TAG,
   LOCAL_COMMAND_STDERR_TAG,
@@ -39,14 +41,21 @@ import { query } from './query.js'
 import { categorizeRetryableAPIError } from './services/api/errors.js'
 import type { MCPServerConnection } from './services/mcp/types.js'
 import type { AppState } from './state/AppState.js'
-import { type Tools, type ToolUseContext, toolMatchesName } from './Tool.js'
+import {
+  type SDKStatusDetail,
+  type Tools,
+  type ToolUseContext,
+  toolMatchesName,
+} from './Tool.js'
 import type { AgentDefinition } from './tools/AgentTool/loadAgentsDir.js'
 import { SYNTHETIC_OUTPUT_TOOL_NAME } from './tools/SyntheticOutputTool/SyntheticOutputTool.js'
-import type { Message } from './types/message.js'
+import type { Message, MessageOrigin } from './types/message.js'
 import type { OrphanedPermission } from './types/textInputTypes.js'
 import { createAbortController } from './utils/abortController.js'
 import type { AttributionState } from './utils/commitAttribution.js'
 import { getGlobalConfig } from './utils/config.js'
+import { formatCommandInputTags } from './utils/messages.js'
+import { parseSlashCommand } from './utils/slashCommandParsing.js'
 import { getCwd } from './utils/cwd.js'
 import { isBareMode, isEnvTruthy } from './utils/envUtils.js'
 import { getFastModeState } from './utils/fastMode.js'
@@ -158,7 +167,7 @@ export type QueryEngineConfig = {
   /** Handler for URL elicitations triggered by MCP tool -32042 errors. */
   handleElicitation?: ToolUseContext['handleElicitation']
   includePartialMessages?: boolean
-  setSDKStatus?: (status: SDKStatus) => void
+  setSDKStatus?: (status: SDKStatus, detail?: SDKStatusDetail) => void
   abortController?: AbortController
   orphanedPermission?: OrphanedPermission
   /**
@@ -187,6 +196,10 @@ export type QueryEngineConfig = {
  * turn within the same conversation. State (messages, file cache, usage, etc.)
  * persists across turns.
  */
+type WorkerPresetState = { runtime?: Awaited<ReturnType<typeof import('./utils/swarm/teamWorkerPreset.js')['prepareTeamWorkerPreset']>>; activated: boolean }
+// ask() creates an engine per turn; SDK state accessors live for the worker session.
+const workerPresetSessions = new WeakMap<QueryEngineConfig['getAppState'], WorkerPresetState>()
+
 export class QueryEngine {
   private config: QueryEngineConfig
   private mutableMessages: Message[]
@@ -219,13 +232,13 @@ export class QueryEngine {
 
   async *submitMessage(
     prompt: string | ContentBlockParam[],
-    options?: { uuid?: string; isMeta?: boolean },
+    options?: { uuid?: string; isMeta?: boolean; origin?: MessageOrigin },
   ): AsyncGenerator<SDKMessage, void, unknown> {
     const {
       cwd,
       commands,
-      tools,
-      mcpClients,
+      tools: baseTools,
+      mcpClients: baseMcpClients,
       verbose = false,
       thinkingConfig,
       maxTurns,
@@ -246,8 +259,25 @@ export class QueryEngine {
       orphanedPermission,
     } = this.config
 
-    this.discoveredSkillNames.clear()
     setCwd(cwd)
+    const selectedWorkerAgent = process.env.CC_HAHA_TEAM_WORKER === '1'
+      ? agents.find(agent => agent.agentType === (getMainThreadAgentType() ?? getAppState().agent))
+      : undefined
+    const workerAgent = selectedWorkerAgent ? { ...selectedWorkerAgent, agentType: process.env.CC_HAHA_TEAM_WORKER_PRESET_TYPE || selectedWorkerAgent.agentType, source: (process.env.CC_HAHA_TEAM_WORKER_PRESET_SOURCE || selectedWorkerAgent.source) as AgentDefinition['source'] } : undefined
+    if (process.env.CC_HAHA_TEAM_WORKER === '1' && !workerAgent) throw new Error('Approved team worker preset is unavailable')
+    let workerPreset = workerPresetSessions.get(getAppState)
+    if (workerAgent && !workerPreset) {
+      workerPreset = { activated: false }
+      workerPresetSessions.set(getAppState, workerPreset)
+    }
+    if (workerAgent && workerPreset && !workerPreset.runtime) {
+      const { prepareTeamWorkerPreset } = await import('./utils/swarm/teamWorkerPreset.js')
+      workerPreset.runtime = await prepareTeamWorkerPreset(workerAgent, baseTools, baseMcpClients)
+    }
+    const tools = workerPreset?.runtime?.tools ?? baseTools
+    const mcpClients = workerPreset?.runtime?.clients ?? baseMcpClients
+
+    this.discoveredSkillNames.clear()
     const persistSession = !isSessionPersistenceDisabled()
     const startTime = Date.now()
 
@@ -317,6 +347,8 @@ export class QueryEngine {
         isScratchpadEnabled() ? getScratchpadDir() : undefined,
       ),
     }
+
+    if (workerAgent && process.env.CC_HAHA_TEAM_WORKER_OMIT_CLAUDE_MD === '1') delete userContext.claudeMd
 
     // When an SDK caller provides a custom system prompt AND has set
     // CLAUDE_COWORK_MEMORY_PATH_OVERRIDE, inject the memory-mechanics prompt.
@@ -405,6 +437,12 @@ export class QueryEngine {
       setSDKStatus,
     }
 
+    if (workerAgent && workerPreset && !workerPreset.activated) {
+      const { activateTeamWorkerPreset } = await import('./utils/swarm/teamWorkerPreset.js')
+      this.mutableMessages.push(...await activateTeamWorkerPreset(workerAgent, processUserInputContext))
+      workerPreset.activated = true
+    }
+
     // Handle orphaned permission (only once per engine lifetime)
     if (orphanedPermission && !this.hasHandledOrphanedPermission) {
       this.hasHandledOrphanedPermission = true
@@ -416,6 +454,28 @@ export class QueryEngine {
       )) {
         yield message
       }
+    }
+
+    // A local command may perform asynchronous work inside processUserInput
+    // (notably /compact). Acknowledge dispatch first so a replacement after
+    // Stop can forward progress as well as the eventual completion. Peer
+    // messages explicitly skip slash interpretation and must never ack this way.
+    const lastInputBlock = typeof prompt === 'string' ? null : prompt.at(-1)
+    const commandInput = typeof prompt === 'string'
+      ? prompt
+      : lastInputBlock?.type === 'text' ? lastInputBlock.text : null
+    const parsedCommand = commandInput?.startsWith('/') ? parseSlashCommand(commandInput) : null
+    const localCommand = parsedCommand && !isPendingSessionMessage(options?.uuid)
+      ? findCommand(parsedCommand.commandName, commands)
+      : undefined
+    if (parsedCommand && localCommand?.type === 'local' && !localCommand.isSensitive) {
+      yield {
+        type: 'system',
+        subtype: 'local_command',
+        content: formatCommandInputTags(parsedCommand.commandName, parsedCommand.args),
+        uuid: options?.uuid ?? randomUUID(),
+        session_id: getSessionId(),
+      } as SDKMessage
     }
 
     const {
@@ -435,8 +495,25 @@ export class QueryEngine {
       messages: this.mutableMessages,
       uuid: options?.uuid,
       isMeta: options?.isMeta,
+      skipSlashCommands: isPendingSessionMessage(options?.uuid),
+      skipAttachments: isPendingSessionMessage(options?.uuid),
       querySource: 'sdk',
     })
+
+    const isSessionMessage = isPendingSessionMessage(options?.uuid)
+    // A prompt that is not the human's own input (a task notification starting
+    // its own turn, a channel message) keeps its origin on the messages it
+    // produces, as handlePromptSubmit does for the REPL. Without it the turn
+    // reads as the user's: a lean session would take a `/skill` the model wrote
+    // into a notification for the user's explicit selection.
+    const origin: MessageOrigin | undefined = isSessionMessage
+      ? { kind: 'channel', server: 'session-collaboration' }
+      : options?.origin
+    if (origin) {
+      for (const message of messagesFromUserInput) {
+        if (message.type === 'user') message.origin = origin
+      }
+    }
 
     // Push new messages, including user input and any attachments
     this.mutableMessages.push(...messagesFromUserInput)
@@ -460,11 +537,12 @@ export class QueryEngine {
     // Transcript is still written (for post-hoc debugging); just not blocking.
     if (persistSession && messagesFromUserInput.length > 0) {
       const transcriptPromise = recordTranscript(messages)
-      if (isBareMode()) {
+      if (isBareMode() && !isSessionMessage) {
         void transcriptPromise
       } else {
         await transcriptPromise
         if (
+          isSessionMessage ||
           isEnvTruthy(process.env.CLAUDE_CODE_EAGER_FLUSH) ||
           isEnvTruthy(process.env.CLAUDE_CODE_IS_COWORK)
         ) {
@@ -472,6 +550,8 @@ export class QueryEngine {
         }
       }
     }
+
+    if (isSessionMessage && options?.uuid) consumeSessionMessage(options.uuid)
 
     // Filter messages that should be acknowledged after transcript
     const replayableMessages = messagesFromUserInput.filter(
@@ -876,11 +956,24 @@ export class QueryEngine {
 
           break
         case 'attachment':
+          if (message.attachment.type === 'queued_command' && isPendingSessionMessage(message.attachment.source_uuid)) {
+            // Keep the stable delivery ID in the transcript index even when
+            // compaction removes this attachment from resumed context.
+            message.uuid = message.attachment.source_uuid!
+          }
           this.mutableMessages.push(message)
           // Record inline (same reason as progress above).
           if (persistSession) {
             messages.push(message)
-            void recordTranscript(messages)
+            if (message.attachment.type === 'queued_command' && isPendingSessionMessage(message.attachment.source_uuid)) {
+              await recordTranscript(messages)
+              await flushSessionStorage()
+            } else {
+              void recordTranscript(messages)
+            }
+          }
+          if (message.attachment.type === 'queued_command' && message.attachment.source_uuid) {
+            consumeSessionMessage(message.attachment.source_uuid)
           }
 
           // Extract structured output from StructuredOutput tool calls
@@ -1305,6 +1398,7 @@ export async function* ask({
   prompt,
   promptUuid,
   isMeta,
+  origin,
   cwd,
   tools,
   mcpClients,
@@ -1336,6 +1430,7 @@ export async function* ask({
   prompt: string | Array<ContentBlockParam>
   promptUuid?: string
   isMeta?: boolean
+  origin?: MessageOrigin
   cwd: string
   tools: Tools
   verbose?: boolean
@@ -1360,7 +1455,7 @@ export async function* ask({
   includePartialMessages?: boolean
   handleElicitation?: ToolUseContext['handleElicitation']
   agents?: AgentDefinition[]
-  setSDKStatus?: (status: SDKStatus) => void
+  setSDKStatus?: (status: SDKStatus, detail?: SDKStatusDetail) => void
   orphanedPermission?: OrphanedPermission
 }): AsyncGenerator<SDKMessage, void, unknown> {
   const engine = new QueryEngine({
@@ -1405,6 +1500,7 @@ export async function* ask({
     yield* engine.submitMessage(prompt, {
       uuid: promptUuid,
       isMeta,
+      origin,
     })
   } finally {
     setReadFileCache(engine.getReadFileState())

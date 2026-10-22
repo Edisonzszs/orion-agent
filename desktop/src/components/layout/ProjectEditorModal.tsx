@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 
+import { FolderOpen } from 'lucide-react'
+import { getDesktopHost } from '@/lib/desktopHost'
 import { DirectoryPicker } from '@/components/composite/DirectoryPicker'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
@@ -66,6 +68,8 @@ export function ProjectEditorModal(props: ProjectEditorModalProps) {
     onClose,
     onSubmit,
   } = props
+  const host = getDesktopHost()
+  const useNativeFolderDialog = host.isDesktop && host.capabilities.dialogs
   const sourceFolder = mode === 'create' ? props.sourceFolder : logicalRoot ?? ''
   const suggestedFolderName = suggestedName?.trim() || folderName(logicalRoot || sourceFolder)
   const [name, setName] = useState(() => initialName ?? suggestedFolderName)
@@ -155,6 +159,20 @@ export function ProjectEditorModal(props: ProjectEditorModalProps) {
     }))
   }
 
+  const handleChooseSourceFolder = () => {
+    if (mode !== 'create') return
+    void runAction(async () => {
+      const selected = await host.dialogs.open({
+        directory: true,
+        multiple: false,
+        title: t('dirPicker.chooseProjectFolder'),
+      })
+      if (typeof selected === 'string' && selected.length > 0) {
+        props.onSourceFolderChange(selected)
+      }
+    })
+  }
+
   const handleRestoreFolderName = () => {
     if (mode !== 'edit' || !props.onRestoreFolderName) return
     void runAction(props.onRestoreFolderName, () => {
@@ -189,7 +207,7 @@ export function ProjectEditorModal(props: ProjectEditorModalProps) {
       <fieldset disabled={busy} className="m-0 min-w-0 border-0 p-0">
         <div className="flex flex-col gap-5">
           {displayedError && (
-            <p role="alert" className="rounded-[var(--radius-md)] border border-[var(--color-error)] bg-[var(--color-error-container)] px-3 py-2 text-sm text-[var(--color-on-error-container)]">
+            <p role="alert" className="rounded-[var(--radius-md)] bg-[var(--color-error-container)] px-3 py-2 text-[13px] text-[var(--color-on-error-container)]">
               {displayedError}
             </p>
           )}
@@ -216,11 +234,25 @@ export function ProjectEditorModal(props: ProjectEditorModalProps) {
               aria-describedby={showValidation && sourceFolderError ? 'project-editor-source-folder-error' : undefined}
               className="flex flex-col gap-1.5"
             >
-              <span id="project-editor-source-folder" className="text-sm font-medium text-[var(--color-text-primary)]">
+              <span id="project-editor-source-folder" className="text-[13px] font-medium text-[var(--color-text-primary)]">
                 {t('sidebar.projectEditor.sourceFolder')}
                 <span className="ml-0.5 text-[var(--color-error)]">*</span>
               </span>
-              <DirectoryPicker value={sourceFolder} onChange={props.onSourceFolderChange} variant="workbar" />
+              {useNativeFolderDialog ? (
+                <Button
+                  variant="secondary"
+                  onClick={handleChooseSourceFolder}
+                  disabled={busy}
+                  title={sourceFolder || undefined}
+                  aria-label={t('dirPicker.chooseProjectFolder')}
+                  className="min-w-0 self-start max-w-full"
+                >
+                  <FolderOpen size={14} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />
+                  <span className="truncate">{sourceFolder || t('dirPicker.chooseProjectFolder')}</span>
+                </Button>
+              ) : (
+                <DirectoryPicker value={sourceFolder} onChange={props.onSourceFolderChange} variant="workbar" />
+              )}
               {showValidation && sourceFolderError && (
                 <p id="project-editor-source-folder-error" role="alert" className="text-xs text-[var(--color-error)]">
                   {sourceFolderError}
@@ -239,11 +271,11 @@ export function ProjectEditorModal(props: ProjectEditorModalProps) {
           )}
 
           {mode === 'edit' && (
-            <div className="flex flex-col gap-3 rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-container-low)] px-4 py-3">
+            <div className="flex flex-col gap-3 rounded-[var(--radius-md)] bg-[var(--color-surface-container)] px-4 py-3">
               {props.onRestoreFolderName && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <p className="text-sm font-medium text-[var(--color-text-primary)]">
+                    <p className="text-[13px] font-medium text-[var(--color-text-primary)]">
                       {t('sidebar.projectEditor.restoreFolderName')}
                     </p>
                     <p className="mt-0.5 text-xs text-[var(--color-text-tertiary)]">

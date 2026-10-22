@@ -1,3 +1,4 @@
+import { readLegacyTranscriptFiles } from './legacyTranscriptBudget.js'
 /**
  * TeamService — 读取 CLI 生成的 Agent Teams 配置
  *
@@ -13,7 +14,14 @@ import * as path from 'path'
 import * as os from 'os'
 import * as crypto from 'node:crypto'
 import { ApiError } from '../middleware/errorHandler.js'
-import { writeToMailbox } from '../../utils/teammateMailbox.js'
+import { readTeamTranscriptProjection } from './teamTranscriptProjection.js'
+import { readMemberFailure } from '../../utils/swarm/turnFailure.js'
+import { unescapeXmlAttr } from '../../utils/xml.js'
+import {
+  MAILBOX_HISTORY_SUFFIX,
+  readMailboxHistoryAtPath,
+  writeToMailbox,
+} from '../../utils/teammateMailbox.js'
 import {
   sessionService,
   type MessageEntry as SessionMessageEntry,
@@ -43,13 +51,21 @@ import { PRODUCT_DATA_DIR_NAME } from '../../constants/orionProduct.js'
  * task started and can then finish its turn, and an umbrella task stays open
  * across every turn underneath it.
  */
-export type TeamMemberActivity = 'active' | 'idle' | 'exited' | 'unknown'
+/**
+ * `stopped`: a process-backed member whose process is not running (the user's
+ * Stop, a crash, a closed lead). It keeps its conversation and a message
+ * restarts it, unlike `exited`, which means it left the team.
+ */
+export type TeamMemberActivity = 'active' | 'idle' | 'exited' | 'stopped' | 'unknown'
 
 export type TeamMember = {
   agentId: string
   name: string
   agentType?: string
   model?: string
+  providerId?: string | null
+  providerName?: string
+  effortLevel?: string
   color?: string
   backendType?: string
   status: 'running' | 'completed' | 'idle' | 'failed'
@@ -58,6 +74,10 @@ export type TeamMember = {
    * readers fall back to `status` rather than assuming a member went quiet.
    */
   activity?: TeamMemberActivity
+  /** Why the last turn failed, when no automatic retry is pending. */
+  lastError?: string
+  /** An automatic continuation is scheduled after a transient provider failure. */
+  autoRetry?: { attempt: number; max: number; nextAt: number }
   joinedAt: number
   cwd: string
   sessionId?: string
@@ -268,7 +288,15 @@ function carryForwardArchivedMembers(
     const identity = memberArchiveIdentity(historicalMember)
     historicalIdentities.add(identity)
     const currentMember = currentByIdentity.get(identity)
-    if (currentMember) return { ...historicalMember, ...currentMember }
+    if (currentMember) {
+      return {
+        ...historicalMember,
+        ...currentMember,
+        ...(currentMember.model === undefined && historicalMember.model !== undefined
+          ? { model: historicalMember.model }
+          : {}),
+      }
+    }
     return {
       ...historicalMember,
       status: historicalMember.status === 'failed'
@@ -1134,13 +1162,13 @@ export function projectTeamWorkbenchesFromTranscript(
         if (!body) continue
         team.messages.push({
           id: `${message.id}:teammate:${team.messages.length}`,
-          from: match[1]!,
+          from: unescapeXmlAttr(match[1]!),
           to: 'team-lead',
           recipients: ['team-lead'],
           kind: 'direct',
           text: body,
           timestamp,
-          ...(match[2] ? { color: match[2] } : {}),
+          ...(match[2] ? { color: unescapeXmlAttr(match[2]) } : {}),
         })
         team.updatedAt = timestamp
       }
@@ -1397,6 +1425,9 @@ type TeamFileRaw = {
     name: string
     agentType?: string
     model?: string
+    providerId?: string | null
+    providerName?: string
+    effortLevel?: string
     prompt?: string
     color?: string
     joinedAt: number
@@ -1406,6 +1437,9 @@ type TeamFileRaw = {
     sessionId?: string
     backendType?: string
     isActive?: boolean
+    terminated?: boolean
+    lastError?: string
+    autoRetry?: { attempt: number; max: number; nextAt: number }
     mode?: string
   }>
 }
@@ -1414,7 +1448,7 @@ type TeamFileRaw = {
 
 export class TeamService {
   private readonly sessionLocator: Pick<typeof sessionService, 'findSessionFile'>
-  private readonly sessionReader: Pick<typeof sessionService, 'getSessionMessages'>
+  private readonly sessionReader: Pick<typeof sessionService, 'getSessionMessages'> | undefined
   private readonly localIndexGateway: LocalIndexGateway
   private readonly targetedEntryReader: typeof readSessionEntriesByLocator
   private readonly archiveWriteLocks = new Map<string, Promise<unknown>>()
@@ -1426,9 +1460,24 @@ export class TeamService {
     targetedEntryReader?: typeof readSessionEntriesByLocator
   } = {}) {
     this.sessionLocator = options.sessionLocator ?? sessionService
-    this.sessionReader = options.sessionReader ?? sessionService
+    this.sessionReader = options.sessionReader
     this.localIndexGateway = options.localIndexGateway ?? localIndexCoordinator
     this.targetedEntryReader = options.targetedEntryReader ?? readSessionEntriesByLocator
+  }
+
+  private async readTeamHistory(sessionId: string): Promise<SessionMessageEntry[]> {
+    // Injected fixture readers keep the migration/replay seam. Production never
+    // routes periodic workbench polling through the canonical full transcript.
+    if (this.sessionReader) return this.sessionReader.getSessionMessages(sessionId)
+    const found = await this.sessionLocator.findSessionFile(sessionId)
+    if (!found) return []
+    const projection = await readTeamTranscriptProjection(found.filePath).catch(() => {
+      throw new ApiError(503, 'Team history is changing; retry shortly', 'TEAM_HISTORY_INCOMPLETE')
+    })
+    if (!projection.complete) {
+      throw new ApiError(503, 'Team history projection is incomplete; existing workbench state was preserved', 'TEAM_HISTORY_INCOMPLETE')
+    }
+    return projection.messages
   }
 
   private getConfigDir(): string {
@@ -1495,19 +1544,26 @@ export class TeamService {
       ? await this.discoverSubagentLastWrites(config.leadSessionId)
       : new Map<string, number>()
 
-    const members: TeamMember[] = config.members.map((m) => ({
-      agentId: m.agentId,
-      name: m.name,
-      agentType: m.agentType,
-      model: m.model,
-      color: m.color,
-      backendType: m.backendType,
-      status: this.deriveStatus(m.isActive),
-      activity: this.deriveActivity(m.isActive, lastWrites.get(m.name), now),
-      joinedAt: m.joinedAt,
-      cwd: m.cwd,
-      sessionId: m.sessionId,
-    }))
+    const members: TeamMember[] = config.members.map((m) => {
+      const failure = readMemberFailure(m as unknown as Record<string, unknown>)
+      return {
+        agentId: m.agentId,
+        name: m.name,
+        agentType: m.agentType,
+        ...(m.model ? { model: m.model } : {}),
+        ...(m.providerId !== undefined ? { providerId: m.providerId } : {}),
+        ...(m.providerName !== undefined ? { providerName: m.providerName } : {}),
+        ...(m.effortLevel !== undefined ? { effortLevel: m.effortLevel } : {}),
+        color: m.color,
+        backendType: m.backendType,
+        status: failure.lastError && !failure.autoRetry ? 'failed' : this.deriveStatus(m.isActive),
+        activity: m.terminated === true ? 'stopped' : this.deriveActivity(m.isActive, lastWrites.get(m.name), now),
+        ...failure,
+        joinedAt: m.joinedAt,
+        cwd: m.cwd,
+        sessionId: m.sessionId,
+      }
+    })
 
     // Discover members from inboxes/ that aren't in config.json (race condition fix)
     const inboxNames = await this.discoverInboxMembers(name)
@@ -1761,7 +1817,7 @@ export class TeamService {
       )
     }
 
-    await writeToMailbox(
+    const delivered = await writeToMailbox(
       recipientName,
       {
         from: 'user',
@@ -1770,6 +1826,14 @@ export class TeamService {
       },
       teamName,
     )
+    if (!delivered) {
+      // The composer keeps the draft only if the request fails.
+      throw new ApiError(
+        503,
+        `Could not deliver the message to ${recipientName}. Try again.`,
+        'MAILBOX_UNAVAILABLE',
+      )
+    }
   }
 
   // ── Get Agent Teams workbench snapshot ──────────────────────────────────────
@@ -1890,8 +1954,9 @@ export class TeamService {
 
     let messages: SessionMessageEntry[]
     try {
-      messages = await this.sessionReader.getSessionMessages(sessionId)
-    } catch {
+      messages = await this.readTeamHistory(sessionId)
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'TEAM_HISTORY_INCOMPLETE') throw error
       return null
     }
     const projected = projectTeamWorkbenchesFromTranscript(sessionId, messages)
@@ -1997,7 +2062,7 @@ export class TeamService {
     let messages: SessionMessageEntry[] | undefined
     let lifecycle: TaskListLifecycleState | undefined
     try {
-      messages = await this.sessionReader.getSessionMessages(sessionId)
+      messages = await this.readTeamHistory(sessionId)
     } catch {
       // The archive tombstone must still be written when a legacy or partially
       // persisted lead transcript cannot be read.
@@ -2363,9 +2428,17 @@ export class TeamService {
     teamName: string,
   ): Promise<TeamWorkbenchMessage[]> {
     const inboxDir = path.join(this.getTeamsDir(), teamName, 'inboxes')
-    let files: string[]
+    // Read entries leave {recipient}.json for {recipient}.history.jsonl, so a
+    // recipient is known from either file.
+    const recipients = new Set<string>()
     try {
-      files = (await fs.readdir(inboxDir)).filter((file) => file.endsWith('.json'))
+      for (const file of await fs.readdir(inboxDir)) {
+        if (file.endsWith(MAILBOX_HISTORY_SUFFIX)) {
+          recipients.add(file.slice(0, -MAILBOX_HISTORY_SUFFIX.length))
+        } else if (file.endsWith('.json')) {
+          recipients.add(file.slice(0, -'.json'.length))
+        }
+      }
     } catch {
       return []
     }
@@ -2389,13 +2462,15 @@ export class TeamService {
 
     const grouped = new Map<string, MessageAccumulator>()
     const occurrenceByRecipientAndContent = new Map<string, number>()
-    for (const file of files.sort()) {
-      const recipient = file.replace(/\.json$/, '')
+    for (const recipient of [...recipients].sort()) {
       try {
-        const parsed = JSON.parse(await fs.readFile(path.join(inboxDir, file), 'utf8'))
-        if (!Array.isArray(parsed)) continue
+        // Archived history plus the live inbox: delivered messages stay in
+        // the feed after the CLI prunes them from the live file.
+        const entries: InboxMessage[] = await readMailboxHistoryAtPath(
+          path.join(inboxDir, `${recipient}.json`),
+        )
 
-        for (const raw of parsed as InboxMessage[]) {
+        for (const raw of entries) {
           if (
             typeof raw?.from !== 'string' ||
             typeof raw.text !== 'string' ||
@@ -2435,8 +2510,8 @@ export class TeamService {
           }
         }
       } catch {
-        // A mailbox can be between its truncate and rename while the CLI is
-        // writing it. The watcher will invalidate the snapshot again.
+        // The CLI may be replacing a mailbox file; the watcher will
+        // invalidate the snapshot again.
       }
     }
 
@@ -3102,8 +3177,8 @@ export class TeamService {
     options: TeamTranscriptPageOptions,
     projection: TranscriptFragmentProjection = {},
   ): Promise<TeamTranscriptPage> {
-    const bytes = await fs.readFile(filePath)
-    const stat = await fs.stat(filePath)
+    const source = (await readLegacyTranscriptFiles([filePath]))[0]!
+    const { bytes, stat } = source
     return this.parseTranscriptBufferPage(
       bytes,
       options,
@@ -3117,12 +3192,11 @@ export class TeamService {
     sources: Array<{ filePath: string; ownerAgentId?: string }>,
     options: TeamTranscriptPageOptions,
   ): Promise<TeamTranscriptPage> {
-    const allFragments = await Promise.all(sources.map(async source => {
-      const [bytes, stat] = await Promise.all([
-        fs.readFile(source.filePath),
-        fs.stat(source.filePath),
-      ])
-      return { ...source, bytes, ctimeMs: stat.ctimeMs }
+    const boundedFiles = await readLegacyTranscriptFiles(sources.map(source => source.filePath))
+    const allFragments = sources.map((source, index) => ({
+      ...source,
+      bytes: boundedFiles[index]!.bytes,
+      ctimeMs: boundedFiles[index]!.stat.ctimeMs,
     }))
     const fragments = dropSupersededTranscriptFragments(allFragments)
     const ownerAgentIdByOrdinal: Array<string | undefined> = []

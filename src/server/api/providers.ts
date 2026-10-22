@@ -4,15 +4,18 @@
  * GET    /api/providers                  — list all saved providers + activeId
  * GET    /api/providers/presets           — list available presets
  * GET    /api/providers/auth-status       — check whether any usable auth exists
- * GET    /api/providers/settings          — read orion managed settings.json
+ *                                           (?providerId=<id>: only that provider's own auth)
+ * GET    /api/providers/settings          — read cc-haha managed settings.json
  * GET    /api/providers/cc-switch/scan    — scan a local cc-switch install
  * POST   /api/providers                  — add a provider
  * POST   /api/providers/cc-switch/import  — import scanned cc-switch providers
  * POST   /api/providers/models            — list upstream models for a config
- * PUT    /api/providers/settings          — update orion managed settings.json
+ * PUT    /api/providers/settings          — update cc-haha managed settings.json
  * PUT    /api/providers/:id              — update a provider
  * DELETE /api/providers/:id              — delete a provider
  * POST   /api/providers/:id/activate     — activate a saved provider
+ * GET    /api/providers/:id/models       — read built-in OAuth model mapping
+ * PUT    /api/providers/:id/models       — update built-in OAuth model mapping
  * POST   /api/providers/official         — activate official (clear env)
  * POST   /api/providers/:id/test         — test a saved provider
  * POST   /api/providers/test             — test unsaved config
@@ -23,6 +26,8 @@ import { ProviderService } from '../services/providerService.js'
 import { PROVIDER_PRESETS } from '../config/providerPresets.js'
 import {
   CreateProviderSchema,
+  DEEPSEEK_ACCOUNT_PROVIDER_ID,
+  ModelMappingSchema,
   UpdateProviderSchema,
   TestProviderSchema,
   ReorderProvidersSchema,
@@ -52,9 +57,15 @@ const FetchProviderModelsSchema = z.object({
   // client sends it.
 })
 
+const OfficialProviderModelsUpdateSchema = z.object({
+  models: ModelMappingSchema.extend({
+    main: z.string().trim().min(1),
+  }),
+})
+
 export async function handleProvidersApi(
   req: Request,
-  _url: URL,
+  url: URL,
   segments: string[],
 ): Promise<Response> {
   try {
@@ -91,9 +102,9 @@ export async function handleProvidersApi(
       return Response.json({ presets: PROVIDER_PRESETS })
     }
 
-    // GET /api/providers/auth-status
+    // GET /api/providers/auth-status[?providerId=<id>]
     if (id === 'auth-status' && req.method === 'GET') {
-      const status = await providerService.checkAuthStatus()
+      const status = await providerService.checkAuthStatus(readAuthStatusProviderId(url))
       return Response.json(status)
     }
 
@@ -126,7 +137,11 @@ export async function handleProvidersApi(
     if (!id) {
       if (req.method === 'GET') {
         const { providers, activeId } = await providerService.listProviders()
-        return Response.json({ providers, activeId })
+        // The built-in DeepSeek account is not a saved provider, but the model
+        // picker shows its alias rows like one, from the mapping the user saved.
+        const deepSeekAccountModels =
+          await providerService.getOfficialProviderModels(DEEPSEEK_ACCOUNT_PROVIDER_ID)
+        return Response.json({ providers, activeId, deepSeekAccountModels })
       }
       if (req.method === 'POST') {
         return await handleCreate(req)
@@ -139,6 +154,23 @@ export async function handleProvidersApi(
       if (req.method !== 'POST') throw methodNotAllowed(req.method)
       await providerService.activateProvider(id)
       return Response.json({ ok: true })
+    }
+
+    // /api/providers/:id/models — built-in OAuth provider model aliases
+    if (action === 'models') {
+      if (req.method === 'GET') {
+        const models = await providerService.getOfficialProviderModels(id)
+        return Response.json({ models })
+      }
+      if (req.method === 'PUT') {
+        const parsed = OfficialProviderModelsUpdateSchema.safeParse(await parseJsonBody(req))
+        if (!parsed.success) {
+          throw ApiError.badRequest(parsed.error.issues.map((issue) => issue.message).join('; '))
+        }
+        const models = await providerService.updateOfficialProviderModels(id, parsed.data.models)
+        return Response.json({ models })
+      }
+      throw methodNotAllowed(req.method)
     }
 
     // /api/providers/:id/test
@@ -305,6 +337,17 @@ async function handleTestUnsaved(req: Request): Promise<Response> {
     if (err instanceof z.ZodError) throw ApiError.badRequest(err.issues.map((i) => i.message).join('; '))
     throw err
   }
+}
+
+/**
+ * `providerId` scopes the auth check to one provider: a saved provider id or a
+ * built-in id (`claude-official`, `openai-official`, ...). Absent or blank keeps
+ * the global-default check. The value is only compared with known ids; it is
+ * never used as a path, logged, or echoed back.
+ */
+function readAuthStatusProviderId(url: URL): string | undefined {
+  const providerId = url.searchParams.get('providerId')?.trim()
+  return providerId ? providerId : undefined
 }
 
 async function parseJsonBody(req: Request): Promise<Record<string, unknown>> {

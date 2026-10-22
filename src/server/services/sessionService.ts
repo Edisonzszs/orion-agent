@@ -1,3 +1,9 @@
+import { getSideChat, isSideChatId, sideChatSummary } from './sideChatRegistry.js'
+import { splitSessionReferenceContext } from './sessionReferenceContext.js'
+import { parseSessionCollaborationEnvelope } from '../../utils/sessionCollaborationEnvelope.js'
+import { isShutdownTeamPrompt } from '../../utils/swarm/teamShutdownPrompt.js'
+import { readHistoryContexts } from './sessionHistoryContext.js'
+import { recoverBoundedSessionHistory, type SessionHistoryRecovery } from './sessionHistoryRecovery.js'
 /**
  * Session Service — 会话文件的读写操作封装
  *
@@ -5,7 +11,9 @@
  * 确保 Desktop App 与 CLI 的数据完全互通。
  */
 
-import { constants, createReadStream, type Stats } from 'node:fs'
+import { streamSessionMetadata } from './sessionMetadataReader.js'
+import { HISTORY_SEMANTIC_RECORD_BYTES, HISTORY_PAGE_BYTES, displayPreview, readBoundedHistoryPage, streamBoundedHistory, withHistoryReadBudget, type HistoryPageInfo } from './boundedSessionHistory.js'
+import { constants, createReadStream, createWriteStream, type Stats } from 'node:fs'
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
@@ -20,6 +28,7 @@ import {
   MODEL_CONTEXT_WINDOW_DEFAULT,
   getContextWindowForModel,
   getModelMaxOutputTokens,
+  hasKnownContextWindow,
   is1mContextDisabled,
 } from '../../utils/context.js'
 import {
@@ -51,13 +60,11 @@ import { getSettings_DEPRECATED } from '../../utils/settings/settings.js'
 import {
   extractGoalCreationTitle,
   extractTranscriptUserTitle,
-  reduceTranscript,
+  resolveSessionEffortLevel,
 } from './localIndex/transcriptReducer.js'
 import type {
   PersistedWorktreeSession,
   SessionListSummary,
-  TranscriptChunk,
-  TranscriptProjection,
 } from './localIndex/types.js'
 import { localIndexCoordinator } from './localIndex/coordinator.js'
 import { readSessionEntriesByLocator } from './localIndex/sessionEntries.js'
@@ -79,6 +86,7 @@ import {
   type ProjectHistoryOptions,
   type ProjectHistoryPage,
   type ProjectHistoryRow,
+  type ProjectSessionPreviews,
 } from './projectSessionHistory.js'
 
 // ============================================================================
@@ -96,13 +104,16 @@ export type SessionListItem = {
   workDir: string | null
   workDirExists: boolean
   workspaceState: SessionWorkspaceState
+  agentProfile?: 'standard' | 'lean'
   permissionMode?: string
   runtimeProviderId?: string | null
   runtimeModelId?: string
   effortLevel?: string
+  openAIFastMode?: boolean
 }
 
 export type SubagentTranscriptFragment = {
+  historyComplete?: boolean
   agentId: string
   messages: MessageEntry[]
   taskNotifications: SessionTaskNotification[]
@@ -110,6 +121,7 @@ export type SubagentTranscriptFragment = {
 }
 
 export type SubagentTranscript = {
+  historyComplete?: boolean
   messages: MessageEntry[]
   taskNotifications: SessionTaskNotification[]
 }
@@ -183,10 +195,12 @@ export type SessionLaunchInfo = {
   worktreeSession?: PersistedWorktreeSession | null
   transcriptMessageCount: number
   customTitle: string | null
+  agentProfile?: 'standard' | 'lean'
   permissionMode?: string
   runtimeProviderId?: string | null
   runtimeModelId?: string
   effortLevel?: string
+  openAIFastMode?: boolean
 }
 
 type ProviderContextWindowHint = Pick<SessionLaunchInfo, 'runtimeProviderId' | 'runtimeModelId'>
@@ -211,9 +225,13 @@ export type MessageUsage = {
 }
 
 export type MessageEntry = {
+  sessionReferences?: { sessionId: string }[]
+  /** Present when this user-position message was delivered from another session. */
+  collaboration?: { sourceSessionId: string; messageId: string }
   id: string
   type: 'user' | 'assistant' | 'system' | 'tool_use' | 'tool_result'
   content: unknown
+  bodyTruncated?: boolean
   toolUseResult?: unknown
   timestamp: string
   model?: string
@@ -236,6 +254,92 @@ export type MessageEntry = {
 export type SessionMessagesWithEvidence = {
   messages: MessageEntry[]
   transcriptEvidenceComplete: boolean
+}
+
+/**
+ * Callers that render the session timeline want the root transcript only: the
+ * linked subagent tool stream is fetched per Agent card from
+ * `/subagents/by-tool`, and merging it here made one real session 542 MB —
+ * past the 536,870,888-character string limit, where Chromium silently hands
+ * back an empty body and the app shows `Unexpected end of JSON input`.
+ *
+ * Server-side consumers (rewind checkpoints, team task anchors, workspace
+ * change attribution) still need the merged view, which is why the default
+ * stays `true`.
+ */
+export type SessionMessagesOptions = {
+  includeSubagents?: boolean
+  /**
+   * Parse without tool output bodies, for callers that read only tool identity
+   * and outcome, charging what is read and kept to this budget.
+   */
+  omitToolOutputs?: TranscriptReadBudget
+}
+
+/**
+ * One request's allowance for transcript reads. Pass the same budget to every
+ * read the request keeps in memory together (messages and file-history
+ * snapshots); exceeding either limit throws `overBudgetError`.
+ */
+export type TranscriptReadBudget = {
+  /** Bounds parse time and transient garbage, which grow with the source. */
+  maxSourceBytes: number
+  /** Bounds what stays in memory once outputs are dropped. */
+  maxRetainedBytes: number
+  overBudgetError: ApiError
+  signal?: AbortSignal
+  sourceBytes: number
+  retainedBytes: number
+}
+
+export function createTranscriptReadBudget(
+  limits: Pick<TranscriptReadBudget, 'maxSourceBytes' | 'maxRetainedBytes' | 'overBudgetError' | 'signal'>,
+): TranscriptReadBudget {
+  return { ...limits, sourceBytes: 0, retainedBytes: 0 }
+}
+
+function chargeRetained(budget: TranscriptReadBudget, bytes: number): void {
+  budget.retainedBytes += bytes
+  if (budget.retainedBytes > budget.maxRetainedBytes) throw budget.overBudgetError
+}
+
+/** Workspace status keeps one baseline per tracked path. */
+const MAX_FILE_HISTORY_BASELINE_PATHS = 10_000
+
+/**
+ * Agent results keep their text: it carries the id that links the subagent
+ * transcript. Other outputs, structured results and image data are dropped.
+ * Returns whether the entry changed.
+ */
+function omitEntryToolOutputs(entry: RawEntry, agentToolUseIds: Set<string>): boolean {
+  let changed = false
+  if (entry.toolUseResult !== undefined) {
+    delete entry.toolUseResult
+    changed = true
+  }
+  const content = entry.message?.content
+  if (!Array.isArray(content)) return changed
+  entry.message!.content = content.map((block: unknown) => {
+    if (!block || typeof block !== 'object') return block
+    const record = block as Record<string, unknown>
+    if (record.type === 'tool_use' && typeof record.id === 'string' &&
+      (record.name === 'Agent' || record.name === 'Task')) {
+      agentToolUseIds.add(record.id)
+      return block
+    }
+    if (record.type === 'tool_result' && record.content !== undefined && record.content !== '' &&
+      !(typeof record.tool_use_id === 'string' && agentToolUseIds.has(record.tool_use_id))) {
+      changed = true
+      return { ...record, content: '' }
+    }
+    const source = record.type === 'image' ? record.source as Record<string, unknown> | undefined : undefined
+    if (source && typeof source === 'object' && 'data' in source) {
+      changed = true
+      return { ...record, source: { type: source.type, media_type: source.media_type } }
+    }
+    return block
+  })
+  return changed
 }
 
 type SubagentMessagesResult = {
@@ -371,6 +475,7 @@ type RawEntry = {
     timestamp?: string
   }
   customTitle?: string
+  agentProfile?: 'standard' | 'lean'
   permissionMode?: string
   worktreeSession?: PersistedWorktreeSession | null
   title?: string
@@ -418,6 +523,7 @@ function claimUsageRecord(entry: RawEntry, countedKeys: Set<string>): boolean {
   const key = usageRecordKey(identity)
   if (key === null) return true
   if (countedKeys.has(key)) return false
+  if (countedKeys.size >= 50_000 || key.length > 4096) throw new ApiError(413, 'Usage inspection exceeds its record budget', 'HISTORY_INSPECTION_LIMIT')
   countedKeys.add(key)
   return true
 }
@@ -542,6 +648,21 @@ type SessionListSummaryCacheEntry = {
   summary: SessionListSummary
 }
 
+/** Index rows minus the transcripts the index could not project, which are read from disk. */
+type DegradedListPlan = {
+  excludedPaths: ReadonlySet<string>
+  revision: string
+}
+
+/** The index's own list order: modified_at_ms DESC, session_id ASC, transcript_path ASC. */
+function compareIndexedListRows(left: IndexedSessionRow, right: IndexedSessionRow): number {
+  const byTime = Date.parse(right.modifiedAt) - Date.parse(left.modifiedAt)
+  if (byTime) return byTime
+  if (left.id !== right.id) return left.id < right.id ? -1 : 1
+  if (left.transcriptPath !== right.transcriptPath) return left.transcriptPath < right.transcriptPath ? -1 : 1
+  return 0
+}
+
 const DEFAULT_SESSION_LIST_CACHE_MAX_ENTRIES = 16
 const DEFAULT_SESSION_LIST_SUMMARY_CACHE_MAX_ENTRIES = 20_000
 
@@ -595,13 +716,19 @@ function providerModelLooksRelated(
   ))
 }
 
-function safeJsonLength(value: unknown): number {
-  if (value === undefined) return 0
+type FileIdentity = { dev: bigint, ino: bigint }
+
+async function statFileIdentity(filePath: string): Promise<FileIdentity | null> {
   try {
-    return JSON.stringify(value)?.length ?? 0
+    const stat = await fs.stat(filePath, { bigint: true })
+    return { dev: stat.dev, ino: stat.ino }
   } catch {
-    return 0
+    return null
   }
+}
+
+function isSameFileIdentity(left: FileIdentity, right: FileIdentity | null): boolean {
+  return right !== null && left.dev === right.dev && left.ino === right.ino
 }
 
 // ============================================================================
@@ -637,6 +764,9 @@ export function hasMalformedFileHistoryBefore(snapshot: FileHistorySnapshot): bo
 }
 
 export class SessionService {
+  private readonly uiFileHistoryReads = new Map<string, Promise<RawEntry[]>>()
+  private readonly inspectionSnapshots = new Map<string, Promise<SessionInspectionTranscriptSnapshot | null>>()
+
   private providerService = new ProviderService()
   // Keep launch state available when retention disables or removes transcripts.
   // Scope keys by config directory so test/embedded server instances cannot mix state.
@@ -667,6 +797,16 @@ export class SessionService {
       !this.privateTitles.get(this.memorySessionKey(sessionId))?.has(title)
   }
 
+  private readonly subagentLookupCache = new Map<string, { version: string; transcript: SubagentTranscript }>()
+  private readonly historyRecoveryCache = new Map<string, SessionHistoryRecovery>()
+  private readonly metadataProjectionCache = new Map<string, { signature: string; summary: SessionListSummary; launchInfo: SessionLaunchInfo; customTitle: string | null }>()
+  private readonly metadataProjectionRequests = new Map<string, Promise<{ summary: SessionListSummary; launchInfo: SessionLaunchInfo; customTitle: string | null }>>()
+
+  private readonly sessionHistoryRequests = new Map<string, Promise<{
+    messages: MessageEntry[]
+    taskNotifications: SessionTaskNotification[]
+  }>>()
+
   private readonly pendingTaskNotificationWrites = new Map<
     string,
     Set<{
@@ -677,6 +817,11 @@ export class SessionService {
     }>
   >()
   private readonly taskNotificationMutationEpochs = new Map<string, number>()
+
+  async drainForMigration(): Promise<void> {
+    const writes = [...this.pendingTaskNotificationWrites.values()].flatMap(entries => [...entries].map(entry => entry.promise))
+    await Promise.all(writes)
+  }
   private readonly clearingTaskNotificationSessions = new Set<string>()
 
   private readonly localIndexGateway: LocalIndexGateway
@@ -791,6 +936,14 @@ export class SessionService {
     this.observedSharedMutationEpoch = sharedState.epoch
   }
 
+  private syncIndexedSessionTitle(sessionId: string, title: string): void {
+    // Title entries are tiny, authoritative mutations. Patch an existing index
+    // row immediately so a cold restart cannot briefly serve the older title
+    // while the transcript watcher is still queued. The watcher still performs
+    // the full source projection (fingerprint, locators, and metadata) later.
+    this.localIndexGateway.updateSessionTitle?.(sessionId, title)
+  }
+
   private prepareSessionListCaches(scope: string): void {
     if (this.activeSessionListCacheScope !== scope) {
       this.sessionListCache.clear()
@@ -877,23 +1030,7 @@ export class SessionService {
       return null
     }
 
-    const sharedState = getSharedSessionMutationState(this.localIndexGateway)
-    if (sharedState.bypass !== null) {
-      if (
-        status.state !== 'ready' ||
-        status.lastUpdatedAt === sharedState.bypass.completionMarker
-      ) {
-        return null
-      }
-      if (sharedState.bypass.requiresAdditionalCompletion) {
-        sharedState.bypass = {
-          completionMarker: status.lastUpdatedAt,
-          requiresAdditionalCompletion: false,
-        }
-        return null
-      }
-      sharedState.bypass = null
-    }
+    if (!this.passesMutationBypass(status, status.state === 'ready')) return null
 
     if (status.state === 'off' || status.state === 'degraded') return null
     try {
@@ -905,6 +1042,93 @@ export class SessionService {
       return null
     }
     return mode
+  }
+
+  /**
+   * After an app mutation, index reads wait until the index completes a
+   * reconciliation that started after it. `servable` says whether the current
+   * snapshot could be served at all once that has happened.
+   */
+  private passesMutationBypass(status: LocalIndexStatus, servable: boolean): boolean {
+    const sharedState = getSharedSessionMutationState(this.localIndexGateway)
+    if (sharedState.bypass === null) return true
+    if (!servable || status.lastUpdatedAt === sharedState.bypass.completionMarker) {
+      return false
+    }
+    if (sharedState.bypass.requiresAdditionalCompletion) {
+      sharedState.bypass = {
+        completionMarker: status.lastUpdatedAt,
+        requiresAdditionalCompletion: false,
+      }
+      return false
+    }
+    sharedState.bypass = null
+    return true
+  }
+
+  /**
+   * A degraded index whose failures all belong to individual transcripts is
+   * still a complete snapshot of every other transcript. Session lists keep
+   * serving it and read only those transcripts from disk, instead of scanning
+   * every JSONL because a handful could not be projected. Only called once
+   * `getUsableIndexMode()` has declined the index.
+   */
+  private getDegradedListPlan(): DegradedListPlan | null {
+    const gateway = this.localIndexGateway
+    if (!gateway.getSourceScopedFailurePaths) return null
+    try {
+      if (gateway.getMode() !== 'on' || this.now() < this.indexFailureCooldownUntil) return null
+      const status = gateway.getPublicStatus()
+      if (status.state !== 'degraded') return null
+      const failedPaths = gateway.getSourceScopedFailurePaths()
+      if (!failedPaths) return null
+      if (!this.passesMutationBypass(status, true)) return null
+      const excludedPaths = new Set(failedPaths.map(filePath => path.resolve(filePath)))
+      return {
+        excludedPaths,
+        revision: JSON.stringify([status.lastUpdatedAt, [...excludedPaths].sort()]),
+      }
+    } catch {
+      this.markIndexReadFailure()
+      return null
+    }
+  }
+
+  /** Whether a degraded-list read may still trust the rows it has collected. */
+  private degradedListRemainsServable(): boolean {
+    try {
+      const status = this.localIndexGateway.getPublicStatus()
+      if (status.state === 'off') return false
+      if (status.state !== 'degraded') return true
+      return this.localIndexGateway.getSourceScopedFailurePaths?.() != null
+    } catch {
+      return false
+    }
+  }
+
+  /** Rows for excluded root transcripts, summarized from disk like the file-mode list. */
+  private async readExcludedTranscriptRows(
+    plan: DegradedListPlan,
+    scope: string,
+    projectDir?: string,
+  ): Promise<IndexedSessionRow[]> {
+    const projectsDir = path.resolve(this.getProjectsDir())
+    const projectsRoot = await fs.realpath(projectsDir)
+    const rows: IndexedSessionRow[] = []
+    for (const filePath of plan.excludedPaths) {
+      const physicalProjectDir = path.basename(path.dirname(filePath))
+      if (path.dirname(path.dirname(filePath)) !== projectsDir) continue
+      if (projectDir !== undefined && physicalProjectDir !== projectDir) continue
+      const sessionId = path.basename(filePath, '.jsonl')
+      try {
+        const stat = await this.validateIndexedTranscriptPath(filePath, physicalProjectDir, sessionId, projectsRoot)
+        const summary = await this.getCachedSessionListSummary(filePath, physicalProjectDir, stat, scope)
+        if (!summary.isTeamWorker) {
+          rows.push({ ...summary, id: sessionId, projectPath: physicalProjectDir, transcriptPath: filePath })
+        }
+      } catch { /* Deleted or unreadable, like the file-mode list. */ }
+    }
+    return rows
   }
 
   private indexStatusRemainsUsable(): boolean {
@@ -946,6 +1170,7 @@ export class SessionService {
       runtimeProviderId?: string | null
       runtimeModelId?: string
       effortLevel?: string
+      openAIFastMode?: boolean
     },
   ): boolean {
     if (!launchInfo) return false
@@ -974,11 +1199,10 @@ export class SessionService {
     if (metadata.runtimeModelId && launchInfo.runtimeModelId !== metadata.runtimeModelId) {
       return false
     }
-    if (
-      metadata.effortLevel &&
-      VALID_SESSION_EFFORT_LEVELS.has(metadata.effortLevel) &&
-      launchInfo.effortLevel !== metadata.effortLevel
-    ) {
+    if (launchInfo.effortLevel !== resolveSessionEffortLevel(metadata, launchInfo.effortLevel)) {
+      return false
+    }
+    if (typeof metadata.openAIFastMode === 'boolean' && launchInfo.openAIFastMode !== metadata.openAIFastMode) {
       return false
     }
     return true
@@ -1047,33 +1271,62 @@ export class SessionService {
   // JSONL parsing
   // --------------------------------------------------------------------------
 
-  private async readJsonlFileWithDiagnostics(filePath: string): Promise<{
+  private async readJsonlFileWithDiagnostics(
+    filePath: string,
+    options: {
+      /** Drops tool outputs and charges the source and what is kept. */
+      omission?: TranscriptReadBudget
+      /** Lines failing this can never hold a wanted entry and are not parsed. */
+      mayContainEntry?: (line: string) => boolean
+    } = {},
+  ): Promise<{
     entries: RawEntry[]
     exists: boolean
     parseComplete: boolean
   }> {
-    let content: string
+    const entries: RawEntry[] = []
+    const agentToolUseIds = new Set<string>()
+    const { omission, mayContainEntry } = options
+    let parseComplete = true
+    if (omission) {
+      const size = await fs.stat(filePath).then((stat) => stat.size, () => 0)
+      omission.sourceBytes += size
+      if (omission.sourceBytes > omission.maxSourceBytes) throw omission.overBudgetError
+    }
+    const stream = createReadStream(filePath, { encoding: 'utf8' })
+    const lines = createInterface({ input: stream, crlfDelay: Infinity })
     try {
-      content = await fs.readFile(filePath, 'utf-8')
+      for await (const line of lines) {
+        omission?.signal?.throwIfAborted()
+        const trimmed = line.trim()
+        if (!trimmed) continue
+        if (mayContainEntry && !mayContainEntry(trimmed)) continue
+        let entry: RawEntry
+        try {
+          entry = JSON.parse(trimmed) as RawEntry
+        } catch {
+          parseComplete = false
+          continue
+        }
+        if (omission) {
+          // Snapshots are read (and charged) on their own and never become messages.
+          if (entry.type === 'file-history-snapshot') continue
+          chargeRetained(omission, omitEntryToolOutputs(entry, agentToolUseIds)
+            ? JSON.stringify(entry).length
+            : trimmed.length)
+        }
+        entries.push(entry)
+      }
+      return { entries, exists: true, parseComplete }
     } catch (err: unknown) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
         return { entries: [], exists: false, parseComplete: false }
       }
       throw err
+    } finally {
+      lines.close()
+      stream.destroy()
     }
-
-    const entries: RawEntry[] = []
-    let parseComplete = true
-    for (const line of content.split('\n')) {
-      const trimmed = line.trim()
-      if (!trimmed) continue
-      try {
-        entries.push(JSON.parse(trimmed) as RawEntry)
-      } catch {
-        parseComplete = false
-      }
-    }
-    return { entries, exists: true, parseComplete }
   }
 
   private async readJsonlFile(filePath: string): Promise<RawEntry[]> {
@@ -1093,24 +1346,22 @@ export class SessionService {
 
     const mutationEpoch = getSharedSessionMutationState(this.localIndexGateway).epoch
     try {
+      // A missing page (source not indexed yet) or an unverifiable/over-budget
+      // read concerns this transcript only: fall back to reading it, without
+      // cooling down index reads for every other session. Read failures are
+      // reported by the gateway itself and still reach the catch below.
       const page = this.localIndexGateway.getSessionEntryLocators(
         found.filePath,
         entryTypes,
       )
-      if (!page) {
-        this.markIndexReadFailure()
-        return null
-      }
+      if (!page) return null
       const result = await this.targetedEntryReader({
         transcriptPath: found.filePath,
         projectsRoot: this.getProjectsDir(),
         expectedProjectDir: found.projectDir,
         page,
       })
-      if (!result) {
-        this.markIndexReadFailure()
-        return null
-      }
+      if (!result) return null
       if (
         mutationEpoch !== getSharedSessionMutationState(this.localIndexGateway).epoch ||
         !this.indexStatusRemainsUsable()
@@ -1184,120 +1435,133 @@ export class SessionService {
     filePath: string,
     onEntry: (entry: RawEntry) => void,
   ): Promise<void> {
-    const stream = createReadStream(filePath, { encoding: 'utf8' })
-    const lines = createInterface({
-      input: stream,
-      crlfDelay: Infinity,
-    })
-
-    try {
-      for await (const line of lines) {
-        const trimmed = line.trim()
-        if (!trimmed) continue
-        try {
-          onEntry(JSON.parse(trimmed) as RawEntry)
-        } catch {
-          // skip malformed lines
-        }
-      }
-    } catch (err: unknown) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        throw err
-      }
-    } finally {
-      lines.close()
-      stream.destroy()
-    }
+    await withHistoryReadBudget(undefined, async () => {
+      // Inspection reduces original records, just like metadata/replay. A display
+      // preview limit must not reject normal image or large tool-result records.
+      const result = await streamBoundedHistory(filePath, entry => onEntry(entry as RawEntry), undefined, {
+        maxRecordBytes: HISTORY_SEMANTIC_RECORD_BYTES,
+      })
+      // Preserve the JSONL reader's tolerance for malformed lines and live partial
+      // tails, but never report authoritative totals after dropping oversized data.
+      if (result.oversizedRecords > 0) throw new ApiError(413, 'Transcript inspection contains records above the semantic read limit', 'HISTORY_INSPECTION_LIMIT')
+    }, 'recovery')
   }
 
   private async scanSessionListSummary(
     filePath: string,
     projectDir: string,
-    stat: { birthtime: Date; mtime: Date },
+    _stat: { birthtime: Date; mtime: Date },
   ): Promise<SessionListSummary> {
-    let projection: TranscriptProjection = {
-      summary: {
-        title: 'Untitled Session',
-        createdAt: stat.birthtime.toISOString(),
-        modifiedAt: stat.mtime.toISOString(),
-        messageCount: 0,
-        workDir: this.desanitizePath(projectDir),
-      },
-      indexedBytes: 0,
-      pendingTailBytes: 0,
-      malformedLineCount: 0,
+    return (await this.getMetadataProjection(filePath, projectDir)).summary
+  }
+
+  private async getMetadataProjection(filePath: string, projectDir: string): Promise<{
+    summary: SessionListSummary
+    launchInfo: SessionLaunchInfo
+    customTitle: string | null
+  }> {
+    const stat = await fs.stat(filePath, { bigint: true })
+    const signature = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`
+    const key = `${this.getConfigDir()}\0${filePath}`
+    const cached = this.metadataProjectionCache.get(key)
+    if (cached?.signature === signature) {
+      this.metadataProjectionCache.delete(key)
+      this.metadataProjectionCache.set(key, cached)
+      return cached
     }
-    const stream = createReadStream(filePath)
-    let lineSegments: Buffer[] = []
-    let lineSegmentsLength = 0
-    let lineByteStart = 0
-    let bytesRead = 0
-    let chunks: TranscriptChunk[] = []
-
-    const flushChunks = () => {
-      if (chunks.length === 0) return
-      projection = reduceTranscript(chunks, projection)
-      chunks = []
-    }
-
-    try {
-      for await (const data of stream) {
-        const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data)
-        const bufferStart = bytesRead
-        bytesRead += buffer.length
-        let segmentStart = 0
-
-        while (segmentStart < buffer.length) {
-          const newlineIndex = buffer.indexOf(0x0a, segmentStart)
-          if (newlineIndex === -1) {
-            if (lineSegments.length === 0) {
-              lineByteStart = bufferStart + segmentStart
-            }
-            const segment = buffer.subarray(segmentStart)
-            lineSegments.push(segment)
-            lineSegmentsLength += segment.length
-            break
-          }
-
-          const finalSegment = buffer.subarray(segmentStart, newlineIndex + 1)
-          let line: Buffer
-          if (lineSegments.length === 0) {
-            line = finalSegment
-          } else {
-            lineSegments.push(finalSegment)
-            lineSegmentsLength += finalSegment.length
-            line = Buffer.concat(lineSegments, lineSegmentsLength)
-          }
-          chunks.push({
-            text: line.toString('utf8'),
-            byteStart: lineByteStart,
-            completeLine: true,
-          })
-          if (chunks.length >= 256) flushChunks()
-
-          lineSegments = []
-          lineSegmentsLength = 0
-          segmentStart = newlineIndex + 1
-          lineByteStart = bufferStart + segmentStart
+    const requestKey = `${key}\0${signature}`
+    const pending = this.metadataProjectionRequests.get(requestKey)
+    if (pending) return pending
+    const request = withHistoryReadBudget(undefined, async () => {
+      const makeState = () => ({
+        workDir: undefined as string | undefined, cwd: undefined as string | undefined,
+        repository: undefined as PreparedSessionWorkspace['repository'] | undefined,
+        worktreeSession: undefined as PersistedWorktreeSession | null | undefined,
+        agentProfile: 'standard' as 'standard' | 'lean',
+        permissionMode: undefined as string | undefined,
+        runtimeProviderId: undefined as string | null | undefined,
+        runtimeModelId: undefined as string | undefined, effortLevel: undefined as string | undefined,
+        openAIFastMode: undefined as boolean | undefined,
+        customTitle: null as string | null, nonemptyCustomTitle: null as string | null,
+        goalTitle: null as string | null, aiTitle: null as string | null, firstUserTitle: null as string | null,
+        createdAt: null as string | null, modifiedAt: null as string | null,
+        count: 0, launchCount: 0, isTeamWorker: false,
+      })
+      const launch = makeState()
+      const summary = makeState()
+      const apply = (state: ReturnType<typeof makeState>, entry: RawEntry) => {
+        if (!state.createdAt && entry.timestamp) state.createdAt = entry.timestamp
+        if ((entry.type === 'user' || entry.type === 'assistant') && entry.message?.role) {
+          state.count++
+          if (!entry.isMeta) state.modifiedAt = this.latestTimestamp(state.modifiedAt, entry.timestamp)
         }
+        state.launchCount += this.countTranscriptMessages([entry])
+        if (typeof entry.cwd === 'string' && entry.cwd.trim()) state.cwd = normalizeDriveRootPathForPlatform(entry.cwd)
+        const record = entry as Record<string, unknown>
+        if (record.entrypoint === 'claude-desktop-team-worker') state.isTeamWorker = true
+        if (entry.type === 'session-meta') {
+          if (entry.agentProfile === 'standard' || entry.agentProfile === 'lean') state.agentProfile = entry.agentProfile
+          if (typeof record.workDir === 'string') state.workDir = normalizeDriveRootPathForPlatform(record.workDir)
+          state.permissionMode = this.resolvePermissionModeFromEntries([entry]) ?? state.permissionMode
+          if (record.runtimeProviderId === null || typeof record.runtimeProviderId === 'string') state.runtimeProviderId = record.runtimeProviderId as string | null
+          if (typeof record.runtimeModelId === 'string') state.runtimeModelId = record.runtimeModelId
+          state.effortLevel = resolveSessionEffortLevel(record, state.effortLevel)
+          if (typeof record.openAIFastMode === 'boolean') state.openAIFastMode = record.openAIFastMode
+        }
+        state.repository = this.resolveRepositoryFromEntries([entry]) ?? state.repository
+        const worktree = this.resolveWorktreeSessionFromEntries([entry])
+        if (worktree !== undefined) state.worktreeSession = worktree
+        if (entry.type === 'custom-title') {
+          if (typeof entry.customTitle === 'string') state.customTitle = entry.customTitle
+          if (typeof entry.customTitle === 'string' && entry.customTitle.trim()) state.nonemptyCustomTitle = entry.customTitle
+        }
+        state.goalTitle ??= extractGoalCreationTitle(entry)
+        if (entry.type === 'ai-title' && entry.aiTitle) state.aiTitle = cleanSessionTitleSource(String(entry.aiTitle)) || state.aiTitle
+        if (!state.firstUserTitle && entry.type === 'user' && !entry.isMeta && entry.message?.role === 'user') state.firstUserTitle = extractTranscriptUserTitle(entry.message.content)
+        // Metadata has a separate fixed bound even when a file contains only
+        // a handful of maliciously large scalar values or repository fields.
+        if (Buffer.byteLength(JSON.stringify(state)) > 128 * 1024) throw new ApiError(413, 'Session metadata exceeds its resource budget', 'SESSION_METADATA_TOO_LARGE')
       }
-
-      flushChunks()
-      if (lineSegmentsLength > 0) {
-        const pending = lineSegments.length === 1
-          ? lineSegments[0]!
-          : Buffer.concat(lineSegments, lineSegmentsLength)
-        projection = reduceTranscript([{
-          text: pending.toString('utf8'),
-          byteStart: lineByteStart,
-          completeLine: false,
-        }], projection)
+      const scan = await streamSessionMetadata(filePath, (entry, completeLine) => {
+        apply(launch, entry as RawEntry)
+        if (completeLine) apply(summary, entry as RawEntry)
+      })
+      const shared = (state: typeof summary) => ({
+        agentProfile: state.agentProfile,
+        ...(state.permissionMode ? { permissionMode: state.permissionMode } : {}),
+        ...(state.runtimeProviderId !== undefined ? { runtimeProviderId: state.runtimeProviderId } : {}),
+        ...(state.runtimeModelId ? { runtimeModelId: state.runtimeModelId } : {}),
+        ...(state.effortLevel ? { effortLevel: state.effortLevel } : {}),
+        ...(state.openAIFastMode !== undefined ? { openAIFastMode: state.openAIFastMode } : {}),
+        ...(state.repository ? { repository: state.repository } : {}),
+        ...(state.worktreeSession !== undefined ? { worktreeSession: state.worktreeSession } : {}),
+      })
+      const result = {
+        summary: {
+          title: summary.customTitle || summary.goalTitle || summary.aiTitle || summary.firstUserTitle || 'Untitled Session',
+          createdAt: summary.createdAt ?? stat.birthtime.toISOString(),
+          modifiedAt: summary.modifiedAt ?? stat.mtime.toISOString(),
+          messageCount: summary.count,
+          ...(summary.isTeamWorker ? { isTeamWorker: true } : {}),
+          workDir: summary.workDir || summary.cwd || this.desanitizePath(projectDir),
+          ...shared(summary),
+        },
+        launchInfo: {
+          filePath, projectDir,
+          workDir: (launch.workDir !== undefined ? launch.workDir : launch.cwd ?? this.desanitizePath(projectDir)) || process.cwd(),
+          customTitle: launch.customTitle,
+          transcriptMessageCount: launch.launchCount,
+          ...shared(launch),
+        },
+        customTitle: launch.nonemptyCustomTitle,
       }
-    } finally {
-      stream.destroy()
-    }
-
-    return projection.summary
+      this.metadataProjectionCache.delete(key)
+      this.metadataProjectionCache.set(key, { signature: scan.sourceVersion, ...result })
+      while (this.metadataProjectionCache.size > 32) this.metadataProjectionCache.delete(this.metadataProjectionCache.keys().next().value!)
+      return result
+    }, 'metadata')
+    this.metadataProjectionRequests.set(requestKey, request)
+    try { return await request } finally { this.metadataProjectionRequests.delete(requestKey) }
   }
 
   /**
@@ -1323,9 +1587,12 @@ export class SessionService {
         projectPath: indexedMeta.projectPath,
       }
     }
+    this.syncSharedMutationEpoch()
+    const scope = this.getConfigDir()
+    this.prepareSessionListCaches(scope)
     const stat = await fs.stat(filePath)
     const projectPath = path.basename(path.dirname(filePath))
-    const summary = await this.scanSessionListSummary(filePath, projectPath, stat)
+    const summary = await this.getCachedSessionListSummary(filePath, projectPath, stat, scope)
     return {
       title: summary.title,
       modifiedAt: summary.modifiedAt,
@@ -1759,6 +2026,56 @@ export class SessionService {
     ).length
   }
 
+  /** A real conversation, including a collaboration delivery persisted as isMeta. */
+  private hasConversationTranscript(entries: RawEntry[]): boolean {
+    return entries.some((entry) => {
+      if (!entry.message?.role) return false
+      if (entry.type !== 'user' && entry.type !== 'assistant' && entry.type !== 'system') return false
+      if (!entry.isMeta) return true
+      return entry.type === 'user' && parseSessionCollaborationEnvelope(entry.message.content) !== null
+    })
+  }
+
+  private async fileHasConversationTranscript(filePath: string): Promise<boolean> {
+    // The first conversation record settles the answer. Scanning on would make
+    // every session lookup cost a full parse of the transcript.
+    const found = new AbortController()
+    try {
+      const scan = await withHistoryReadBudget(undefined, () => streamBoundedHistory(
+        filePath,
+        entry => {
+          if (this.hasConversationTranscript([entry as RawEntry])) found.abort()
+        },
+        found.signal,
+        { maxRecordBytes: HISTORY_SEMANTIC_RECORD_BYTES },
+      ), 'metadata')
+      // An oversized record may be the only conversation turn. Prefer that
+      // transcript over a newer metadata-only placeholder until it can be read.
+      // A final line without a newline is reported after the last abort check.
+      return found.signal.aborted || scan.oversizedRecords > 0
+    } catch (error) {
+      if (found.signal.aborted && error === found.signal.reason) return true
+      throw error
+    }
+  }
+
+  /** Content is only needed to choose between several files for one session. */
+  private async rankSessionFileMatches<T extends { filePath: string; mtimeMs: number }>(
+    matches: T[],
+    onReadError: (error: unknown) => 'drop' | 'fail',
+  ): Promise<T[] | null> {
+    if (matches.length < 2) return matches
+    const ranked: Array<T & { hasTranscript: boolean }> = []
+    for (const match of matches) {
+      try {
+        ranked.push({ ...match, hasTranscript: await this.fileHasConversationTranscript(match.filePath) })
+      } catch (error) {
+        if (onReadError(error) === 'fail') return null
+      }
+    }
+    return ranked.sort((a, b) => Number(b.hasTranscript) - Number(a.hasTranscript) || b.mtimeMs - a.mtimeMs || a.filePath.localeCompare(b.filePath))
+  }
+
   // --------------------------------------------------------------------------
   // Entry → MessageEntry conversion
   // --------------------------------------------------------------------------
@@ -1769,6 +2086,18 @@ export class SessionService {
   ): MessageEntry | null {
     const msg = entry.message
     if (!msg || !msg.role) return null
+
+    // The CLI records an explicit interrupt as a synthetic user message.
+    // Project it as a status so history retains the stop boundary without
+    // displaying the model-facing sentinel as a user prompt.
+    if (msg.role === 'user' && this.isSyntheticUserInterruption(msg.content)) {
+      return {
+        id: entry.uuid || crypto.randomUUID(),
+        type: 'system',
+        content: { subtype: 'generation_stopped' },
+        timestamp: entry.timestamp || new Date().toISOString(),
+      }
+    }
 
     // Determine our normalized type
     let type: MessageEntry['type']
@@ -1814,10 +2143,35 @@ export class SessionService {
         }) ?? undefined
       : undefined
 
+    let content = msg.content
+    let sessionReferences: { sessionId: string }[] | undefined
+    let collaboration: { sourceSessionId: string; messageId: string } | undefined
+    if (type === 'user') {
+      const envelope = parseSessionCollaborationEnvelope(content)
+      if (envelope) {
+        // Render only the payload; the prompt wrapper is model-facing transport.
+        content = envelope.text
+        collaboration = { sourceSessionId: envelope.senderSessionId, messageId: envelope.messageId }
+      } else if (typeof content === 'string') {
+        const parsed = splitSessionReferenceContext(content)
+        content = parsed.content
+        sessionReferences = parsed.sessionReferences
+      } else if (Array.isArray(content)) {
+        content = content.map((block: Record<string, unknown>) => {
+          if (block.type !== 'text' || typeof block.text !== 'string') return block
+          const parsed = splitSessionReferenceContext(block.text)
+          if (parsed.sessionReferences) sessionReferences = parsed.sessionReferences
+          return { ...block, text: parsed.content }
+        })
+      }
+    }
     return {
       id: entry.uuid || crypto.randomUUID(),
       type,
-      content: msg.content,
+      content,
+      ...(sessionReferences ? { sessionReferences } : {}),
+      ...(collaboration ? { collaboration } : {}),
+      ...(entry.bodyTruncated === true ? { bodyTruncated: true } : {}),
       ...(entry.toolUseResult !== undefined ? { toolUseResult: entry.toolUseResult } : {}),
       timestamp: entry.timestamp || new Date().toISOString(),
       model: msg.model,
@@ -1859,17 +2213,6 @@ export class SessionService {
     return (
       textBlocks.length > 0 &&
       textBlocks.every((text) => text === NO_RESPONSE_REQUESTED_TEXT)
-    )
-  }
-
-  private isToolResultContent(content: unknown): boolean {
-    return (
-      Array.isArray(content) &&
-      content.some((block) =>
-        block &&
-        typeof block === 'object' &&
-        (block as Record<string, unknown>).type === 'tool_result'
-      )
     )
   }
 
@@ -1939,6 +2282,36 @@ export class SessionService {
     }
   }
 
+  // A notification the CLI drains while a turn is running is recorded as a
+  // queued_command attachment instead of a user turn, and one that was queued
+  // but never delivered (e.g. the session exited first) only as a
+  // queue-operation. For a session the desktop never ran, these are the only
+  // records that the task finished.
+  private parseQueuedTaskNotification(
+    entry: RawEntry,
+  ): SessionTaskNotification | null {
+    if (entry.type === 'queue-operation') {
+      return this.parseTaskNotificationContent(entry.content, entry.timestamp)
+    }
+    if (entry.type !== 'attachment') return null
+    const attachment = entry.attachment
+    if (
+      !attachment ||
+      typeof attachment !== 'object' ||
+      Array.isArray(attachment)
+    ) {
+      return null
+    }
+    const record = attachment as Record<string, unknown>
+    if (
+      record.type !== 'queued_command' ||
+      record.commandMode === 'prompt'
+    ) {
+      return null
+    }
+    return this.parseTaskNotificationContent(record.prompt, entry.timestamp)
+  }
+
   private parsePersistedTaskNotification(
     value: unknown,
     timestamp?: string,
@@ -1982,8 +2355,8 @@ export class SessionService {
 
     if (role === 'user') {
       return (
+        isShutdownTeamPrompt(content) ||
         shouldHideCommandMetadataContent(content) ||
-        this.isSyntheticUserInterruption(content) ||
         this.isTaskNotificationContent(content)
       )
     }
@@ -1996,7 +2369,10 @@ export class SessionService {
   }
 
   private isVisibleTranscriptMessageEntry(entry: RawEntry): boolean {
-    if (!entry.message?.role || entry.isMeta) return false
+    if (!entry.message?.role) return false
+    // Collaboration deliveries are persisted as isMeta prompts; they carry a real
+    // cross-session message the user must see, so they are the one exception.
+    if (entry.isMeta && !parseSessionCollaborationEnvelope(entry.message.content)) return false
     if (
       entry.type !== 'user' &&
       entry.type !== 'assistant' &&
@@ -2166,9 +2542,10 @@ export class SessionService {
     sessionId: string,
     parentToolUseId: string,
     agentId: string,
+    omission?: TranscriptReadBudget,
   ): Promise<SubagentMessagesResult> {
     const filePath = this.subagentTranscriptPath(projectDir, sessionId, agentId)
-    const { entries, exists, parseComplete } = await this.readJsonlFileWithDiagnostics(filePath)
+    const { entries, exists, parseComplete } = await this.readJsonlFileWithDiagnostics(filePath, { omission })
     const namespace = `${parentToolUseId}/${agentId}`
     const messages: MessageEntry[] = []
 
@@ -2204,6 +2581,7 @@ export class SessionService {
     projectDir: string,
     sessionId: string,
     messages: MessageEntry[],
+    omission?: TranscriptReadBudget,
   ): Promise<SubagentMessagesResult> {
     const maxSubagentDepth = 16
     const maxSubagentTranscripts = 128
@@ -2266,6 +2644,7 @@ export class SessionService {
             sessionId,
             link.parentToolUseId,
             link.agentId,
+            omission,
           ),
         })),
       )
@@ -2551,6 +2930,8 @@ export class SessionService {
             : null
           const hydratedMatches: Array<SessionFileMatch & { mtimeMs: number }> = []
           let hydrationFailed = false
+          const failUnlessMissing = (error: unknown) =>
+            (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'drop' as const : 'fail' as const
           for (const match of indexedMatches) {
             try {
               const stat = await this.validateIndexedTranscriptPath(
@@ -2561,20 +2942,22 @@ export class SessionService {
               )
               hydratedMatches.push({ ...match, mtimeMs: stat.mtimeMs })
             } catch (error) {
-              if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+              if (failUnlessMissing(error) === 'fail') {
                 hydrationFailed = true
                 break
               }
             }
           }
+          const rankedMatches = hydrationFailed
+            ? null
+            : await this.rankSessionFileMatches(hydratedMatches, failUnlessMissing)
+          if (!rankedMatches) hydrationFailed = true
           if (
-            !hydrationFailed &&
-            hydratedMatches.length > 0 &&
+            rankedMatches &&
+            rankedMatches.length > 0 &&
             indexedMutationEpoch === getSharedSessionMutationState(this.localIndexGateway).epoch
           ) {
-            return hydratedMatches
-              .sort((a, b) => b.mtimeMs - a.mtimeMs || a.filePath.localeCompare(b.filePath))
-              .map(({ filePath, projectDir }) => ({ filePath, projectDir }))
+            return rankedMatches.map(({ filePath, projectDir }) => ({ filePath, projectDir }))
           }
           if (hydrationFailed) this.markIndexReadFailure()
         }
@@ -2611,14 +2994,14 @@ export class SessionService {
       }
     }
 
-    return matches
-      .sort((a, b) => b.mtimeMs - a.mtimeMs || a.filePath.localeCompare(b.filePath))
-      .map(({ filePath, projectDir }) => ({ filePath, projectDir }))
+    const ranked = await this.rankSessionFileMatches(matches, () => 'drop')
+    return ranked!.map(({ filePath, projectDir }) => ({ filePath, projectDir }))
   }
 
   async findSessionFile(
     sessionId: string
   ): Promise<{ filePath: string; projectDir: string } | null> {
+    if (isSideChatId(sessionId)) return null
     return (await this.findSessionFiles(sessionId))[0] ?? null
   }
 
@@ -2638,12 +3021,21 @@ export class SessionService {
   ): Promise<number | undefined> {
     const launchInfo = launchInfoOverride ?? await this.getSessionLaunchInfo(sessionId).catch(() => null)
     const providerIds: string[] = []
-    const allowSavedProviderInference = launchInfo?.runtimeProviderId === undefined
+    const recordedProviderId = launchInfo?.runtimeProviderId
+    let activeProviderId: string | null | undefined
 
-    if (typeof launchInfo?.runtimeProviderId === 'string') {
-      providerIds.push(launchInfo.runtimeProviderId)
-    } else if (launchInfo?.runtimeProviderId !== null) {
-      const { activeId } = await this.providerService.listProviders().catch(() => ({ activeId: null }))
+    const getActiveProviderId = async (): Promise<string | null> => {
+      if (activeProviderId === undefined) {
+        const { activeId } = await this.providerService.listProviders().catch(() => ({ activeId: null }))
+        activeProviderId = activeId
+      }
+      return activeProviderId
+    }
+
+    if (typeof recordedProviderId === 'string') {
+      providerIds.push(recordedProviderId)
+    } else if (recordedProviderId !== null) {
+      const activeId = await getActiveProviderId()
       if (activeId) providerIds.push(activeId)
     }
 
@@ -2662,6 +3054,13 @@ export class SessionService {
 
     for (const providerId of providerIds) {
       const env = await this.providerService.getProviderRuntimeEnv(providerId).catch(() => null)
+      if (!env && providerId === recordedProviderId) {
+        // The provider this session recorded no longer exists (deleted or
+        // re-created under a new id). A resumed session is relaunched with the
+        // default provider in that case, so resolve the window the same way.
+        const activeId = await getActiveProviderId()
+        if (activeId && !providerIds.includes(activeId)) providerIds.push(activeId)
+      }
       const rawContextWindows = env?.[MODEL_CONTEXT_WINDOWS_ENV_KEY] ?? null
       // Step 1: Try matching the transcript model name directly (current behavior)
       const contextWindow = getModelContextWindowFromEnvValue(
@@ -2715,7 +3114,17 @@ export class SessionService {
       }
     }
 
-    if (allowSavedProviderInference) {
+    // A session without recorded provider metadata always infers from saved
+    // providers. When a provider was recorded but could not tell us the window
+    // (Claude Official, a stale id, or a provider that never configured this
+    // model), a unique saved-provider match still beats the 200K default — but
+    // only for models whose window is not already known (built-in table,
+    // OpenAI catalog, ...), so an official session is never overridden by a
+    // proxy provider's configuration.
+    if (
+      recordedProviderId === undefined ||
+      !hasKnownContextWindow(model)
+    ) {
       return this.getUniqueSavedProviderContextWindow(model)
     }
 
@@ -2811,27 +3220,7 @@ export class SessionService {
   }
 
   async getTranscriptMetadata(sessionId: string): Promise<TranscriptMetadataSnapshot | null> {
-    const found = await this.findSessionFile(sessionId)
-    if (!found) return null
-
-    const entries = await this.readJsonlFile(found.filePath)
-    const metadata: TranscriptMetadataSnapshot = {}
-
-    for (let i = entries.length - 1; i >= 0; i--) {
-      const entry = entries[i]!
-      if (!metadata.model && typeof entry.message?.model === 'string') {
-        metadata.model = entry.message.model
-      }
-      if (!metadata.cwd && typeof entry.cwd === 'string') {
-        metadata.cwd = entry.cwd
-      }
-      if (!metadata.version && typeof entry.version === 'string') {
-        metadata.version = entry.version
-      }
-      if (metadata.model && metadata.cwd && metadata.version) break
-    }
-
-    return metadata
+    return (await this.getInspectionTranscriptSnapshot(sessionId))?.metadata ?? null
   }
 
   private async buildTranscriptContextEstimate(
@@ -2930,156 +3319,57 @@ export class SessionService {
   }
 
   async getTranscriptContextEstimate(sessionId: string): Promise<TranscriptContextEstimate | null> {
-    const found = await this.findSessionFile(sessionId)
-    if (!found) return null
-
-    const entries = await this.readJsonlFile(found.filePath)
-    const contextState = createTranscriptContextAccumulator()
-
-    for (const entry of entries) {
-      accumulateTranscriptContext(contextState, entry)
-    }
-
-    const latest = resolveTranscriptContextUsage(contextState)
-    if (!latest) return null
-
-    return await this.buildTranscriptContextEstimate(
-      sessionId,
-      latest,
-      contextState.estimatedTokensFromMessages,
-      contextState.estimatedTokensAfterUsage,
-      contextState.transcriptHasMediaInput,
-      this.resolveRuntimeContextMetadataFromEntries(entries),
-    )
+    return (await this.getInspectionTranscriptSnapshot(sessionId))?.contextEstimate ?? null
   }
 
   async getTranscriptUsage(sessionId: string): Promise<TranscriptUsageSnapshot | null> {
-    const found = await this.findSessionFile(sessionId)
-    if (!found) return null
-
-    const entries = await this.readJsonlFile(found.filePath)
-    let currentRuntimeHint: ProviderContextWindowHint = {}
-    const models = new Map<string, TranscriptUsageSnapshot['models'][number]>()
-    let totalCostUSD = 0
-    let totalInputTokens = 0
-    let totalOutputTokens = 0
-    let totalCacheReadInputTokens = 0
-    let totalCacheCreationInputTokens = 0
-    let totalWebSearchRequests = 0
-    let hasUnknownModelCost = false
-    let firstUsageAt: number | null = null
-    let lastUsageAt: number | null = null
-
-    const countedUsageKeys = new Set<string>()
-
-    for (const entry of entries) {
-      currentRuntimeHint = this.applyRuntimeContextMetadata(currentRuntimeHint, entry)
-      // Fork-inherited lines and the repeated usage objects of a multi-block reply are the
-      // same class of over-count; `claimUsageRecord` rejects both.
-      if (!claimUsageRecord(entry, countedUsageKeys)) continue
-      const usage = entry.message?.usage
-      const model = entry.message?.model
-      if (!usage || typeof model !== 'string') continue
-
-      const inputTokens = typeof usage.input_tokens === 'number' ? usage.input_tokens : 0
-      const outputTokens = typeof usage.output_tokens === 'number' ? usage.output_tokens : 0
-      const cacheReadInputTokens = typeof usage.cache_read_input_tokens === 'number' ? usage.cache_read_input_tokens : 0
-      const cacheCreationInputTokens = typeof usage.cache_creation_input_tokens === 'number' ? usage.cache_creation_input_tokens : 0
-      const webSearchRequests = typeof usage.server_tool_use?.web_search_requests === 'number'
-        ? usage.server_tool_use.web_search_requests
-        : 0
-
-      if (
-        inputTokens === 0 &&
-        outputTokens === 0 &&
-        cacheReadInputTokens === 0 &&
-        cacheCreationInputTokens === 0 &&
-        webSearchRequests === 0
-      ) {
-        continue
-      }
-
-      const canonical = getCanonicalName(model)
-      if (!Object.prototype.hasOwnProperty.call(MODEL_COSTS, canonical)) {
-        hasUnknownModelCost = true
-      }
-
-      const costUsage = {
-        input_tokens: inputTokens,
-        output_tokens: outputTokens,
-        cache_read_input_tokens: cacheReadInputTokens,
-        cache_creation_input_tokens: cacheCreationInputTokens,
-        server_tool_use: { web_search_requests: webSearchRequests },
-        speed: usage.speed,
-      } as Parameters<typeof calculateUSDCost>[1]
-      const costUSD = calculateUSDCost(model, costUsage)
-
-      let modelUsage = models.get(model)
-      if (!modelUsage) {
-        modelUsage = {
-          model,
-          displayName: canonical,
-          inputTokens: 0,
-          outputTokens: 0,
-          cacheReadInputTokens: 0,
-          cacheCreationInputTokens: 0,
-          webSearchRequests: 0,
-          costUSD: 0,
-          costDisplay: '$0.0000',
-          contextWindow: await this.getTranscriptContextWindow(sessionId, model, currentRuntimeHint),
-          maxOutputTokens: getModelMaxOutputTokens(model).default,
-        }
-        models.set(model, modelUsage)
-      }
-
-      modelUsage.inputTokens += inputTokens
-      modelUsage.outputTokens += outputTokens
-      modelUsage.cacheReadInputTokens += cacheReadInputTokens
-      modelUsage.cacheCreationInputTokens += cacheCreationInputTokens
-      modelUsage.webSearchRequests += webSearchRequests
-      modelUsage.costUSD += costUSD
-      modelUsage.costDisplay = this.formatCost(modelUsage.costUSD)
-
-      totalCostUSD += costUSD
-      totalInputTokens += inputTokens
-      totalOutputTokens += outputTokens
-      totalCacheReadInputTokens += cacheReadInputTokens
-      totalCacheCreationInputTokens += cacheCreationInputTokens
-      totalWebSearchRequests += webSearchRequests
-
-      if (entry.timestamp) {
-        const time = Date.parse(entry.timestamp)
-        if (!Number.isNaN(time)) {
-          firstUsageAt = firstUsageAt === null ? time : Math.min(firstUsageAt, time)
-          lastUsageAt = lastUsageAt === null ? time : Math.max(lastUsageAt, time)
-        }
-      }
-    }
-
-    if (models.size === 0) return null
-
-    return {
-      source: 'transcript',
-      totalCostUSD,
-      costDisplay: this.formatCost(totalCostUSD),
-      hasUnknownModelCost,
-      totalAPIDuration: 0,
-      totalDuration:
-        firstUsageAt !== null && lastUsageAt !== null
-          ? Math.max(0, Math.round((lastUsageAt - firstUsageAt) / 1000))
-          : 0,
-      totalLinesAdded: 0,
-      totalLinesRemoved: 0,
-      totalInputTokens,
-      totalOutputTokens,
-      totalCacheReadInputTokens,
-      totalCacheCreationInputTokens,
-      totalWebSearchRequests,
-      models: Array.from(models.values()),
-    }
+    return (await this.getInspectionTranscriptSnapshot(sessionId))?.usage ?? null
   }
 
   async getInspectionTranscriptSnapshot(sessionId: string): Promise<SessionInspectionTranscriptSnapshot | null> {
+    const found = await this.findSessionFile(sessionId)
+    if (!found) return null
+    const stat = await fs.stat(found.filePath, { bigint: true })
+    // The transcript is immutable between polls, but its interpreted token budget
+    // also depends on editable provider settings and process-level overrides.
+    const providers = await this.providerService.listProviders().catch(() => null)
+    const contextRevision = createHash('sha256').update(JSON.stringify({
+      activeId: providers?.activeId,
+      providers: providers?.providers.map(provider => ({
+        id: provider.id,
+        models: provider.models,
+        modelContextWindows: provider.modelContextWindows,
+        model1mSupport: provider.model1mSupport,
+        autoCompactWindow: provider.autoCompactWindow,
+      })),
+      env: [
+        MODEL_CONTEXT_WINDOWS_ENV_KEY, 'CLAUDE_CODE_DISABLE_1M_CONTEXT',
+        'CLAUDE_CODE_MAX_CONTEXT_TOKENS', 'USER_TYPE', 'ANTHROPIC_BASE_URL',
+        'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX',
+        'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_AZURE_OPENAI',
+      ].map(name => process.env[name] ?? null),
+    })).digest('hex')
+    const key = `${found.filePath}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${contextRevision}`
+    const existing = this.inspectionSnapshots.get(key)
+    if (existing) return existing
+    const request = (async () => {
+      const snapshot = await this.readInspectionTranscriptSnapshot(sessionId)
+      const after = await fs.stat(found.filePath, { bigint: true })
+      if (after.dev !== stat.dev || after.ino !== stat.ino || after.size !== stat.size || after.mtimeNs !== stat.mtimeNs || after.ctimeNs !== stat.ctimeNs) {
+        throw ApiError.conflict('Transcript changed during inspection; retry the request')
+      }
+      if (snapshot && Buffer.byteLength(JSON.stringify(snapshot)) > 1024 * 1024) {
+        throw new ApiError(413, 'Transcript inspection exceeds its display budget', 'HISTORY_INSPECTION_LIMIT')
+      }
+      return snapshot
+    })()
+    this.inspectionSnapshots.set(key, request)
+    while (this.inspectionSnapshots.size > 8) this.inspectionSnapshots.delete(this.inspectionSnapshots.keys().next().value!)
+    try { return await request }
+    catch (error) { this.inspectionSnapshots.delete(key); throw error }
+  }
+
+  private async readInspectionTranscriptSnapshot(sessionId: string): Promise<SessionInspectionTranscriptSnapshot | null> {
     const found = await this.findSessionFile(sessionId)
     if (!found) return null
 
@@ -3087,15 +3377,18 @@ export class SessionService {
     let latestCwd: string | null = null
     let repository: PreparedSessionWorkspace['repository'] | undefined
     let worktreeSession: PersistedWorktreeSession | null | undefined
+    let agentProfile: 'standard' | 'lean' = 'standard'
     let permissionMode: string | undefined
     let runtimeProviderId: string | null | undefined
     let runtimeModelId: string | undefined
     let effortLevel: string | undefined
+    let openAIFastMode: boolean | undefined
     let customTitle: string | null = null
     let transcriptMessageCount = 0
     const metadata: TranscriptMetadataSnapshot = {}
 
     const models = new Map<string, TranscriptUsageSnapshot['models'][number]>()
+    const modelRuntimeHints = new Map<string, ProviderContextWindowHint>()
     let totalCostUSD = 0
     let totalInputTokens = 0
     let totalOutputTokens = 0
@@ -3122,6 +3415,7 @@ export class SessionService {
       }
 
       if (entry.type === 'session-meta') {
+        if (entry.agentProfile === 'standard' || entry.agentProfile === 'lean') agentProfile = entry.agentProfile
         const record = entry as Record<string, unknown>
         if (typeof record.workDir === 'string') {
           latestWorkDir = normalizeDriveRootPathForPlatform(record.workDir)
@@ -3138,12 +3432,8 @@ export class SessionService {
         if (typeof record.runtimeModelId === 'string') {
           runtimeModelId = record.runtimeModelId
         }
-        if (
-          typeof record.effortLevel === 'string' &&
-          VALID_SESSION_EFFORT_LEVELS.has(record.effortLevel)
-        ) {
-          effortLevel = record.effortLevel
-        }
+        effortLevel = resolveSessionEffortLevel(record, effortLevel)
+        if (typeof record.openAIFastMode === 'boolean') openAIFastMode = record.openAIFastMode
       }
 
       const candidateRepository = (entry as Record<string, unknown>)?.repository
@@ -3221,6 +3511,8 @@ export class SessionService {
 
       let modelUsage = models.get(model)
       if (!modelUsage) {
+        modelRuntimeHints.set(model, { runtimeProviderId, runtimeModelId })
+        if (models.size >= 64 || model.length > 512) throw new ApiError(413, 'Usage inspection exceeds its model budget', 'HISTORY_INSPECTION_LIMIT')
         modelUsage = {
           model,
           displayName: canonical,
@@ -3270,17 +3562,19 @@ export class SessionService {
       worktreeSession,
       transcriptMessageCount,
       customTitle,
+      agentProfile,
       permissionMode,
       ...(runtimeProviderId !== undefined ? { runtimeProviderId } : {}),
       ...(runtimeModelId ? { runtimeModelId } : {}),
       ...(effortLevel ? { effortLevel } : {}),
+      ...(openAIFastMode !== undefined ? { openAIFastMode } : {}),
     }
 
     for (const modelUsage of models.values()) {
       modelUsage.contextWindow = await this.getTranscriptContextWindow(
         sessionId,
         modelUsage.model,
-        launchInfo,
+        modelRuntimeHints.get(modelUsage.model),
       )
     }
 
@@ -3339,35 +3633,50 @@ export class SessionService {
     return this.projectHistory.list(options)
   }
 
+  /** Load the newest few sessions for every logical project in one request. */
+  listProjectPreviews(perProjectLimit?: number): Promise<ProjectSessionPreviews> {
+    return this.projectHistory.listPreviews(perProjectLimit)
+  }
+
   private projectHistoryRevision(): string {
     this.syncSharedMutationEpoch()
     const scope = this.getConfigDir()
     this.prepareSessionListCaches(scope)
     const indexed = this.getUsableIndexMode() === 'on'
     const status = indexed ? this.localIndexGateway.getPublicStatus() : null
+    const degradedPlan = indexed ? null : this.getDegradedListPlan()
     return JSON.stringify([scope, this.sessionListCacheGeneration,
       indexed && (status?.state === 'ready' || status?.state === 'building')
         ? status.lastUpdatedAt
-        : 'files'])
+        : degradedPlan
+          ? ['degraded', degradedPlan.revision]
+          : 'files'])
   }
 
   private async loadProjectHistoryRows(): Promise<ProjectHistoryRow[]> {
     const scope = this.getConfigDir()
     let indexedRows: IndexedSessionRow[] | null = null
-    if (this.getUsableIndexMode() === 'on') {
+    const indexed = this.getUsableIndexMode() === 'on'
+    const degradedPlan = indexed ? null : this.getDegradedListPlan()
+    if (indexed || degradedPlan) {
       const status = this.localIndexGateway.getPublicStatus()
-      if (status.state === 'ready' || status.state === 'building') {
+      if (degradedPlan || status.state === 'ready' || status.state === 'building') {
         try {
           indexedRows = []
           // No await between index pages: a coordinator projection cannot shift
           // the order while this synchronous metadata snapshot is collected.
           for (let offset = 0; ; offset += 500) {
             const page = this.localIndexGateway.listSessions({ limit: 500, offset })
-            if (!this.indexStatusRemainsUsable()) throw new Error('Index unavailable')
-            indexedRows.push(...page.sessions)
+            if (degradedPlan ? !this.degradedListRemainsServable() : !this.indexStatusRemainsUsable()) {
+              throw new Error('Index unavailable')
+            }
+            indexedRows.push(...degradedPlan
+              ? page.sessions.filter(row => !degradedPlan.excludedPaths.has(path.resolve(row.transcriptPath)))
+              : page.sessions)
             if (offset + page.sessions.length >= page.total) break
             if (page.sessions.length === 0) break
           }
+          if (degradedPlan) indexedRows.push(...await this.readExcludedTranscriptRows(degradedPlan, scope))
         } catch {
           this.markIndexReadFailure()
           indexedRows = null
@@ -3387,7 +3696,7 @@ export class SessionService {
         try {
           const stat = await fs.stat(file.filePath)
           const summary = await this.getCachedSessionListSummary(file.filePath, file.projectDir, stat, scope)
-          indexedRows.push({ ...summary, id: file.sessionId, projectPath: file.projectDir, transcriptPath: file.filePath })
+          if (!summary.isTeamWorker) indexedRows.push({ ...summary, id: file.sessionId, projectPath: file.projectDir, transcriptPath: file.filePath })
         } catch { /* Ignore unreadable transcripts, like the normal list. */ }
       }
     }
@@ -3412,6 +3721,58 @@ export class SessionService {
     return rows
   }
 
+  getSessionSuggestionMetadata(sessionIds: string[]): Array<{ id: string; title: string; workDir: string | null; projectPath: string; modifiedAt: string }> {
+    this.syncSharedMutationEpoch()
+    if (this.getUsableIndexMode() !== 'on') return []
+    try {
+      const rows = this.localIndexGateway.getSessionSuggestionMetadata?.(sessionIds.slice(0, 100)) ?? []
+      if (!this.indexStatusRemainsUsable()) return []
+      return rows.map(({ id, title, workDir, projectPath, modifiedAt }) => ({ id, title, workDir, projectPath, modifiedAt }))
+    } catch { this.markIndexReadFailure(); return [] }
+  }
+
+  /** Metadata-only reference lookup: no per-result transcript or workspace hydration. */
+  async searchSessionMetadata(query: string, options: { limit?: number; offset?: number; signal?: AbortSignal; deadlineMs?: number } = {}): Promise<{ sessions: Array<{ id: string; title: string; workDir: string | null; projectPath: string; modifiedAt: string }>; total: number; truncated?: boolean }> {
+    options.signal?.throwIfAborted()
+    this.syncSharedMutationEpoch()
+    const limit = Math.min(100, Math.max(1, options.limit ?? 30))
+    const offset = Math.max(0, options.offset ?? 0)
+    const epoch = getSharedSessionMutationState(this.localIndexGateway).epoch
+    if (this.getUsableIndexMode() === 'on') {
+      try {
+        const result = this.localIndexGateway.searchSessionMetadata?.(query, { limit, offset })
+        if (result && epoch === getSharedSessionMutationState(this.localIndexGateway).epoch && this.indexStatusRemainsUsable()) {
+          return { sessions: result.sessions.map(({ id, title, workDir, projectPath, modifiedAt }) => ({ id, title, workDir, projectPath, modifiedAt })), total: result.total }
+        }
+      } catch { this.markIndexReadFailure() }
+    }
+    // Scan the metadata projection once, rank before limiting, and reuse its
+    // summary cache. Do not hydrate every workspace or repeatedly page lists.
+    const scope = this.getConfigDir()
+    this.prepareSessionListCaches(scope)
+    const rows: Array<{ id: string; title: string; workDir: string | null; projectPath: string; modifiedAt: string }> = []
+    let truncated = false
+    for (const file of await this.discoverSessionFiles(undefined, scope)) {
+      options.signal?.throwIfAborted()
+      // The picker shares this process with every other request. Stop walking
+      // transcripts once its budget is spent and return the rows already read.
+      if (options.deadlineMs !== undefined && Date.now() > options.deadlineMs) { truncated = true; break }
+      try {
+        const summary = await this.getCachedSessionListSummary(file.filePath, file.projectDir, await fs.stat(file.filePath), scope)
+        rows.push({ id: file.sessionId, title: summary.title, workDir: summary.workDir, projectPath: file.projectDir, modifiedAt: summary.modifiedAt })
+      } catch { /* Match sidebar behavior for unreadable transcripts. */ }
+    }
+    const needle = query.trim().toLowerCase()
+    const rank = (row: typeof rows[number]) => {
+      if (!needle) return 0
+      const names = [row.title.toLowerCase(), row.id.toLowerCase()]
+      return names.includes(needle) ? 3 : names.some(value => value.startsWith(needle)) ? 2 : names.some(value => value.includes(needle)) ? 1 : 0
+    }
+    const matches = rows.filter(row => [row.title, row.id, row.workDir ?? '', row.projectPath].some(value => value.toLowerCase().includes(needle)))
+    matches.sort((a, b) => rank(b) - rank(a) || Date.parse(b.modifiedAt) - Date.parse(a.modifiedAt) || a.id.localeCompare(b.id) || a.projectPath.localeCompare(b.projectPath))
+    return { sessions: matches.slice(offset, offset + limit), total: matches.length, ...(truncated ? { truncated } : {}) }
+  }
+
   /** List all sessions, optionally filtered by physical project path. */
   async listSessions(options?: {
     project?: string
@@ -3426,6 +3787,11 @@ export class SessionService {
 
     const indexMode = this.getUsableIndexMode()
     if (indexMode === null) {
+      const degradedPlan = this.getDegradedListPlan()
+      if (degradedPlan) {
+        const degraded = await this.tryListSessionsFromDegradedIndex(options, degradedPlan)
+        if (degraded) return degraded
+      }
       return this.listSessionsFromFiles(options)
     }
 
@@ -3527,11 +3893,10 @@ export class SessionService {
       const status = this.localIndexGateway.getPublicStatus()
       if (requireReady && status.state !== 'ready') return null
       if (indexedPage.sessions.length === 0) {
-        // Building must not fall through to a full JSONL scan. The sidebar
-        // already treats an empty building page as loading.
-        return status.state === 'building'
-          ? { sessions: [], total: indexedPage.total }
-          : null
+        // A usable index owns empty pages too (including an exhausted offset,
+        // a zero limit or a project without matches). Scanning history cannot
+        // fill those pages and makes a cold empty query parse every transcript.
+        return { sessions: [], total: indexedPage.total }
       }
 
       const sessions: SessionListItem[] = []
@@ -3567,6 +3932,63 @@ export class SessionService {
     }
   }
 
+  /**
+   * The index page for a degraded snapshot: every index row except the
+   * excluded transcripts, plus those transcripts summarized from disk, merged
+   * in the index's own order before paginating.
+   */
+  private async tryListSessionsFromDegradedIndex(
+    options: { project?: string; limit?: number; offset?: number } | undefined,
+    plan: DegradedListPlan,
+  ): Promise<{ sessions: SessionListItem[]; total: number } | null> {
+    const mutationEpoch = getSharedSessionMutationState(this.localIndexGateway).epoch
+    const scope = this.getConfigDir()
+    this.prepareSessionListCaches(scope)
+    const project = options?.project
+      ? this.sanitizePath(normalizeDriveRootPathForPlatform(options.project))
+      : undefined
+    try {
+      const rows: IndexedSessionRow[] = []
+      for (let offset = 0; ; offset += 500) {
+        const page = this.localIndexGateway.listSessions({
+          ...(project !== undefined ? { project } : {}),
+          limit: 500,
+          offset,
+        })
+        if (!this.degradedListRemainsServable()) {
+          this.markIndexReadFailure()
+          return null
+        }
+        rows.push(...page.sessions.filter(row => !plan.excludedPaths.has(path.resolve(row.transcriptPath))))
+        if (offset + page.sessions.length >= page.total || page.sessions.length === 0) break
+      }
+      rows.push(...await this.readExcludedTranscriptRows(plan, scope, project))
+      if (rows.length === 0) return null
+      rows.sort(compareIndexedListRows)
+
+      // Same defaults as the index and file lists.
+      const offset = options?.offset ?? 0
+      const limit = options?.limit ?? 50
+      const sessions: SessionListItem[] = []
+      const pathExists = this.createCachedPathExists()
+      const projectsRoot = await fs.realpath(this.getProjectsDir())
+      for (const row of rows.slice(offset, offset + limit)) {
+        try {
+          await this.validateIndexedTranscriptPath(row.transcriptPath, row.projectPath, row.id, projectsRoot)
+          sessions.push(await this.hydrateIndexedSession(row, pathExists))
+        } catch {
+          // Drop a single stale/unreadable row, like the healthy index list.
+        }
+      }
+      if (mutationEpoch !== getSharedSessionMutationState(this.localIndexGateway).epoch) return null
+      if (sessions.length === 0) return null
+      return { sessions, total: rows.length }
+    } catch {
+      this.markIndexReadFailure()
+      return null
+    }
+  }
+
   private async hydrateIndexedSession(
     row: IndexedSessionRow,
     pathExists = (targetPath: string | null) => this.pathExists(targetPath),
@@ -3596,12 +4018,14 @@ export class SessionService {
       workDir,
       workDirExists,
       workspaceState,
+      agentProfile: row.agentProfile ?? 'standard',
       permissionMode: row.permissionMode,
       ...(row.runtimeProviderId !== undefined
         ? { runtimeProviderId: row.runtimeProviderId }
         : {}),
       ...(row.runtimeModelId ? { runtimeModelId: row.runtimeModelId } : {}),
       ...(row.effortLevel ? { effortLevel: row.effortLevel } : {}),
+      ...(row.openAIFastMode !== undefined ? { openAIFastMode: row.openAIFastMode } : {}),
     }
   }
 
@@ -3621,10 +4045,12 @@ export class SessionService {
       'workDir',
       'workDirExists',
       'workspaceState',
+      'agentProfile',
       'permissionMode',
       'runtimeProviderId',
       'runtimeModelId',
       'effortLevel',
+      'openAIFastMode',
     ]
     const hash = (value: unknown): string => createHash('sha256')
       .update(JSON.stringify(value) ?? 'undefined')
@@ -3715,15 +4141,8 @@ export class SessionService {
     }> = []
     for (const item of filesWithStats) {
       try {
-        summarizedFiles.push({
-          ...item,
-          summary: await this.getCachedSessionListSummary(
-            item.filePath,
-            item.projectDir,
-            item.stat,
-            scope,
-          ),
-        })
+        const summary = await this.getCachedSessionListSummary(item.filePath, item.projectDir, item.stat, scope)
+        if (!summary.isTeamWorker) summarizedFiles.push({ ...item, summary })
       } catch {
         // Skip unreadable files
       }
@@ -3775,12 +4194,14 @@ export class SessionService {
           workDir,
           workDirExists,
           workspaceState,
+          agentProfile: summary.agentProfile ?? 'standard',
           permissionMode: summary.permissionMode,
           ...(summary.runtimeProviderId !== undefined
             ? { runtimeProviderId: summary.runtimeProviderId }
             : {}),
           ...(summary.runtimeModelId ? { runtimeModelId: summary.runtimeModelId } : {}),
           ...(summary.effortLevel ? { effortLevel: summary.effortLevel } : {}),
+          ...(summary.openAIFastMode !== undefined ? { openAIFastMode: summary.openAIFastMode } : {}),
         })
       } catch {
         // Skip unreadable files
@@ -3804,6 +4225,10 @@ export class SessionService {
 
   /** Resolve one session's list metadata without materializing its messages. */
   async getSessionSummary(sessionId: string): Promise<SessionListItem | null> {
+    if (isSideChatId(sessionId)) {
+      const side = getSideChat(sessionId)
+      return side && !side.closed ? sideChatSummary(side) : null
+    }
     this.syncSharedMutationEpoch()
     const scope = this.getConfigDir()
     this.prepareSessionListCaches(scope)
@@ -3829,7 +4254,10 @@ export class SessionService {
   /**
    * Get full session detail including all messages.
    */
-  async getSession(sessionId: string): Promise<SessionDetail | null> {
+  async getSession(
+    sessionId: string,
+    options?: SessionMessagesOptions,
+  ): Promise<SessionDetail | null> {
     const found = await this.findSessionFile(sessionId)
     if (!found) return null
 
@@ -3837,13 +4265,13 @@ export class SessionService {
     const stat = await fs.stat(filePath)
     const entries = await this.readJsonlFile(filePath)
 
-    const { messages } = await this.appendSubagentToolMessages(
-      projectDir,
-      sessionId,
-      this.entriesToMessages(entries),
-    )
+    const rootMessages = this.entriesToMessages(entries)
+    const messages = options?.includeSubagents === false
+      ? rootMessages
+      : (await this.appendSubagentToolMessages(projectDir, sessionId, rootMessages)).messages
     const title = this.extractTitle(entries)
     const workDir = this.resolveWorkDirFromEntries(entries, projectDir)
+    const agentProfile = entries.filter(e => e.type === 'session-meta' && (e.agentProfile === 'standard' || e.agentProfile === 'lean')).at(-1)?.agentProfile ?? 'standard'
     const permissionMode = this.resolvePermissionModeFromEntries(entries)
     const projectRoot = await this.resolveProjectRootFromEntries(entries, workDir, projectDir)
     const worktreeSession = this.resolveWorktreeSessionFromEntries(entries)
@@ -3874,21 +4302,159 @@ export class SessionService {
       workDir,
       workDirExists,
       workspaceState,
+      agentProfile,
       permissionMode,
       messages,
     }
   }
 
   /**
-   * Get only the messages for a session (lighter than full detail).
+   * Read HTTP history and notifications together without merging child payloads.
    */
-  async getSessionMessages(sessionId: string): Promise<MessageEntry[]> {
-    return (await this.getSessionMessagesWithEvidence(sessionId)).messages
+  async getSessionHistoryRecovery(sessionId: string, options: { signal?: AbortSignal } = {}): Promise<SessionHistoryRecovery> {
+    if (isSideChatId(sessionId)) {
+      const side = getSideChat(sessionId)
+      if (!side || side.closed) throw ApiError.notFound('Side chat expired')
+      return { sourceVersion: 'ephemeral', status: 'ready', messages: [], taskNotifications: [], tokenUsage: null, omittedRecords: 0 }
+    }
+    const found = await this.findSessionFile(sessionId)
+    if (!found) {
+      const key = this.memorySessionKey(sessionId)
+      if (this.memoryLaunchInfo.has(key) || this.knownSessionKeys.has(key)) {
+        return { sourceVersion: 'memory', status: 'ready', messages: [], taskNotifications: [], tokenUsage: null, omittedRecords: 0 }
+      }
+      throw ApiError.notFound(`Session not found: ${sessionId}`)
+    }
+    if (options.signal?.aborted) throw options.signal.reason ?? new DOMException('Aborted', 'AbortError')
+    const stat = await fs.stat(found.filePath, { bigint: true })
+    const version = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`
+    const cacheKey = this.memorySessionKey(sessionId)
+    const cached = this.historyRecoveryCache.get(cacheKey)
+    if (cached?.sourceVersion === version) {
+      this.historyRecoveryCache.delete(cacheKey)
+      this.historyRecoveryCache.set(cacheKey, cached)
+      return cached
+    }
+    const recovery = await recoverBoundedSessionHistory({
+      filePath: found.filePath,
+      signal: options.signal,
+      toMessage: (entry, owner) => {
+        const raw = entry as RawEntry
+        const goal = this.goalLocalCommandEntryToMessage(raw)
+        if (goal) return goal
+        if (!this.isVisibleTranscriptMessageEntry(raw)) return null
+        return this.entryToMessage(raw, owner)
+      },
+      notifications: entry => this.taskNotificationsFromEntries([entry as RawEntry]),
+    })
+    this.historyRecoveryCache.delete(cacheKey)
+    this.historyRecoveryCache.set(cacheKey, recovery)
+    while (this.historyRecoveryCache.size > 2) this.historyRecoveryCache.delete(this.historyRecoveryCache.keys().next().value!)
+    return recovery
+  }
+
+  private async projectHistoryPageEntries(filePath: string, result: Awaited<ReturnType<typeof readBoundedHistoryPage>>, signal?: AbortSignal, includeUnownedSidechains = false): Promise<{ entries: RawEntry[]; contextScanBytes: number }> {
+    const context = await readHistoryContexts({
+      filePath,
+      sourceVersion: result.page.sourceVersion,
+      offsets: result.entries.map(item => item.byteStart),
+      signal,
+      includeUnownedSidechains,
+      agentToolId: raw => this.extractAgentToolUseId(raw as RawEntry),
+    })
+    const visibleEntries = result.entries.flatMap(item => {
+      const state = context.contexts.get(item.byteStart)!
+      if (state.hidden && !this.isGoalLocalCommandEntry(item.entry as RawEntry)) return []
+      return [{ ...item.entry, ...(state.owner ? { parent_tool_use_id: state.owner } : {}) } as RawEntry]
+    })
+    return { entries: visibleEntries, contextScanBytes: context.scannedBytes }
+  }
+
+  async getSessionHistoryPage(sessionId: string, options: { cursor?: string; limit?: number; signal?: AbortSignal; full?: boolean; projectContext?: boolean } = {}): Promise<{
+    messages: MessageEntry[]
+    taskNotifications: SessionTaskNotification[]
+    page: HistoryPageInfo
+  }> {
+    if (isSideChatId(sessionId)) {
+      const side = getSideChat(sessionId)
+      if (!side || side.closed) throw ApiError.notFound('Side chat expired')
+      return { messages: [], taskNotifications: [], page: { nextCursor: null, hasMore: false, historyComplete: true, sourceVersion: 'ephemeral', scannedBytes: 0, omittedOversizedEntries: 0 } }
+    }
+    const found = await this.findSessionFile(sessionId)
+    if (!found) {
+      const key = this.memorySessionKey(sessionId)
+      if (this.memoryLaunchInfo.has(key) || this.knownSessionKeys.has(key)) {
+        return { messages: [], taskNotifications: [], page: { nextCursor: null, hasMore: false, historyComplete: true, sourceVersion: 'memory', scannedBytes: 0, omittedOversizedEntries: 0 } }
+      }
+      throw ApiError.notFound(`Session not found: ${sessionId}`)
+    }
+    const result = await readBoundedHistoryPage(found.filePath, options)
+    // A referenced-session read only needs the records on this page. Building
+    // the ownership index scans the transcript from the start, which is what
+    // stalls the shared server while a model pages backward.
+    const projection = options.projectContext === false
+      ? { entries: result.entries.map(item => item.entry as RawEntry), contextScanBytes: 0 }
+      : await this.projectHistoryPageEntries(found.filePath, result, options.signal)
+    const entries = result.entries.map(item => item.entry as RawEntry)
+    const response = { messages: this.entriesToMessages(projection.entries), taskNotifications: this.taskNotificationsFromEntries(entries), page: { ...result.page, contextScanBytes: projection.contextScanBytes } }
+    // The full-history path is already bounded by the reader's own byte budget,
+    // so only the single-record page path needs the "one oversized record"
+    // envelope check.
+    if (!options.full && Buffer.byteLength(JSON.stringify(response)) > 2 * HISTORY_SEMANTIC_RECORD_BYTES + HISTORY_PAGE_BYTES) {
+      throw new ApiError(413, 'History page exceeded its response budget', 'HISTORY_PAGE_TOO_LARGE')
+    }
+    return response
+  }
+
+  async getSessionHistory(sessionId: string): Promise<{
+    messages: MessageEntry[]
+    taskNotifications: SessionTaskNotification[]
+  }> {
+    const key = this.memorySessionKey(sessionId)
+    const existing = this.sessionHistoryRequests.get(key)
+    if (existing) return existing
+    const request = (async () => {
+      const found = await this.findSessionFile(sessionId)
+      if (!found) {
+        if (this.memoryLaunchInfo.has(key) || this.knownSessionKeys.has(key)) {
+          return { messages: [], taskNotifications: [] }
+        }
+        throw ApiError.notFound(`Session not found: ${sessionId}`)
+      }
+      const entries = await this.readJsonlFile(found.filePath)
+      return {
+        messages: this.entriesToMessages(entries),
+        taskNotifications: this.taskNotificationsFromEntries(entries),
+      }
+    })()
+    this.sessionHistoryRequests.set(key, request)
+    try {
+      return await request
+    } finally {
+      // Coalesce overlapping requests only; retaining histories as a cache
+      // would pin hundreds of MB per session after callers close their views.
+      this.sessionHistoryRequests.delete(key)
+    }
+  }
+
+  async getSessionMessages(
+    sessionId: string,
+    options?: SessionMessagesOptions,
+  ): Promise<MessageEntry[]> {
+    return (await this.getSessionMessagesWithEvidence(sessionId, options)).messages
   }
 
   async getSessionMessagesWithEvidence(
     sessionId: string,
+    options?: SessionMessagesOptions,
   ): Promise<SessionMessagesWithEvidence> {
+    if (isSideChatId(sessionId)) {
+      const side = getSideChat(sessionId)
+      if (!side || side.closed) throw ApiError.notFound('Side chat expired')
+      // Temporary history lives in the child process, not in a transcript.
+      // Missing durable evidence must disable rewind rather than report a lost session.
+      return { messages: [], transcriptEvidenceComplete: false }
+    }
     const found = await this.findSessionFile(sessionId)
     if (!found) {
       // Retention-zero sessions intentionally have no transcript. The desktop
@@ -3901,16 +4467,22 @@ export class SessionService {
       throw ApiError.notFound(`Session not found: ${sessionId}`)
     }
 
-    const rootTranscript = await this.readJsonlFileWithDiagnostics(found.filePath)
+    const omission = options?.omitToolOutputs
+    const rootTranscript = await this.readJsonlFileWithDiagnostics(found.filePath, { omission })
+    const rootMessages = this.entriesToMessages(rootTranscript.entries)
+    const rootEvidenceComplete = rootTranscript.exists && rootTranscript.parseComplete
+    if (options?.includeSubagents === false) {
+      return { messages: rootMessages, transcriptEvidenceComplete: rootEvidenceComplete }
+    }
     const subagentResult = await this.appendSubagentToolMessages(
       found.projectDir,
       sessionId,
-      this.entriesToMessages(rootTranscript.entries),
+      rootMessages,
+      omission,
     )
     return {
       messages: subagentResult.messages,
-      transcriptEvidenceComplete: rootTranscript.exists &&
-        rootTranscript.parseComplete &&
+      transcriptEvidenceComplete: rootEvidenceComplete &&
         subagentResult.subagentEvidenceComplete,
     }
   }
@@ -3922,22 +4494,98 @@ export class SessionService {
     return (await this.getSubagentTranscript(sessionId, agentId)).messages
   }
 
+  /** Read only the addressed Agent call and result. Ordinary transcript bodies
+   * are parsed one bounded record at a time and never retained by card lookup. */
+  async getSubagentRunLookup(sessionId: string, toolRef: string, agentId?: string): Promise<SubagentTranscript> {
+    const found = await this.findSessionFile(sessionId)
+    if (!found) throw ApiError.notFound(`Session not found: ${sessionId}`)
+    const filePath = agentId ? this.subagentTranscriptPath(found.projectDir, sessionId, agentId) : found.filePath
+    const leaf = toolRef.slice(toolRef.lastIndexOf('/') + 1)
+    const ids = new Set([toolRef, leaf])
+    const stat = await fs.stat(filePath, { bigint: true }).catch(error => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    if (!stat) return { messages: [], taskNotifications: [], historyComplete: true }
+    const version = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`
+    const key = JSON.stringify([filePath, toolRef])
+    const cached = this.subagentLookupCache.get(key)
+    if (cached?.version === version) return cached.transcript
+    return withHistoryReadBudget(undefined, async () => {
+      const entries: RawEntry[] = []
+      const taskNotifications: SessionTaskNotification[] = []
+      let bytes = 0
+      let incomplete = false
+      const scan = await streamBoundedHistory(filePath, raw => {
+        const entry = raw as RawEntry
+        const message = raw.message as { role?: string; content?: unknown } | undefined
+        const content = Array.isArray(message?.content) ? message.content.filter((block: any) =>
+          block?.type === 'tool_use' ? ids.has(block.id) : block?.type === 'tool_result' && ids.has(block.tool_use_id)) : []
+        const notices = this.taskNotificationsFromEntries([entry]).filter(notice => ids.has(notice.toolUseId))
+        const selected = content.length
+          ? displayPreview({ ...entry, message: { ...message, content } }) : undefined
+        if (selected?.bodyTruncated) incomplete = true
+        const selectedBytes = (selected ? Buffer.byteLength(JSON.stringify(selected)) : 0) +
+          (notices.length ? Buffer.byteLength(JSON.stringify(notices)) : 0)
+        if (bytes + selectedBytes > 2 * 1024 * 1024 || entries.length + taskNotifications.length + (selected ? 1 : 0) + notices.length > 2048) {
+          incomplete = true
+          return
+        }
+        bytes += selectedBytes
+        if (selected) entries.push(selected as RawEntry)
+        taskNotifications.push(...notices)
+      }, undefined, { maxRecordBytes: HISTORY_SEMANTIC_RECORD_BYTES })
+      // A skipped record may be unrelated to this Agent. Preserve the evidence
+      // we did read without claiming that absence proves a missing run.
+      const transcript = { messages: this.entriesToMessages(entries), taskNotifications, historyComplete: !incomplete && scan.omittedRecords === 0 }
+      this.subagentLookupCache.delete(key)
+      this.subagentLookupCache.set(key, { version, transcript })
+      while (this.subagentLookupCache.size > 4) this.subagentLookupCache.delete(this.subagentLookupCache.keys().next().value!)
+      return transcript
+    }, 'metadata')
+  }
+
   async getSubagentTranscript(
     sessionId: string,
     agentId: string,
+    options: { bounded?: boolean; toolUseId?: string } = {},
   ): Promise<SubagentTranscript> {
+    if (options.toolUseId) return this.getSubagentRunLookup(sessionId, options.toolUseId, agentId)
     const found = await this.findSessionFile(sessionId)
-    if (!found) {
-      throw ApiError.notFound(`Session not found: ${sessionId}`)
+    if (!found) throw ApiError.notFound(`Session not found: ${sessionId}`)
+    const filePath = this.subagentTranscriptPath(found.projectDir, sessionId, agentId)
+    if (options.bounded) {
+      try {
+        // A byte-bounded small transcript can preserve the full Activity view,
+        // including more than 1000 tiny records. Large files use the tail page.
+        if ((await fs.stat(filePath)).size <= 1536 * 1024) {
+          return await withHistoryReadBudget(undefined, async () => {
+            const entries: RawEntry[] = []
+            let retainedBytes = 0
+            const scan = await streamBoundedHistory(filePath, entry => {
+              retainedBytes += Buffer.byteLength(JSON.stringify(entry))
+              if (retainedBytes > 2 * 1024 * 1024) throw new ApiError(413, 'Agent transcript changed beyond its viewing budget', 'SUBAGENT_RECORD_LIMIT')
+              if (entries.length >= 10_000) throw new ApiError(413, 'Agent transcript exceeds its record budget', 'SUBAGENT_RECORD_LIMIT')
+              entries.push(entry as RawEntry)
+            }, undefined, { maxRecordBytes: HISTORY_SEMANTIC_RECORD_BYTES })
+            return { messages: this.entriesToMessages(entries), taskNotifications: this.taskNotificationsFromEntries(entries), historyComplete: scan.omittedRecords === 0 }
+          })
+        }
+        const result = await readBoundedHistoryPage(filePath)
+        const projection = await this.projectHistoryPageEntries(filePath, result, undefined, true)
+        const entries = result.entries.map(item => item.entry as RawEntry)
+        return {
+          messages: this.entriesToMessages(projection.entries),
+          taskNotifications: this.taskNotificationsFromEntries(entries),
+          historyComplete: result.page.historyComplete,
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { messages: [], taskNotifications: [], historyComplete: true }
+        throw error
+      }
     }
-
-    const entries = await this.readJsonlFile(
-      this.subagentTranscriptPath(found.projectDir, sessionId, agentId),
-    )
-    return {
-      messages: this.entriesToMessages(entries),
-      taskNotifications: this.taskNotificationsFromEntries(entries),
-    }
+    const entries = await this.readJsonlFile(filePath)
+    return { messages: this.entriesToMessages(entries), taskNotifications: this.taskNotificationsFromEntries(entries) }
   }
 
   /**
@@ -3950,6 +4598,21 @@ export class SessionService {
    * `expectedOwnerAgentId` is the physical parent transcript id; null denotes
    * a root-owned tool call.
    */
+  private async readSubagentMetadata(filePath: string): Promise<Record<string, unknown>> {
+    const handle = await fs.open(filePath, 'r')
+    try {
+      const buffer = Buffer.alloc(64 * 1024 + 1)
+      let length = 0
+      while (length < buffer.length) {
+        const read = await handle.read(buffer, length, buffer.length - length, length)
+        if (!read.bytesRead) break
+        length += read.bytesRead
+      }
+      if (length > 64 * 1024) throw new ApiError(413, 'Agent metadata exceeds its viewing budget', 'SUBAGENT_METADATA_LIMIT')
+      return JSON.parse(buffer.subarray(0, length).toString('utf8')) as Record<string, unknown>
+    } finally { await handle.close() }
+  }
+
   async findSubagentAgentIdByToolUseId(
     sessionId: string,
     toolUseId: string,
@@ -3967,14 +4630,13 @@ export class SessionService {
       'subagents',
     )
     const files = await fs.readdir(subagentsDir).catch(() => [])
+    if (files.length > 4096) throw new ApiError(413, 'Agent directory exceeds its viewing budget', 'SUBAGENT_METADATA_LIMIT')
     const candidates: Array<{ agentId: string; ownerAgentId?: string }> = []
     let metadataComplete = true
 
     for (const metadataFile of files.filter((file) => file.endsWith('.meta.json'))) {
       try {
-        const metadata = JSON.parse(
-          await fs.readFile(path.join(subagentsDir, metadataFile), 'utf8'),
-        ) as Record<string, unknown>
+        const metadata = await this.readSubagentMetadata(path.join(subagentsDir, metadataFile))
         if (metadata.toolUseId !== toolUseId) continue
         const ownerAgentId = typeof metadata.ownerAgentId === 'string' && metadata.ownerAgentId
           ? metadata.ownerAgentId
@@ -3983,7 +4645,8 @@ export class SessionService {
           agentId: metadataFile.replace(/^agent-/, '').replace(/\.meta\.json$/, ''),
           ...(ownerAgentId ? { ownerAgentId } : {}),
         })
-      } catch {
+      } catch (error) {
+        if (error instanceof ApiError) throw error
         // A half-written sidecar must not hide the other candidates.
         metadataComplete = false
       }
@@ -4014,6 +4677,7 @@ export class SessionService {
   async getSubagentTranscriptFragmentsByAgentType(
     sessionId: string,
     agentType: string,
+    options: { bounded?: boolean; toolUseId?: string } = {},
   ): Promise<SubagentTranscriptFragment[]> {
     const found = await this.findSessionFile(sessionId)
     if (!found) {
@@ -4027,28 +4691,28 @@ export class SessionService {
       'subagents',
     )
     const files = await fs.readdir(subagentsDir).catch(() => [])
+    if (files.length > 4096) throw new ApiError(413, 'Agent directory exceeds its viewing budget', 'SUBAGENT_METADATA_LIMIT')
     const fragments: SubagentTranscriptFragment[] = []
 
     for (const metadataFile of files.filter((file) => file.endsWith('.meta.json'))) {
       try {
-        const metadata = JSON.parse(
-          await fs.readFile(path.join(subagentsDir, metadataFile), 'utf8'),
-        ) as Record<string, unknown>
+        const metadata = await this.readSubagentMetadata(path.join(subagentsDir, metadataFile))
         if (metadata.agentType !== agentType) continue
 
         const transcriptFile = metadataFile.replace(/\.meta\.json$/, '.jsonl')
         const transcriptPath = path.join(subagentsDir, transcriptFile)
-        const [entries, stat] = await Promise.all([
-          this.readJsonlFile(transcriptPath),
+        const [transcript, stat] = await Promise.all([
+          this.getSubagentTranscript(sessionId, transcriptFile.replace(/^agent-/, '').replace(/\.jsonl$/, ''), options),
           fs.stat(transcriptPath),
         ])
         fragments.push({
           agentId: transcriptFile.replace(/^agent-/, '').replace(/\.jsonl$/, ''),
-          messages: this.entriesToMessages(entries),
-          taskNotifications: this.taskNotificationsFromEntries(entries),
+          ...transcript,
           modifiedAt: stat.mtimeMs,
         })
-      } catch {
+        if (options.bounded && (fragments.length > 16 || Buffer.byteLength(JSON.stringify(fragments)) > 4 * 1024 * 1024)) throw new ApiError(413, 'Agent fragments exceed their viewing budget', 'SUBAGENT_FRAGMENTS_LIMIT')
+      } catch (error) {
+        if (error instanceof ApiError) throw error
         // A partially persisted fragment must not hide the other resumable runs.
       }
     }
@@ -4062,69 +4726,37 @@ export class SessionService {
     const found = await this.findSessionFile(sessionId)
     if (!found) return null
 
-    let count = 0
-    let last = ''
-    const agentToolUseIds = new Set<string>()
-    const resultLinks = new Map<string, string>()
-    await this.streamJsonlFile(found.filePath, (entry) => {
-      const agentToolUseId = this.extractAgentToolUseId(entry)
-      if (agentToolUseId) {
-        agentToolUseIds.add(agentToolUseId)
+    // This is an invalidation token, not a digest of message content. Trace
+    // polling must not parse hundreds of MB merely to decide whether to reload.
+    // Include every child transcript so in-flight agents (before their result
+    // links are persisted) also invalidate; metadata writes may also invalidate.
+    const hash = createHash('sha256')
+    const addFile = async (filePath: string): Promise<void> => {
+      try {
+        const stat = await fs.stat(filePath, { bigint: true })
+        hash.update(JSON.stringify([
+          filePath, String(stat.dev), String(stat.ino), String(stat.size),
+          String(stat.mtimeNs), String(stat.ctimeNs),
+        ]))
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        hash.update(JSON.stringify([filePath, 'missing']))
       }
-      if (entry.message?.role === 'user' && Array.isArray(entry.message.content)) {
-        for (const block of entry.message.content as ContentBlock[]) {
-          if (
-            block.type !== 'tool_result' ||
-            typeof block.tool_use_id !== 'string' ||
-            !agentToolUseIds.has(block.tool_use_id)
-          ) {
-            continue
-          }
-          const agentId = this.extractAgentIdFromResultText(
-            this.extractTextFromContent(block.content),
-          )
-          if (agentId) {
-            resultLinks.set(block.tool_use_id, agentId)
-          }
-        }
-      }
-      if (!this.isVisibleTranscriptMessageEntry(entry)) return
-      count += 1
-      const contentLength = safeJsonLength(entry.content) + safeJsonLength(entry.message?.content)
-      last = [
-        entry.uuid ?? entry.messageId ?? '',
-        entry.type ?? '',
-        entry.timestamp ?? '',
-        entry.parentUuid ?? '',
-        entry.parent_tool_use_id ?? '',
-        contentLength,
-      ].join(':')
-    })
-
-    const subagentSignatures = await Promise.all(
-      [...resultLinks.entries()].map(async ([parentToolUseId, agentId]) => {
-        let childCount = 0
-        let childLast = ''
-        await this.streamJsonlFile(this.subagentTranscriptPath(found.projectDir, sessionId, agentId), (entry) => {
-          if (!this.isVisibleTranscriptMessageEntry(entry)) return
-          childCount += 1
-          const contentLength = safeJsonLength(entry.content) + safeJsonLength(entry.message?.content)
-          childLast = [
-            parentToolUseId,
-            agentId,
-            entry.uuid ?? entry.messageId ?? '',
-            entry.type ?? '',
-            entry.timestamp ?? '',
-            entry.parentUuid ?? '',
-            entry.parent_tool_use_id ?? '',
-            contentLength,
-          ].join(':')
-        })
-        return `${parentToolUseId}:${agentId}:${childCount}:${childLast}`
-      }),
-    )
-
-    return `${count}:${last}:${subagentSignatures.join('|')}`
+    }
+    await addFile(found.filePath)
+    const subagentsDir = path.join(path.dirname(found.filePath), sessionId, 'subagents')
+    let children: string[]
+    try {
+      children = await fs.readdir(subagentsDir)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      children = []
+    }
+    // Sequential stats bound concurrent I/O even for sessions with many agents.
+    for (const name of children.filter(name => /^agent-.*\.jsonl$/.test(name)).sort()) {
+      await addFile(path.join(subagentsDir, name))
+    }
+    return hash.digest('hex')
   }
 
   /**
@@ -4134,7 +4766,9 @@ export class SessionService {
     workDir?: string,
     repositoryOptions?: CreateSessionRepositoryOptions,
     permissionMode?: string,
-  ): Promise<{ sessionId: string; workDir: string }> {
+    agentProfile: 'standard' | 'lean' = 'standard',
+  ): Promise<{ sessionId: string; workDir: string; agentProfile: 'standard' | 'lean' }> {
+    if (agentProfile === 'lean' && permissionMode === 'plan') throw new Error('Plan mode is unavailable in lean sessions. Choose another permission mode.')
     // Default to user home directory when no workDir specified
     const persist = this.shouldPersistSession()
     const resolvedWorkDir = workDir || os.homedir()
@@ -4185,6 +4819,7 @@ export class SessionService {
       type: 'session-meta',
       isMeta: true,
       workDir: absWorkDir,
+      agentProfile,
       repository: preparedWorkspace.repository,
       ...(permissionMode && VALID_SESSION_PERMISSION_MODES.has(permissionMode)
         ? { permissionMode }
@@ -4196,6 +4831,7 @@ export class SessionService {
       filePath, projectDir: sanitized, workDir: absWorkDir,
       repository: preparedWorkspace.repository, transcriptMessageCount: 0,
       customTitle: null,
+      agentProfile,
       ...(permissionMode && VALID_SESSION_PERMISSION_MODES.has(permissionMode)
         ? { permissionMode } : {}),
     })
@@ -4205,7 +4841,7 @@ export class SessionService {
     this.knownSessionKeys.add(this.memorySessionKey(sessionId))
     this.invalidateSessionListCache()
 
-    return { sessionId, workDir: absWorkDir }
+    return { sessionId, workDir: absWorkDir, agentProfile }
   }
 
   /**
@@ -4287,6 +4923,7 @@ export class SessionService {
     }
 
     await this.appendJsonlEntry(found.filePath, entry)
+    this.syncIndexedSessionTitle(sessionId, title)
     this.invalidateSessionListCache()
   }
 
@@ -4294,6 +4931,7 @@ export class SessionService {
    * Append an AI-generated title entry to a session's JSONL file.
    */
   async appendAiTitle(sessionId: string, title: string, persist = this.shouldPersistSession()): Promise<void> {
+    if (isSideChatId(sessionId)) return
     if (!persist || !this.shouldPersistSession()) {
       this.rememberPrivateTitle(sessionId, title)
       return
@@ -4306,23 +4944,18 @@ export class SessionService {
       aiTitle: title,
       timestamp: new Date().toISOString(),
     })
+    this.syncIndexedSessionTitle(sessionId, title)
     this.invalidateSessionListCache()
   }
 
   async getCustomTitle(sessionId: string): Promise<string | null> {
+    if (isSideChatId(sessionId)) return getSideChat(sessionId)?.launchInfo.customTitle ?? null
     const memory = this.memoryLaunchInfo.get(this.memorySessionKey(sessionId))
     if (memory?.customTitle) return memory.customTitle
     const found = await this.findSessionFile(sessionId)
     if (!found) return null
 
-    const entries = await this.readJsonlFile(found.filePath)
-    let customTitle: string | null = null
-    for (const entry of entries) {
-      if (entry.type === 'custom-title' && typeof entry.customTitle === 'string' && entry.customTitle.trim()) {
-        customTitle = entry.customTitle
-      }
-    }
-    return customTitle
+    return (await this.getMetadataProjection(found.filePath, found.projectDir)).customTitle
   }
 
   /**
@@ -4330,13 +4963,14 @@ export class SessionService {
    * First checks for stored session-meta entry, then falls back to desanitizePath.
    */
   async getSessionWorkDir(sessionId: string): Promise<string | null> {
+    if (isSideChatId(sessionId)) return getSideChat(sessionId)?.launchInfo.workDir ?? null
     const memory = this.memoryLaunchInfo.get(this.memorySessionKey(sessionId))
     if (memory) return memory.workDir
     const found = await this.findSessionFile(sessionId)
     if (!found) return null
 
-    const entries = await this.readJsonlFile(found.filePath)
-    return this.resolveWorkDirFromEntries(entries, found.projectDir)
+    const projection = await this.getMetadataProjection(found.filePath, found.projectDir)
+    return projection.launchInfo.workDir
   }
 
   async getSessionMessageCwd(
@@ -4346,7 +4980,11 @@ export class SessionService {
     const found = await this.findSessionFile(sessionId)
     if (!found) return null
 
-    const entries = await this.readJsonlFile(found.filePath)
+    // The id appears in its JSON-escaped form on the line that records it.
+    const encodedMessageId = JSON.stringify(messageId).slice(1, -1)
+    const { entries } = await this.readJsonlFileWithDiagnostics(found.filePath, {
+      mayContainEntry: (line) => line.includes(encodedMessageId),
+    })
     const entry = entries.find((candidate) => candidate.uuid === messageId)
     return typeof entry?.cwd === 'string' && entry.cwd.trim() ? entry.cwd : null
   }
@@ -4356,56 +4994,17 @@ export class SessionService {
    * Placeholder desktop-created sessions have zero transcript messages.
    */
   async getSessionLaunchInfo(sessionId: string): Promise<SessionLaunchInfo | null> {
+    if (isSideChatId(sessionId)) {
+      const side = getSideChat(sessionId)
+      return side && !side.closed ? { ...side.launchInfo } : null
+    }
     const memory = this.memoryLaunchInfo.get(this.memorySessionKey(sessionId))
     const found = await this.findSessionFile(sessionId)
     if (!found) return memory ? { ...memory, transcriptMessageCount: 0 } : null
 
-    const entries = await this.readJsonlFile(found.filePath)
-    const workDir = this.resolveWorkDirFromEntries(entries, found.projectDir) || process.cwd()
-    const repository = this.resolveRepositoryFromEntries(entries)
-    const worktreeSession = this.resolveWorktreeSessionFromEntries(entries)
-    const permissionMode = this.resolvePermissionModeFromEntries(entries)
-    let customTitle: string | null = null
-    let runtimeProviderId: string | null | undefined
-    let runtimeModelId: string | undefined
-    let effortLevel: string | undefined
-
-    for (const entry of entries) {
-      if (entry.type === 'custom-title' && typeof entry.customTitle === 'string') {
-        customTitle = entry.customTitle
-      }
-      if (entry.type === 'session-meta') {
-        const record = entry as Record<string, unknown>
-        if (record.runtimeProviderId === null || typeof record.runtimeProviderId === 'string') {
-          runtimeProviderId = record.runtimeProviderId as string | null
-        }
-        if (typeof record.runtimeModelId === 'string') {
-          runtimeModelId = record.runtimeModelId
-        }
-        if (
-          typeof record.effortLevel === 'string' &&
-          VALID_SESSION_EFFORT_LEVELS.has(record.effortLevel)
-        ) {
-          effortLevel = record.effortLevel
-        }
-      }
-    }
-    const transcriptMessageCount = this.countTranscriptMessages(entries)
-
-    return {
-      filePath: found.filePath,
-      projectDir: found.projectDir,
-      workDir,
-      repository,
-      worktreeSession,
-      customTitle,
-      permissionMode,
-      ...(runtimeProviderId !== undefined ? { runtimeProviderId } : {}),
-      ...(runtimeModelId ? { runtimeModelId } : {}),
-      ...(effortLevel ? { effortLevel } : {}),
-      ...memory,
-      transcriptMessageCount,
-    }
+    const projection = await this.getMetadataProjection(found.filePath, found.projectDir)
+    const projected = projection.launchInfo
+    return { ...projected, ...memory, transcriptMessageCount: projected.transcriptMessageCount }
   }
 
   async deleteSessionFile(sessionId: string): Promise<void> {
@@ -4419,7 +5018,9 @@ export class SessionService {
     sessionId: string,
     fallbackWorkDir?: string,
     preservedPermissionMode?: string,
+    preservedCustomTitle?: string | null,
   ): Promise<void> {
+    if (isSideChatId(sessionId)) throw ApiError.conflict('Open a new side chat to clear temporary history')
     const persist = this.shouldPersistSession()
     const nextEpoch = (this.taskNotificationMutationEpochs.get(sessionId) ?? 0) + 1
     this.taskNotificationMutationEpochs.set(sessionId, nextEpoch)
@@ -4440,7 +5041,9 @@ export class SessionService {
         } : null)
         if (info) {
           this.memoryLaunchInfo.set(this.memorySessionKey(sessionId), {
-            ...info, transcriptMessageCount: 0, customTitle: null,
+            ...info,
+            transcriptMessageCount: 0,
+            customTitle: preservedCustomTitle?.trim() || null,
             ...(preservedPermissionMode && VALID_SESSION_PERMISSION_MODES.has(preservedPermissionMode)
               ? { permissionMode: preservedPermissionMode } : {}),
           })
@@ -4462,15 +5065,47 @@ export class SessionService {
         throw ApiError.notFound(`Session not found: ${sessionId}`)
       }
 
-      const entries = await this.readJsonlFile(found.filePath)
-      const workDir = this.resolveWorkDirFromEntries(entries, found.projectDir) || fallbackWorkDir || process.cwd()
-      const repository = this.resolveRepositoryFromEntries(entries)
+      // Only the newest metadata survives a clear. Walk the transcript one
+      // record at a time so a large session is not parsed into one array.
+      const preserved = { workDir: undefined as string | undefined, cwd: undefined as string | undefined,
+        repository: undefined as PreparedSessionWorkspace['repository'] | undefined,
+        agentProfile: 'standard' as 'standard' | 'lean',
+        extra: {} as Record<string, unknown>,
+        permissionMode: undefined as string | undefined,
+        runtime: {} as { runtimeProviderId?: string | null, runtimeModelId?: string, effortLevel?: string, openAIFastMode?: boolean } }
+      await streamBoundedHistory(found.filePath, entry => {
+        const record = entry as RawEntry
+        if (record.type === 'session-meta') {
+          // Unknown extension fields merge as patches. The runtime selection does
+          // not: a complete selection without effortLevel means auto, so it is
+          // reduced exactly like the launch metadata projection instead.
+          const { runtimeProviderId, runtimeModelId, effortLevel: _effortLevel, openAIFastMode, ...extension } = entry
+          Object.assign(preserved.extra, extension)
+          if (runtimeProviderId === null || typeof runtimeProviderId === 'string') preserved.runtime.runtimeProviderId = runtimeProviderId
+          if (typeof runtimeModelId === 'string') preserved.runtime.runtimeModelId = runtimeModelId
+          preserved.runtime.effortLevel = resolveSessionEffortLevel(entry, preserved.runtime.effortLevel)
+          if (typeof openAIFastMode === 'boolean') preserved.runtime.openAIFastMode = openAIFastMode
+          if (record.agentProfile === 'standard' || record.agentProfile === 'lean') preserved.agentProfile = record.agentProfile
+          if (typeof (record as Record<string, unknown>).workDir === 'string') preserved.workDir = (record as Record<string, unknown>).workDir as string
+          if (typeof record.permissionMode === 'string' && VALID_SESSION_PERMISSION_MODES.has(record.permissionMode)) preserved.permissionMode = record.permissionMode
+        }
+        if (typeof record.cwd === 'string' && record.cwd.trim()) preserved.cwd = record.cwd
+        const repository = (record as Record<string, unknown>).repository
+        if (repository && typeof repository === 'object') preserved.repository = repository as PreparedSessionWorkspace['repository']
+      }, undefined, { maxRecordBytes: HISTORY_SEMANTIC_RECORD_BYTES }).catch(error => {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      })
+      const workDir = (preserved.workDir && normalizeDriveRootPathForPlatform(preserved.workDir))
+        || (preserved.cwd && normalizeDriveRootPathForPlatform(preserved.cwd))
+        || this.desanitizePath(found.projectDir) || fallbackWorkDir || process.cwd()
+      const repository = preserved.repository
       const permissionMode = (
         preservedPermissionMode &&
         VALID_SESSION_PERMISSION_MODES.has(preservedPermissionMode)
       )
         ? preservedPermissionMode
-        : this.resolvePermissionModeFromEntries(entries)
+        : preserved.permissionMode
+      const { runtime } = preserved
       const now = new Date().toISOString()
 
       const initialEntry = {
@@ -4485,21 +5120,40 @@ export class SessionService {
       }
 
       const metaEntry = {
+        ...preserved.extra,
+        agentProfile: preserved.agentProfile,
         type: 'session-meta',
         isMeta: true,
         workDir,
         repository,
         ...(permissionMode ? { permissionMode } : {}),
+        ...(runtime.runtimeProviderId !== undefined ? { runtimeProviderId: runtime.runtimeProviderId } : {}),
+        ...(runtime.runtimeModelId ? { runtimeModelId: runtime.runtimeModelId } : {}),
+        ...(runtime.effortLevel ? { effortLevel: runtime.effortLevel } : {}),
+        ...(runtime.openAIFastMode !== undefined ? { openAIFastMode: runtime.openAIFastMode } : {}),
         timestamp: now,
       }
+
+      const customTitleEntry = preservedCustomTitle?.trim()
+        ? {
+            type: 'custom-title',
+            customTitle: preservedCustomTitle.trim(),
+            timestamp: now,
+          }
+        : null
 
       if (!this.shouldPersistSession()) return
       this.memoryLaunchInfo.delete(this.memorySessionKey(sessionId))
       await fs.writeFile(
         found.filePath,
-        `${JSON.stringify(initialEntry)}\n${JSON.stringify(metaEntry)}\n`,
+        [initialEntry, metaEntry, ...(customTitleEntry ? [customTitleEntry] : [])]
+          .map(entry => JSON.stringify(entry))
+          .join('\n') + '\n',
         'utf-8',
       )
+      if (customTitleEntry) {
+        this.syncIndexedSessionTitle(sessionId, customTitleEntry.customTitle)
+      }
       this.invalidateSessionListCache()
     } catch (error) {
       // Clear aborts old-generation appends so none can land after a successful
@@ -4529,10 +5183,22 @@ export class SessionService {
       runtimeProviderId?: string | null
       runtimeModelId?: string
       effortLevel?: string
+      openAIFastMode?: boolean
     }
   ): Promise<void> {
+    if (isSideChatId(sessionId)) {
+      const side = getSideChat(sessionId)
+      if (side && !side.closed) {
+        Object.assign(side.launchInfo, metadata, {
+          effortLevel: resolveSessionEffortLevel(metadata, side.launchInfo.effortLevel),
+          openAIFastMode: typeof metadata.openAIFastMode === 'boolean' ? metadata.openAIFastMode : side.launchInfo.openAIFastMode,
+        })
+      }
+      return
+    }
     const persist = this.shouldPersistSession()
     const storedInfo = await this.getSessionLaunchInfo(sessionId)
+    if (storedInfo?.agentProfile === 'lean' && metadata.permissionMode === 'plan') throw new Error('Plan mode is unavailable in lean sessions. Choose another permission mode.')
     if (storedInfo) this.knownSessionKeys.add(this.memorySessionKey(sessionId))
     const workDir = normalizeDriveRootPathForPlatform(metadata.workDir)
     const projectDir = this.sanitizePath(workDir)
@@ -4553,8 +5219,8 @@ export class SessionService {
           ? { permissionMode: metadata.permissionMode } : {}),
         ...(metadata.runtimeProviderId !== undefined ? { runtimeProviderId: metadata.runtimeProviderId } : {}),
         ...(metadata.runtimeModelId ? { runtimeModelId: metadata.runtimeModelId } : {}),
-        ...(metadata.effortLevel && VALID_SESSION_EFFORT_LEVELS.has(metadata.effortLevel)
-          ? { effortLevel: metadata.effortLevel } : {}),
+        effortLevel: resolveSessionEffortLevel(metadata, previousInfo.effortLevel),
+        openAIFastMode: typeof metadata.openAIFastMode === 'boolean' ? metadata.openAIFastMode : previousInfo.openAIFastMode,
       })
     }
     if (!persist || !this.shouldPersistSession()) {
@@ -4567,7 +5233,7 @@ export class SessionService {
     let repository = metadata.repository
     if (!repository) {
       for (const match of matches) {
-        const candidate = this.resolveRepositoryFromEntries(await this.readJsonlFile(match.filePath))
+        const candidate = (await this.getMetadataProjection(match.filePath, match.projectDir)).launchInfo.repository
         if (candidate) {
           repository = candidate
           break
@@ -4577,9 +5243,43 @@ export class SessionService {
 
     const normalizedWorkDir = normalizeDriveRootPathForPlatform(metadata.workDir)
     const targetProjectDir = this.sanitizePath(normalizedWorkDir)
-    const targetFilePath = path.join(this.getProjectsDir(), targetProjectDir, `${sessionId}.jsonl`)
+    const requestedFilePath = path.join(this.getProjectsDir(), targetProjectDir, `${sessionId}.jsonl`)
+    // A session has one transcript. Startup can still name the directory it was
+    // launched from after the CLI has moved into its worktree and written the
+    // conversation there; metadata belongs on that file, not on a second copy.
+    let targetFilePath = requestedFilePath
+    for (const match of matches) {
+      if (match.filePath === requestedFilePath) continue
+      const entries = await this.readJsonlFile(match.filePath)
+      if (this.hasConversationTranscript(entries)) {
+        targetFilePath = match.filePath
+        break
+      }
+    }
 
-    if (!metadata.customTitle && !this.memoryLaunchInfo.has(this.memorySessionKey(sessionId))) {
+    // Startup names the directory the session was launched from, so a
+    // collaboration title can land on that placeholder. Once the conversation
+    // lives in another transcript, keep the title with the file that survives
+    // placeholder cleanup instead of letting the only copy be deleted.
+    let customTitle = metadata.customTitle ?? null
+    if (!customTitle) {
+      const target = matches.find((match) => match.filePath === targetFilePath)
+      const targetTitle = target
+        ? (await this.getMetadataProjection(target.filePath, target.projectDir)).customTitle
+        : null
+      if (!targetTitle) {
+        for (const match of matches) {
+          if (match.filePath === targetFilePath) continue
+          const title = (await this.getMetadataProjection(match.filePath, match.projectDir)).customTitle
+          if (title) {
+            customTitle = title
+            break
+          }
+        }
+      }
+    }
+
+    if (!customTitle && !this.memoryLaunchInfo.has(this.memorySessionKey(sessionId))) {
       if (this.metadataMatchesLaunchInfo(previousInfo, {
         ...metadata,
         workDir: normalizedWorkDir,
@@ -4595,6 +5295,7 @@ export class SessionService {
       type: 'session-meta',
       isMeta: true,
       workDir: normalizedWorkDir,
+      agentProfile: storedInfo?.agentProfile ?? 'standard',
       repository,
       ...(metadata.permissionMode && VALID_SESSION_PERMISSION_MODES.has(metadata.permissionMode)
         ? { permissionMode: metadata.permissionMode }
@@ -4606,15 +5307,17 @@ export class SessionService {
       ...(metadata.effortLevel && VALID_SESSION_EFFORT_LEVELS.has(metadata.effortLevel)
         ? { effortLevel: metadata.effortLevel }
         : {}),
+      ...(typeof metadata.openAIFastMode === 'boolean' ? { openAIFastMode: metadata.openAIFastMode } : {}),
       timestamp: new Date().toISOString(),
     })
 
-    if (metadata.customTitle && this.canPersistTitle(sessionId, metadata.customTitle)) {
+    if (customTitle && this.canPersistTitle(sessionId, customTitle)) {
       await this.appendJsonlEntry(targetFilePath, {
         type: 'custom-title',
-        customTitle: metadata.customTitle,
+        customTitle,
         timestamp: new Date().toISOString(),
       })
+      this.syncIndexedSessionTitle(sessionId, customTitle)
     }
     this.invalidateSessionListCache()
   }
@@ -4635,6 +5338,11 @@ export class SessionService {
     }
 
     const keepProjectDir = this.sanitizePath(normalizeDriveRootPathForPlatform(keepWorkDir))
+    // Windows and default macOS volumes are case-insensitive: `D--repo` and
+    // `d--repo` are one folder, and readdir reports whichever spelling created
+    // it. Compare file identity so the CLI's own transcript, still metadata-only
+    // when init arrives, is never mistaken for a stray placeholder.
+    const keepFile = await statFileIdentity(path.join(projectsDir, keepProjectDir, `${sessionId}.jsonl`))
     let removed = 0
     for (const projectDir of projectDirs) {
       if (!projectDir.isDirectory()) continue
@@ -4643,7 +5351,8 @@ export class SessionService {
       const entries = await this.readJsonlFile(filePath)
       if (entries.length === 0) continue
 
-      if (this.countTranscriptMessages(entries) > 0) continue
+      if (this.hasConversationTranscript(entries)) continue
+      if (keepFile && isSameFileIdentity(keepFile, await statFileIdentity(filePath))) continue
 
       await fs.rm(filePath, { force: true })
       removed += 1
@@ -4683,33 +5392,51 @@ export class SessionService {
     }
 
     const removedIds = new Set(removedMessageIds)
-    const filteredEntries = entries.filter(
-      (entry) => {
-        if (typeof entry.uuid !== 'string') return true
-        if (removedIds.has(entry.uuid)) return false
-        if (
-          entry.message?.role &&
-          (entry.type === 'user' || entry.type === 'assistant' || entry.type === 'system')
-        ) {
-          return remainingMessageIds.has(entry.uuid)
-        }
-        return true
-      },
-    )
-
-    const content =
-      filteredEntries.length > 0
-        ? filteredEntries.map((entry) => JSON.stringify(entry)).join('\n') + '\n'
-        : ''
+    const kept = (entry: RawEntry): boolean => {
+      if (typeof entry.uuid !== 'string') return true
+      if (removedIds.has(entry.uuid)) return false
+      if (
+        entry.message?.role &&
+        (entry.type === 'user' || entry.type === 'assistant' || entry.type === 'system')
+      ) {
+        return remainingMessageIds.has(entry.uuid)
+      }
+      return true
+    }
+    // Copy the original lines that survive. Re-serializing every retained entry
+    // would hold the whole transcript as one string on the request thread.
     const transcriptStats = await fs.stat(found.filePath)
     const tempFilePath = `${found.filePath}.rewind-${crypto.randomUUID()}.tmp`
+    const output = createWriteStream(tempFilePath, { mode: transcriptStats.mode })
+    let failed = false
+    const fail = (error: Error) => { if (!failed) { failed = true; output.destroy(error) } }
     try {
-      await fs.writeFile(tempFilePath, content, {
-        encoding: 'utf-8',
-        mode: transcriptStats.mode,
+      await new Promise<void>((resolve, reject) => {
+        output.on('error', reject)
+        output.on('finish', resolve)
+        void (async () => {
+          const input = createReadStream(found.filePath, { encoding: 'utf8' })
+          try {
+            for await (const line of createInterface({ input, crlfDelay: Infinity })) {
+              if (line.trim()) {
+                try {
+                  if (!kept(JSON.parse(line) as RawEntry)) continue
+                } catch { /* Keep a line the transcript reader would also keep. */ }
+              }
+              if (!output.write(`${line}\n`)) await new Promise<void>(resume => output.once('drain', resume))
+            }
+            output.end()
+          } catch (error) {
+            fail(error instanceof Error ? error : new Error(String(error)))
+          } finally {
+            input.destroy()
+          }
+        })()
       })
+      if (!this.shouldPersistSession()) return { removedCount: 0, removedMessageIds: [] }
       await fs.rename(tempFilePath, found.filePath)
     } finally {
+      output.destroy()
       await fs.rm(tempFilePath, { force: true })
     }
     this.invalidateSessionListCache()
@@ -4720,18 +5447,169 @@ export class SessionService {
     }
   }
 
+  /**
+   * Bounded readers only need each tracked path's earliest backup, but every
+   * snapshot repeats all files tracked so far. Pass one fixes each message's
+   * order and final record (updates replace a message's snapshot in place);
+   * pass two keeps, per path, the backup from the earliest message whose final
+   * snapshot holds it. Memory follows messages plus paths, not their product.
+   * A rewind replaces the transcript by rename, which would shift the line
+   * numbers pass one recorded; appends only add lines after them. A result
+   * read across a replacement is discarded and read again.
+   */
+  private async reduceFileHistoryBaselines(filePath: string): Promise<RawEntry[]> {
+    const identity = () => fs.stat(filePath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const before = await identity()
+      if (!before) return []
+      const baselines = await this.reduceFileHistoryBaselinesOnce(filePath)
+      const after = await identity()
+      if (after && after.dev === before.dev && after.ino === before.ino && after.size >= before.size) {
+        return baselines
+      }
+    }
+    throw new Error('Transcript kept changing while reading file history')
+  }
+
+  private async reduceFileHistoryBaselinesOnce(filePath: string): Promise<RawEntry[]> {
+    const snapshotMessageIdOf = (entry: RawEntry) =>
+      entry.type !== 'file-history-snapshot' || !entry.snapshot
+        ? null
+        : typeof entry.snapshot.messageId === 'string'
+          ? entry.snapshot.messageId
+          : typeof entry.messageId === 'string' ? entry.messageId : null
+    const orderByMessageId = new Map<string, number>()
+    const finalLineByMessageId = new Map<string, number>()
+    await this.forEachSnapshotLine(filePath, (entry, lineNumber) => {
+      const messageId = snapshotMessageIdOf(entry)
+      if (!messageId) return
+      if (!orderByMessageId.has(messageId)) orderByMessageId.set(messageId, orderByMessageId.size)
+      finalLineByMessageId.set(messageId, lineNumber)
+    })
+
+    const earliest = new Map<string, { order: number; backup: unknown }>()
+    await this.forEachSnapshotLine(filePath, (entry, lineNumber) => {
+      const messageId = snapshotMessageIdOf(entry)
+      if (!messageId || finalLineByMessageId.get(messageId) !== lineNumber) return
+      const backups = entry.snapshot!.trackedFileBackups
+      if (!backups || typeof backups !== 'object' || Array.isArray(backups)) return
+      const order = orderByMessageId.get(messageId)!
+      for (const [trackingPath, backup] of Object.entries(backups)) {
+        const current = earliest.get(trackingPath)
+        if (!current || order < current.order) earliest.set(trackingPath, { order, backup })
+      }
+      if (earliest.size > MAX_FILE_HISTORY_BASELINE_PATHS) {
+        throw new ApiError(413, 'File history exceeds its viewing budget', 'HISTORY_WORKSPACE_LIMIT')
+      }
+    })
+    const firstMessageId = orderByMessageId.keys().next().value
+    if (earliest.size === 0 || firstMessageId === undefined) return []
+    return [{
+      type: 'file-history-snapshot',
+      snapshot: {
+        messageId: firstMessageId,
+        trackedFileBackups: Object.fromEntries([...earliest].map(([trackingPath, { backup }]) => [trackingPath, backup])),
+      },
+    }]
+  }
+
+  /** Parses only lines that can hold a snapshot, numbering every line from the start. */
+  private async forEachSnapshotLine(
+    filePath: string,
+    onEntry: (entry: RawEntry, lineNumber: number, line: string) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const stream = createReadStream(filePath, { encoding: 'utf8' })
+    const lines = createInterface({ input: stream, crlfDelay: Infinity })
+    let lineNumber = 0
+    try {
+      for await (const line of lines) {
+        signal?.throwIfAborted()
+        lineNumber++
+        if (!line.includes('file-history-snapshot')) continue
+        let entry: RawEntry
+        try {
+          entry = JSON.parse(line) as RawEntry
+        } catch {
+          continue
+        }
+        onEntry(entry, lineNumber, line)
+      }
+    } catch (err: unknown) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+    } finally {
+      lines.close()
+      stream.destroy()
+    }
+  }
+
   async getSessionFileHistorySnapshots(
     sessionId: string,
+    options: {
+      bounded?: boolean
+      /** Charge every snapshot kept, since each repeats all tracked files. */
+      budget?: TranscriptReadBudget
+    } = {},
   ): Promise<FileHistorySnapshot[]> {
+    if (isSideChatId(sessionId)) {
+      const side = getSideChat(sessionId)
+      if (!side || side.closed) throw ApiError.notFound('Side chat expired')
+      return []
+    }
     const found = await this.findSessionFile(sessionId)
     if (!found) {
       throw ApiError.notFound(`Session not found: ${sessionId}`)
     }
 
-    const entries = await this.readTargetedJsonlEntries(
-      found,
-      ['file-history-snapshot'],
-    ) ?? await this.readJsonlFile(found.filePath)
+    let entries: RawEntry[]
+    if (options.bounded) {
+      const stat = await fs.stat(found.filePath, { bigint: true })
+      // The transcript is immutable between polls, but its interpreted token budget
+    // also depends on editable provider settings and process-level overrides.
+    const providers = await this.providerService.listProviders().catch(() => null)
+    const contextRevision = createHash('sha256').update(JSON.stringify({
+      activeId: providers?.activeId,
+      providers: providers?.providers.map(provider => ({
+        id: provider.id,
+        models: provider.models,
+        modelContextWindows: provider.modelContextWindows,
+        model1mSupport: provider.model1mSupport,
+        autoCompactWindow: provider.autoCompactWindow,
+      })),
+      env: [
+        MODEL_CONTEXT_WINDOWS_ENV_KEY, 'CLAUDE_CODE_DISABLE_1M_CONTEXT',
+        'CLAUDE_CODE_MAX_CONTEXT_TOKENS', 'USER_TYPE', 'ANTHROPIC_BASE_URL',
+        'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX',
+        'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_AZURE_OPENAI',
+      ].map(name => process.env[name] ?? null),
+    })).digest('hex')
+    const key = `${found.filePath}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${contextRevision}`
+      let request = this.uiFileHistoryReads.get(key)
+      if (!request) {
+        request = withHistoryReadBudget(undefined, () => this.reduceFileHistoryBaselines(found.filePath), 'recovery')
+        this.uiFileHistoryReads.set(key, request)
+        while (this.uiFileHistoryReads.size > 8) this.uiFileHistoryReads.delete(this.uiFileHistoryReads.keys().next().value!)
+      }
+      try { entries = await request }
+      catch (error) { this.uiFileHistoryReads.delete(key); throw error }
+    } else if (options.budget) {
+      // The index would materialize every snapshot before it could be charged.
+      const budget = options.budget
+      entries = []
+      await this.forEachSnapshotLine(found.filePath, (entry, _lineNumber, line) => {
+        if (entry.type !== 'file-history-snapshot') return
+        chargeRetained(budget, line.length)
+        entries.push(entry)
+      }, budget.signal)
+    } else {
+      entries = await this.readTargetedJsonlEntries(found, ['file-history-snapshot']) ??
+        (await this.readJsonlFileWithDiagnostics(found.filePath, {
+          mayContainEntry: (line) => line.includes('file-history-snapshot'),
+        })).entries
+    }
     const snapshotsByMessageId = new Map<string, FileHistorySnapshot>()
 
     for (const entry of entries) {
@@ -4832,7 +5710,7 @@ export class SessionService {
 
     const entries = await this.readTargetedJsonlEntries(
       found,
-      ['user', PERSISTED_TASK_NOTIFICATION_ENTRY_TYPE],
+      ['user', 'attachment', 'queue-operation', PERSISTED_TASK_NOTIFICATION_ENTRY_TYPE],
     ) ?? await this.readJsonlFile(found.filePath)
     return this.taskNotificationsFromEntries(entries)
   }
@@ -4846,7 +5724,7 @@ export class SessionService {
         ? this.parsePersistedTaskNotification(entry.taskNotification, entry.timestamp)
         : entry.message?.role === 'user'
           ? this.parseTaskNotificationContent(entry.message.content, entry.timestamp)
-          : null
+          : this.parseQueuedTaskNotification(entry)
       if (notification) {
         notifications.set(sessionTaskNotificationIdentity(notification), notification)
       }
@@ -4862,7 +5740,6 @@ export class SessionService {
     const messages: MessageEntry[] = []
     const entriesByUuid = new Map<string, RawEntry>()
     const parentToolUseIdCache = new Map<string, string | undefined>()
-    let suppressTaskNotificationResponse = false
 
     for (const entry of entries) {
       if (typeof entry.uuid === 'string' && entry.uuid.length > 0) {
@@ -4880,26 +5757,14 @@ export class SessionService {
       // Only process transcript entries (user / assistant / system with messages)
       if (!entry.message?.role) continue
 
-      // Skip meta entries (CLI internal bookkeeping)
-      if (entry.isMeta) continue
+      // Skip meta entries (CLI internal bookkeeping). Collaboration deliveries
+      // are the exception: the isMeta prompt carries a real cross-session
+      // message that must render as an ordinary user-position bubble.
+      if (entry.isMeta && !parseSessionCollaborationEnvelope(entry.message.content)) continue
 
-      const isTaskNotification =
-        entry.message.role === 'user' &&
-        this.isTaskNotificationContent(entry.message.content)
-      if (isTaskNotification) {
-        suppressTaskNotificationResponse = true
-        continue
-      }
-
-      if (
-        entry.message.role === 'user' &&
-        !this.isToolResultContent(entry.message.content)
-      ) {
-        suppressTaskNotificationResponse = false
-      } else if (suppressTaskNotificationResponse) {
-        continue
-      }
-
+      // The queued <task-notification> turn is system plumbing and is hidden here (the
+      // Activity cards come from its notification data). What the assistant does in
+      // response is ordinary conversation, so it is never dropped with it.
       if (this.shouldHideTranscriptEntry(entry)) continue
 
       // Skip non-transcript entry types

@@ -12,6 +12,7 @@ import { handleSettingsApi } from '../api/settings.js'
 import { handleModelsApi } from '../api/models.js'
 import { handleStatusApi, resetUsage, addUsage } from '../api/status.js'
 import { ProviderService } from '../services/providerService.js'
+import { clearDeepSeekAccountModelCatalogCache } from '../../services/deepseekAuth/modelCatalog.js'
 import { hahaOAuthService } from '../services/hahaOAuthService.js'
 import { hahaOpenAIOAuthService } from '../services/hahaOpenAIOAuthService.js'
 import {
@@ -502,7 +503,83 @@ describe('Settings API', () => {
 
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body).toEqual({ agentTeamsEnabled: true })
+    expect(body).toEqual({ agentTeamsEnabled: true, leanModeEnabled: false, autoUpdateEnabled: true, maxConcurrentSubagents: null })
+  })
+
+  it('读取旧设置为不限，并通过 API 保存数量和恢复不限', async () => {
+    const settingsPath = path.join(tmpDir, 'settings.json')
+    const legacy = { env: { KEEP_ME: 'unchanged' }, futureSetting: { keep: true } }
+    const original = JSON.stringify(legacy)
+    await fs.writeFile(settingsPath, original)
+    const initial = makeRequest('GET', '/api/settings/user')
+    const response = await handleSettingsApi(initial.req, initial.url, initial.segments)
+    expect(await response.json()).toMatchObject({ maxConcurrentSubagents: null, ...legacy })
+    expect(await fs.readFile(settingsPath, 'utf-8')).toBe(original)
+
+    for (const limit of [4, 1, null]) {
+      const put = makeRequest('PUT', '/api/settings/user', { maxConcurrentSubagents: limit })
+      expect((await handleSettingsApi(put.req, put.url, put.segments)).status).toBe(200)
+      const get = makeRequest('GET', '/api/settings/user')
+      const saved = await handleSettingsApi(get.req, get.url, get.segments)
+      expect(await saved.json()).toMatchObject({ maxConcurrentSubagents: limit, ...legacy })
+      expect(JSON.parse(await fs.readFile(settingsPath, 'utf-8'))).toEqual({ ...legacy, maxConcurrentSubagents: limit })
+    }
+  })
+
+  it.each([0, -1, 1.5, '3', false, {}, Number.MAX_SAFE_INTEGER + 1])('API 拒绝非法并发上限 %j 且不改写设置', async value => {
+    const put = makeRequest('PUT', '/api/settings/user', { maxConcurrentSubagents: value })
+    expect((await handleSettingsApi(put.req, put.url, put.segments)).status).toBe(400)
+    expect(await new SettingsService().getUserSettings()).toEqual({})
+  })
+
+  it('persists lean mode through the user settings API and preserves unrelated fields', async () => {
+    const settingsPath = path.join(tmpDir, 'settings.json')
+    const original = JSON.stringify({ futureSetting: { keep: true } })
+    await fs.writeFile(settingsPath, original)
+    const initial = makeRequest('GET', '/api/settings/user')
+    const oldSettings = await handleSettingsApi(initial.req, initial.url, initial.segments)
+    expect(await oldSettings.json()).toMatchObject({ leanModeEnabled: false, futureSetting: { keep: true } })
+    expect(await fs.readFile(settingsPath, 'utf-8')).toBe(original)
+
+    for (const enabled of [true, false]) {
+      const put = makeRequest('PUT', '/api/settings/user', { leanModeEnabled: enabled })
+      expect((await handleSettingsApi(put.req, put.url, put.segments)).status).toBe(200)
+      const get = makeRequest('GET', '/api/settings/user')
+      const response = await handleSettingsApi(get.req, get.url, get.segments)
+      expect(await response.json()).toMatchObject({ leanModeEnabled: enabled, futureSetting: { keep: true } })
+      expect(JSON.parse(await fs.readFile(settingsPath, 'utf-8'))).toEqual({ futureSetting: { keep: true }, leanModeEnabled: enabled })
+    }
+  })
+
+  it.each(['false', null, 1])('rejects invalid lean mode preference %j without changing settings', async value => {
+    const put = makeRequest('PUT', '/api/settings/user', { leanModeEnabled: value })
+    expect((await handleSettingsApi(put.req, put.url, put.segments)).status).toBe(400)
+    expect(await new SettingsService().getUserSettings()).toEqual({})
+  })
+
+  it('persists automatic updates through the user settings API and preserves unrelated fields', async () => {
+    const settingsPath = path.join(tmpDir, 'settings.json')
+    const original = JSON.stringify({ futureSetting: { keep: true } })
+    await fs.writeFile(settingsPath, original)
+    const initial = makeRequest('GET', '/api/settings/user')
+    const oldSettings = await handleSettingsApi(initial.req, initial.url, initial.segments)
+    expect(await oldSettings.json()).toMatchObject({ autoUpdateEnabled: true, futureSetting: { keep: true } })
+    expect(await fs.readFile(settingsPath, 'utf-8')).toBe(original)
+
+    for (const enabled of [false, true]) {
+      const put = makeRequest('PUT', '/api/settings/user', { autoUpdateEnabled: enabled })
+      expect((await handleSettingsApi(put.req, put.url, put.segments)).status).toBe(200)
+      const get = makeRequest('GET', '/api/settings/user')
+      const response = await handleSettingsApi(get.req, get.url, get.segments)
+      expect(await response.json()).toMatchObject({ autoUpdateEnabled: enabled, futureSetting: { keep: true } })
+      expect(JSON.parse(await fs.readFile(settingsPath, 'utf-8'))).toEqual({ futureSetting: { keep: true }, autoUpdateEnabled: enabled })
+    }
+  })
+
+  it.each(['false', null, 1])('rejects invalid automatic update preference %j without changing settings', async value => {
+    const put = makeRequest('PUT', '/api/settings/user', { autoUpdateEnabled: value })
+    expect((await handleSettingsApi(put.req, put.url, put.segments)).status).toBe(400)
+    expect(await new SettingsService().getUserSettings()).toEqual({})
   })
 
   it('persists the General team preference across reads and overrides legacy env', async () => {
@@ -945,6 +1022,22 @@ describe('Models API', () => {
         context: '1m',
       },
       {
+        id: 'claude-opus-5-5',
+        name: 'Opus 5.5',
+        description: 'Best for complex agentic coding and enterprise work',
+        context: '1m',
+        defaultReasoningEffort: 'medium',
+        supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      },
+      {
+        id: 'claude-opus-5',
+        name: 'Opus 5',
+        description: 'Best for complex agentic coding and enterprise work',
+        context: '1m',
+        defaultReasoningEffort: 'high',
+        supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      },
+      {
         id: 'claude-opus-4-8',
         name: 'Opus 4.8',
         description: 'Best for complex agentic coding and enterprise work',
@@ -953,11 +1046,27 @@ describe('Models API', () => {
         supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
       },
       {
+        id: 'claude-sonnet-5-5',
+        name: 'Sonnet 5.5',
+        description: 'Best combination of speed and intelligence',
+        context: '1m',
+        defaultReasoningEffort: 'medium',
+        supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      },
+      {
         id: 'claude-sonnet-5',
         name: 'Sonnet 5',
         description: 'Best combination of speed and intelligence',
         context: '1m',
         defaultReasoningEffort: 'high',
+        supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      },
+      {
+        id: 'claude-haiku-5-5',
+        name: 'Haiku 5.5',
+        description: 'Fastest for high-volume, latency-sensitive tasks',
+        context: '1m',
+        defaultReasoningEffort: 'medium',
         supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
       },
       {
@@ -1161,7 +1270,8 @@ describe('Models API', () => {
 
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body.model.id).toBe('claude-opus-4-8')
+    // The CLI launches without an explicit model here and its `opus` alias is Opus 5.5.
+    expect(body.model).toMatchObject({ id: 'claude-opus-5-5', name: 'Opus 5.5' })
   })
 
   it('GET /api/models/current should replace the legacy opus[1m] default with the Claude OAuth Pro default', async () => {
@@ -1184,8 +1294,9 @@ describe('Models API', () => {
     const currentBody = await currentResponse.json()
 
     expect(currentBody.model).toMatchObject({
-      id: 'claude-sonnet-5',
-      name: 'Sonnet 5',
+      id: 'claude-sonnet-5-5',
+      name: 'Sonnet 5.5',
+      defaultReasoningEffort: 'medium',
     })
 
     const listRequest = makeRequest('GET', '/api/models')
@@ -1198,8 +1309,12 @@ describe('Models API', () => {
     expect(listBody.models.map((model: { id: string }) => model.id)).toEqual([
       'claude-fable-5-1',
       'claude-fable-5',
+      'claude-opus-5-5',
+      'claude-opus-5',
       'claude-opus-4-8',
+      'claude-sonnet-5-5',
       'claude-sonnet-5',
+      'claude-haiku-5-5',
       'claude-haiku-4-5',
     ])
   })
@@ -1219,8 +1334,9 @@ describe('Models API', () => {
     const body = await response.json()
 
     expect(body.model).toMatchObject({
-      id: 'claude-opus-4-8',
-      name: 'Opus 4.8',
+      id: 'claude-opus-5-5',
+      name: 'Opus 5.5',
+      defaultReasoningEffort: 'medium',
     })
   })
 
@@ -1364,6 +1480,10 @@ describe('Models API', () => {
       name: 'ChatGPT Official',
     })
     expect(body.models.map((model) => model.id)).toEqual([
+      'gpt-6-astra',
+      'gpt-6-sol',
+      'gpt-6-luna',
+      'gpt-6.1-sol',
       'gpt-5.6-sol',
       'gpt-5.6-terra',
       'gpt-5.6-luna',
@@ -1371,11 +1491,21 @@ describe('Models API', () => {
       'gpt-5.4',
       'gpt-5.5',
       'gpt-5.4-mini',
-      'gpt-6-astra',
     ])
     expect(body.models[0]).toMatchObject({
-      id: 'gpt-5.6-sol',
+      id: 'gpt-6-astra',
       defaultReasoningEffort: 'low',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    })
+    expect(body.models.find(model => model.id === 'gpt-6.1-sol')).toMatchObject({
+      id: 'gpt-6.1-sol',
+      context: '258400',
+      defaultReasoningEffort: 'low',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    })
+    expect(body.models[1]).toMatchObject({
+      id: 'gpt-6-sol',
+      defaultReasoningEffort: 'medium',
       supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     })
   })
@@ -1476,10 +1606,13 @@ describe('Models API', () => {
     }
     expect(body.provider).toEqual({ id: 'grok-official', name: 'Grok Official' })
     expect(body.models.map((model) => model.id)).toEqual([
+      'grok-4.7',
+      'grok-4.7-build-fast',
       'grok-4.6',
       'grok-4.5',
-      'grok-composer-2.5-fast',
     ])
+    expect(body.models.find((model) => model.id === 'grok-4.7')?.context).toBe('500000')
+    expect(body.models.find((model) => model.id === 'grok-4.7-build-fast')?.context).toBe('500000')
     expect(body.models.find((model) => model.id === 'grok-4.6')?.context).toBe('500000')
     expect(body.models.find((model) => model.id === 'grok-4.5')?.context).toBe('500000')
   })
@@ -1495,13 +1628,122 @@ describe('Models API', () => {
     expect(body.model).toMatchObject({ id: 'grok-4.5', name: 'Grok 4.5' })
   })
 
+  it('GET /api/models lists the account models, not the API-key preset ids, when DeepSeek Account is active', async () => {
+    const providerSvc = new ProviderService()
+    await providerSvc.activateProvider('deepseek-account')
+
+    const { req, url, segments } = makeRequest('GET', '/api/models')
+    const res = await handleModelsApi(req, url, segments)
+    const body = await res.json() as {
+      models: Array<{ id: string; name: string; description: string; supportedReasoningEfforts?: string[] }>
+      provider: { id: string; name: string }
+    }
+    expect(body.provider).toEqual({ id: 'deepseek-account', name: 'DeepSeek Account' })
+    // Signed out, so the bundled account catalog names the alias rows; the
+    // account listing does not include `deepseek-v4-flash`, and the `[1m]` alias
+    // is the same model as the listed `deepseek-v4-pro`.
+    expect(body.models.map((model) => [model.id, model.name])).toEqual([
+      ['deepseek-v4-pro[1m]', 'DeepSeek-V4-Pro'],
+      ['deepseek-flash', 'DeepSeek-V4.1-Flash'],
+    ])
+    expect(body.models[1]?.description).toBe('Haiku model')
+    expect(body.models[1]?.supportedReasoningEfforts).toEqual(
+      body.models[0]?.supportedReasoningEfforts,
+    )
+  })
+
+  it('persists and reads a DeepSeek Account model from managed settings', async () => {
+    const providerSvc = new ProviderService()
+    await providerSvc.activateProvider('deepseek-account')
+    const put = makeRequest('PUT', '/api/models/current', { modelId: 'deepseek-flash' })
+    expect((await handleModelsApi(put.req, put.url, put.segments)).status).toBe(200)
+
+    const get = makeRequest('GET', '/api/models/current')
+    const body = await (await handleModelsApi(get.req, get.url, get.segments)).json()
+    expect(body.model).toMatchObject({ id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash' })
+  })
+
+  describe('GET /api/models/catalog', () => {
+    afterEach(() => {
+      clearDeepSeekAccountModelCatalogCache()
+    })
+
+    it('reads the signed-in DeepSeek account listing even while another provider is active', async () => {
+      const providerSvc = new ProviderService()
+      await providerSvc.activateProvider('grok-official')
+      await fs.mkdir(path.join(tmpDir, 'cc-haha'), { recursive: true })
+      await fs.writeFile(
+        path.join(tmpDir, 'cc-haha', 'deepseek-oauth.json'),
+        JSON.stringify({ token: 'fake-account-token', issuer: 'https://platform.deepseek.com', deviceId: 'fake-device' }),
+      )
+      await fs.writeFile(
+        path.join(tmpDir, 'settings.json'),
+        JSON.stringify({ network: { proxy: { mode: 'manual', url: 'http://127.0.0.1:7890' } } }),
+      )
+      const seen: Array<{ url: string; token: string | null; proxy?: string }> = []
+      const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+        input: RequestInfo | URL,
+        init?: RequestInit,
+      ) => {
+        seen.push({
+          url: String(input),
+          token: new Headers(init?.headers).get('x-dsh-auth-token'),
+          proxy: (init as RequestInit & { proxy?: string } | undefined)?.proxy,
+        })
+        return Response.json({
+          data: [
+            {
+              id: 'deepseek-flash',
+              name: 'DeepSeek-V4.1-Flash',
+              context_window: 1048576,
+              api_capabilities: { anthropic_messages: {} },
+            },
+            { id: 'deepseek-v5-preview', name: 'DeepSeek-V5-Preview', api_capabilities: { anthropic_messages: {} } },
+          ],
+        })
+      }) as typeof fetch)
+
+      try {
+        const { req, url, segments } = makeRequest('GET', '/api/models/catalog?provider=deepseek-account')
+        const res = await handleModelsApi(req, url, segments)
+        expect(res.status).toBe(200)
+        const body = await res.json() as { models: Array<{ id: string; name: string; context: string }> }
+        expect(body.models.map((model) => [model.id, model.name, model.context])).toEqual([
+          ['deepseek-flash', 'DeepSeek-V4.1-Flash', '1048576'],
+          ['deepseek-v5-preview', 'DeepSeek-V5-Preview', ''],
+        ])
+        // Through the manual proxy from Network settings, like the sign-in requests.
+        expect(seen).toEqual([{
+          url: 'https://api.deepseek.com/models',
+          token: 'fake-account-token',
+          proxy: 'http://127.0.0.1:7890',
+        }])
+      } finally {
+        fetchSpy.mockRestore()
+      }
+    })
+
+    it('lists the Claude models for the Claude card and rejects unknown providers', async () => {
+      const claude = makeRequest('GET', '/api/models/catalog?provider=claude-official')
+      const claudeBody = await (await handleModelsApi(claude.req, claude.url, claude.segments)).json() as {
+        models: Array<{ id: string }>
+      }
+      expect(claudeBody.models.map((model) => model.id)).toContain('claude-opus-5-5')
+
+      for (const target of ['/api/models/catalog?provider=saved-provider', '/api/models/catalog']) {
+        const request = makeRequest('GET', target)
+        expect((await handleModelsApi(request.req, request.url, request.segments)).status).toBe(404)
+      }
+    })
+  })
+
   it('GET /api/effort should return default effort level', async () => {
     const { req, url, segments } = makeRequest('GET', '/api/effort')
     const res = await handleModelsApi(req, url, segments)
 
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body.level).toBe('max')
+    expect(body.level).toBe('low')
     expect(body.available).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
   })
 
@@ -1514,7 +1756,7 @@ describe('Models API', () => {
 
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body.level).toBe('max')
+    expect(body.level).toBe('low')
     expect(body.available).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
   })
 
@@ -1545,16 +1787,17 @@ describe('Model Options', () => {
   beforeEach(setup)
   afterEach(teardown)
 
-  it('defaults Anthropic API users to Opus 4.8 and exposes the current official options once', () => {
+  it('defaults Anthropic API users to Opus 5.5 and exposes the current official options once', () => {
     process.env.ANTHROPIC_API_KEY = 'test-api-key'
 
-    expect(getDefaultMainLoopModelSetting()).toBe('claude-opus-4-8')
+    expect(getDefaultMainLoopModelSetting()).toBe('claude-opus-5-5')
 
     const options = getModelOptions()
     const values = options.map(option => option.value)
 
-    expect(options[0]?.description).toContain('Opus 4.8')
-    expect(options[0]?.description).toContain('$5')
+    expect(options[0]?.description).toContain('Opus 5.5')
+    // Opus 5.5 is $4/$20, not the $5/$25 of the Opus 5 it replaces as the default.
+    expect(options[0]?.description).toContain('$4/$20 per Mtok')
     expect(values).toContain('fable')
     expect(values).toContain('sonnet')
     expect(values).not.toContain('opus')
@@ -1594,10 +1837,10 @@ describe('Model Options', () => {
   it('labels extended-context options with current first-party and conservative third-party names', () => {
     process.env.ANTHROPIC_API_KEY = 'test-api-key'
 
-    expect(getSonnet46_1MOption().description).toContain('Sonnet 5')
-    expect(getOpus46_1MOption().description).toContain('Opus 4.8')
-    expect(getMaxSonnet46_1MOption().description).toContain('Sonnet 5')
-    expect(getMaxOpus46_1MOption().description).toContain('Opus 4.8')
+    expect(getSonnet46_1MOption().description).toContain('Sonnet 5.5')
+    expect(getOpus46_1MOption().description).toContain('Opus 5.5')
+    expect(getMaxSonnet46_1MOption().description).toContain('Sonnet 5.5')
+    expect(getMaxOpus46_1MOption().description).toContain('Opus 5.5')
 
     process.env.ANTHROPIC_BASE_URL = 'https://api.deepseek.com/anthropic'
 
@@ -1617,11 +1860,11 @@ describe('Model Options', () => {
 
     process.env.ANTHROPIC_MODEL = 'opus'
     expect(getModelOptions().find(option => option.value === 'opus')?.description)
-      .toContain('Opus 4.8')
+      .toContain('Opus 5')
 
     process.env.ANTHROPIC_MODEL = 'opus[1m]'
     expect(getModelOptions().find(option => option.value === 'opus[1m]')?.description)
-      .toContain('Opus 4.8')
+      .toContain('Opus 5')
 
     process.env.ANTHROPIC_MODEL = 'claude-fable-5'
     expect(getModelOptions()).toContainEqual(expect.objectContaining({
@@ -1651,6 +1894,8 @@ describe('Model Options', () => {
     const labels = options.map(option => option.label)
 
     expect(values).toContain('gpt-5.3-codex')
+    expect(values).toContain('gpt-6-sol')
+    expect(values).toContain('gpt-6-luna')
     expect(values).toContain('gpt-5.6-sol')
     expect(values).toContain('gpt-5.6-terra')
     expect(values).toContain('gpt-5.6-luna')

@@ -1,3 +1,4 @@
+import { ApiError } from '../middleware/errorHandler.js'
 import * as fs from 'node:fs/promises'
 import { watch, type FSWatcher } from 'node:fs'
 import { execFile as execFileCallback } from 'node:child_process'
@@ -8,11 +9,24 @@ import type { MessageEntry } from './sessionService.js'
 import type { FileHistorySnapshot } from '../../utils/fileHistory.js'
 import { getClaudeConfigHomeDir } from '../../utils/envUtils.js'
 import { isWithinRegisteredFilesystemRoot } from './filesystemAccessRoots.js'
+import {
+  changedWorkspaceWatchEntries,
+  createWorkspaceWatchScan,
+  readWorkspaceWatchState,
+  WORKSPACE_WATCH_RECONCILIATION,
+  type WorkspaceWatchState,
+} from './workspaceWatchState.js'
 import { collectErroredToolUseIds } from './transcriptToolResults.js'
 import {
   isSameOrInsidePathForPlatform,
   normalizeDriveRootPathForPlatform,
 } from './windowsDrivePath.js'
+import {
+  documentFormatForPath,
+  workspaceFileVersion,
+  type WorkspaceDocumentFormat,
+  type WorkspaceDocumentPreviewType,
+} from './workspaceDocumentPreview.js'
 
 const MAX_PREVIEW_BYTES = 1024 * 1024
 const MAX_UNTRACKED_STAT_BYTES = 256 * 1024
@@ -90,7 +104,12 @@ export type WorkspaceStatusResult = {
 export type WorkspaceReadFileResult = {
   state: 'ok' | 'binary' | 'too_large' | 'missing' | 'error'
   path: string
-  previewType?: 'text' | 'image'
+  /**
+   * `text` and `image` carry their payload in this response. A document type
+   * (`pdf`, `docx`, `xlsx`) carries metadata only — the bytes come from the `raw`
+   * route, so a watcher-triggered reload never re-ships a large file as JSON.
+   */
+  previewType?: 'text' | 'image' | WorkspaceDocumentPreviewType
   content?: string
   dataUrl?: string
   mimeType?: string
@@ -98,13 +117,31 @@ export type WorkspaceReadFileResult = {
   size: number
   truncated?: boolean
   readBytes?: number
+  /** Document types only: changes whenever the bytes may have changed. */
+  version?: string
   error?: string
+}
+
+/** A validated file the `raw` route may stream. */
+export type WorkspaceRawFile = {
+  /** Realpath of the file, already checked against the workspace boundary. */
+  canonicalPath: string
+  relativePath: string
+  size: number
+  format: WorkspaceDocumentFormat
 }
 
 export type WorkspaceTreeEntry = {
   name: string
   path: string
   isDirectory: boolean
+}
+
+export type WorkspaceFileStat = {
+  /** The path exactly as requested. */
+  path: string
+  state: 'file' | 'missing' | 'unavailable'
+  mtimeMs?: number
 }
 
 export type WorkspaceTreeResult = {
@@ -153,6 +190,12 @@ type GitRepoInfo =
       kind: 'error'
       message: string
     }
+
+type ResolvedWorkspaceRoot = {
+  workDir: string
+  workspaceRoot: string
+  canonicalWorkspaceRoot: string
+}
 
 type WorkspacePathResolution = {
   requestedPath: string
@@ -273,16 +316,24 @@ export class WorkspaceService {
     }
 
     const repoInfo = await this.getGitRepoInfo(workDir)
+    // Inside a repository git status is authoritative and recorded session
+    // evidence only adds paths git cannot see, so evidence past its viewing
+    // budget is dropped. Without git it is the only evidence, and an
+    // incomplete record must fail rather than under-report.
+    const sessionEvidence = (changes: Promise<SessionFileChange[]>) => changes.catch((error) => {
+      if (repoInfo.kind === 'ok' && error instanceof ApiError && error.statusCode === 413) return []
+      throw error
+    })
     const sessionChanges = this.mergeSessionFileChanges(
       [
-        ...await this.getSessionFileChanges(
+        ...await sessionEvidence(this.getSessionFileChanges(
           sessionId,
           workspaceInfo.workspaceRoot,
-        ),
-        ...await this.getFileHistoryChanges(
+        )),
+        ...await sessionEvidence(this.getFileHistoryChanges(
           sessionId,
           workspaceInfo.workspaceRoot,
-        ),
+        )),
       ],
     )
 
@@ -431,6 +482,23 @@ export class WorkspaceService {
     const language = this.detectLanguage(resolvedPath.absolutePath)
     const imageMimeType = this.detectImageMimeType(resolvedPath.absolutePath)
 
+    // Decided from the extension, before any byte is read. Sniffing the head for
+    // a NUL used to be the only gate, so a small PDF whose first MiB happened to
+    // hold none was shown as garbled text; and a document must never be shipped
+    // through this JSON response (see `WorkspaceReadFileResult.previewType`).
+    const documentFormat = documentFormatForPath(resolvedPath.absolutePath)
+    if (documentFormat) {
+      return {
+        state: stat.stat.size > documentFormat.maxBytes ? 'too_large' : 'ok',
+        path: resolvedPath.relativePath,
+        previewType: documentFormat.previewType,
+        mimeType: documentFormat.mimeType,
+        language: documentFormat.previewType,
+        size: stat.stat.size,
+        version: workspaceFileVersion(stat.stat),
+      }
+    }
+
     let content: Buffer
     try {
       if (!imageMimeType && stat.stat.size > MAX_PREVIEW_BYTES) {
@@ -491,6 +559,48 @@ export class WorkspaceService {
     }
   }
 
+  /**
+   * Validate a file for the `raw` route and describe it; the route streams it.
+   *
+   * The boundary is the one {@link readFile} enforces, but the caller gets the
+   * canonical path back, so what is streamed is the file that passed the check
+   * rather than a path a symlink could be swapped under. The extension allowlist
+   * is the only reason a workspace file may leave through this route at all —
+   * the JSON route already serves text, and nothing else should be readable in
+   * bulk by design.
+   */
+  async resolveRawFile(sessionId: string, requestedPath: string): Promise<WorkspaceRawFile> {
+    const resolvedPath = await this.resolveWorkspacePath(sessionId, requestedPath)
+    const format = documentFormatForPath(resolvedPath.absolutePath)
+    if (!format) {
+      throw new ApiError(
+        415,
+        `Unsupported preview type: ${resolvedPath.relativePath}`,
+        'UNSUPPORTED_MEDIA_TYPE',
+      )
+    }
+
+    const stat = await this.safeStat(resolvedPath.canonicalTargetPath)
+    if (stat.kind === 'error') throw ApiError.internal(stat.message)
+    if (stat.kind === 'missing' || !stat.stat.isFile()) {
+      throw ApiError.notFound(`File not found: ${resolvedPath.relativePath}`)
+    }
+    if (stat.stat.size > format.maxBytes) {
+      throw new ApiError(
+        413,
+        `File exceeds the ${format.maxBytes} byte preview limit: ${resolvedPath.relativePath}`,
+        'PAYLOAD_TOO_LARGE',
+      )
+    }
+
+    return {
+      canonicalPath: resolvedPath.canonicalTargetPath,
+      relativePath: resolvedPath.relativePath,
+      size: stat.stat.size,
+      format,
+    }
+  }
+
   /** Watch only the requested directory levels, never the whole repository. */
   async watchDirectories(
     sessionId: string,
@@ -528,34 +638,111 @@ export class WorkspaceService {
     const paths = new Set<string>()
     const directories = new Set<string>()
     let timer: ReturnType<typeof setTimeout> | undefined
+    let reconciliationTimer: ReturnType<typeof setTimeout> | undefined
+    const scanAbort = new AbortController()
     let stopped = false
     const stop = () => {
       if (stopped) return
       stopped = true
       if (timer !== undefined) clearTimeout(timer)
+      if (reconciliationTimer !== undefined) clearTimeout(reconciliationTimer)
+      scanAbort.abort()
+      for (const scan of scans.values()) void scan.close().catch(() => {})
+      scans.clear()
       signal.removeEventListener('abort', stop)
       for (const watcher of watchers) watcher.close()
       paths.clear()
       directories.clear()
     }
     signal.addEventListener('abort', stop, { once: true })
+    const notify = (directory: string, names: string[]) => {
+      if (stopped || signal.aborted) return
+      directories.add(directory)
+      for (const name of names) paths.add(this.normalizeRelativePath(path.join(directory, name)))
+      if (timer !== undefined) return
+      timer = setTimeout(() => {
+        timer = undefined
+        if (stopped || signal.aborted) return
+        const event = { paths: [...paths], directories: [...directories] }
+        paths.clear()
+        directories.clear()
+        onChange(event)
+      }, 60)
+    }
+    const targetList = [...targets.values()]
+    const states = new Map<string, WorkspaceWatchState>()
+    const scans = new Map<string, ReturnType<typeof createWorkspaceWatchScan>>()
+    const validate = async (target: typeof targetList[number]) => {
+      scanAbort.signal.throwIfAborted()
+      // Use the original workspace spelling too: a replaced symlink or a
+      // changed session root must not keep scanning the former watch target.
+      const resolved = await this.resolveWorkspacePath(sessionId, target.relativePath)
+      if (resolved.canonicalTargetPath !== target.absolutePath) {
+        throw new Error(`Watch directory changed its canonical path: ${target.relativePath}`)
+      }
+      scanAbort.signal.throwIfAborted()
+    }
+    const snapshot = async (target: typeof targetList[number]) => {
+      await validate(target)
+      const state = await readWorkspaceWatchState(target.absolutePath, scanAbort.signal, isVcsMetadataDirectoryName)
+      await validate(target)
+      return state
+    }
+    const reconcile = async (target: typeof targetList[number]) => {
+      await validate(target)
+      let scan = scans.get(target.absolutePath)
+      if (!scan) {
+        scan = createWorkspaceWatchScan(target.absolutePath, scanAbort.signal, isVcsMetadataDirectoryName)
+        scans.set(target.absolutePath, scan)
+      }
+      const state = await scan.readChunk()
+      await validate(target)
+      if (stopped || signal.aborted) return
+      if (!state) return
+      scans.delete(target.absolutePath)
+      const before = states.get(target.absolutePath)!
+      const names = changedWorkspaceWatchEntries(before, state)
+      // A dead/replaced native watch must move to a live ancestor (and then
+      // back to the restored target). A coarse dirty directory alone is also
+      // used for ordinary child edits, so explicitly name the target itself.
+      if (before.identity !== state.identity && target.relativePath !== '') names.push('')
+      if (names.length || before.identity !== state.identity || before.fingerprint !== state.fingerprint) {
+        notify(target.relativePath, names)
+      }
+      states.set(target.absolutePath, state)
+    }
+    let cursor = 0
+    const scheduleReconciliation = () => {
+      if (stopped || signal.aborted) return
+      reconciliationTimer = setTimeout(async () => {
+        reconciliationTimer = undefined
+        try {
+          const count = Math.min(targetList.length, WORKSPACE_WATCH_RECONCILIATION.directoriesPerTick)
+          for (let index = 0; index < count; index++) {
+            if (stopped || signal.aborted) return
+            await reconcile(targetList[cursor]!)
+            cursor = (cursor + 1) % targetList.length
+          }
+          // Schedule after completion, so slow disks cannot accumulate scans.
+          scheduleReconciliation()
+        } catch (error) {
+          if (stopped || signal.aborted) return
+          stop()
+          onError?.(error instanceof Error ? error : new Error(String(error)))
+        }
+      }, WORKSPACE_WATCH_RECONCILIATION.intervalMs)
+    }
     try {
-      for (const target of targets.values()) {
+      // Capture before registration, then reconcile once before ready. Ongoing
+      // reconciliation also covers native stream rebuild gaps after startup.
+      for (const target of targetList) states.set(target.absolutePath, await snapshot(target))
+      for (const target of targetList) {
+        scanAbort.signal.throwIfAborted()
         const watcher = watch(target.absolutePath, { recursive: false }, (_eventType, filename) => {
           if (stopped || signal.aborted) return
           const name = filename?.toString()
           if (name && isVcsMetadataDirectoryName(name.split(/[\\/]/)[0]!)) return
-          directories.add(target.relativePath)
-          if (name) paths.add(this.normalizeRelativePath(path.join(target.relativePath, name)))
-          if (timer !== undefined) return
-          timer = setTimeout(() => {
-            timer = undefined
-            if (stopped || signal.aborted) return
-            const event = { paths: [...paths], directories: [...directories] }
-            paths.clear()
-            directories.clear()
-            onChange(event)
-          }, 60)
+          notify(target.relativePath, name ? [name] : [])
         })
         watchers.push(watcher)
         watcher.on('error', (error) => {
@@ -563,12 +750,43 @@ export class WorkspaceService {
           onError?.(error)
         })
       }
+      for (const target of targetList) await reconcile(target)
+      scheduleReconciliation()
     } catch (error) {
       stop()
       throw error
     }
     if (signal.aborted) stop()
     return stop
+  }
+
+  /**
+   * Whether each path is a file, and when it was last written. Paths resolve
+   * under the same boundary as {@link readFile}, so this tells a caller nothing
+   * the file route would not; a path that boundary refuses is `unavailable`.
+   */
+  async statFiles(
+    sessionId: string,
+    filePaths: string[],
+  ): Promise<WorkspaceFileStat[]> {
+    // One reply's links arrive together; look the workspace up once for all of them.
+    let root: ResolvedWorkspaceRoot
+    try {
+      root = await this.resolveWorkspaceRoot(sessionId)
+    } catch {
+      return filePaths.map((filePath) => ({ path: filePath, state: 'unavailable' }))
+    }
+    return Promise.all(filePaths.map(async (filePath): Promise<WorkspaceFileStat> => {
+      try {
+        const resolvedPath = await this.resolveWorkspacePathIn(root, filePath)
+        const stat = await this.safeStat(resolvedPath.absolutePath)
+        if (stat.kind === 'error') return { path: filePath, state: 'unavailable' }
+        if (stat.kind === 'missing' || !stat.stat.isFile()) return { path: filePath, state: 'missing' }
+        return { path: filePath, state: 'file', mtimeMs: stat.stat.mtimeMs }
+      } catch {
+        return { path: filePath, state: 'unavailable' }
+      }
+    }))
   }
 
   async readTree(
@@ -778,7 +996,9 @@ export class WorkspaceService {
     if (change.diff?.trim()) return change.diff
 
     const file = await this.readFile(sessionId, relativePath)
-    if (file.state !== 'ok' || file.previewType === 'image' || typeof file.content !== 'string') {
+    // Only text has a line diff. Images and documents are opaque, and a document
+    // result carries no `content` at all.
+    if (file.state !== 'ok' || file.previewType !== 'text' || typeof file.content !== 'string') {
       return null
     }
     return this.buildSyntheticDiff('/dev/null', relativePath, '', file.content)
@@ -791,7 +1011,8 @@ export class WorkspaceService {
     let messages: MessageEntry[]
     try {
       messages = await this.resolveSessionMessages(sessionId)
-    } catch {
+    } catch (error) {
+      if (error instanceof ApiError && error.statusCode === 413) throw error
       return []
     }
 
@@ -841,7 +1062,8 @@ export class WorkspaceService {
     let snapshots: FileHistorySnapshot[]
     try {
       snapshots = await this.resolveSessionFileHistorySnapshots(sessionId)
-    } catch {
+    } catch (error) {
+      if (error instanceof ApiError && error.statusCode === 413) throw error
       return []
     }
     if (snapshots.length === 0) return []
@@ -1168,6 +1390,11 @@ export class WorkspaceService {
     sessionId: string,
     requestedPath: string,
   ): Promise<WorkspacePathResolution> {
+    return this.resolveWorkspacePathIn(await this.resolveWorkspaceRoot(sessionId), requestedPath)
+  }
+
+  /** The session's workdir and its canonical root — the same for every path a request names. */
+  private async resolveWorkspaceRoot(sessionId: string): Promise<ResolvedWorkspaceRoot> {
     const workDir = await this.requireWorkDir(sessionId)
     const workspaceRoot = await this.getWorkspaceRoot(workDir)
     if (workspaceRoot.kind === 'missing') {
@@ -1176,19 +1403,26 @@ export class WorkspaceService {
     if (workspaceRoot.kind === 'error') {
       throw new Error(workspaceRoot.message)
     }
+    return { workDir, ...workspaceRoot }
+  }
 
-    const absolutePath = path.resolve(workDir, requestedPath || '.')
-    if (!this.isWithinRoot(absolutePath, workDir)) {
+  private async resolveWorkspacePathIn(
+    { workDir, ...workspaceRoot }: ResolvedWorkspaceRoot,
+    requestedPath: string,
+  ): Promise<WorkspacePathResolution> {
+    const requestedAbsolutePath = path.resolve(workDir, requestedPath || '.')
+    if (!this.isWithinRoot(requestedAbsolutePath, workDir)) {
       // Files this session changed outside its workdir (the user pointed the
       // model at an absolute path elsewhere, possibly another drive) are
       // registered as access roots when the turn checkpoint is built. Preview
       // those by absolute path — they have no workspace-relative form — instead
       // of rejecting them as out-of-sandbox.
-      if (this.isAbsoluteRequestPath(requestedPath) && isWithinRegisteredFilesystemRoot(absolutePath)) {
-        return this.resolveOutsideWorkspacePath(absolutePath, requestedPath)
+      if (this.isAbsoluteRequestPath(requestedPath) && isWithinRegisteredFilesystemRoot(requestedAbsolutePath)) {
+        return this.resolveOutsideWorkspacePath(requestedAbsolutePath, requestedPath)
       }
       throw new Error(`Path is outside workspace: ${requestedPath}`)
     }
+    const absolutePath = await this.matchUnicodeNormalization(workDir, requestedAbsolutePath)
 
     const canonicalTargetPath = await this.resolveCanonicalTargetPath(
       workspaceRoot.canonicalWorkspaceRoot,
@@ -1206,6 +1440,40 @@ export class WorkspaceService {
         path.relative(workspaceRoot.workspaceRoot, absolutePath),
       ),
     }
+  }
+
+  /**
+   * Models emit NFC names while some tools and file systems persist NFD (and
+   * vice versa). APFS treats both spellings as one file, but ext4 and NTFS
+   * compare bytes, so a missing path is matched segment by segment against
+   * the directory entries in a common normalization form. Anything that does
+   * not match keeps the requested spelling and stays missing.
+   */
+  private async matchUnicodeNormalization(workDir: string, absolutePath: string): Promise<string> {
+    const relativePath = path.relative(workDir, absolutePath)
+    if (!relativePath || /^[\x00-\x7f]*$/.test(relativePath)) return absolutePath
+    const exists = (candidate: string) => fs.lstat(candidate).then(() => true, () => false)
+    if (await exists(absolutePath)) return absolutePath
+
+    let current = workDir
+    for (const segment of relativePath.split(path.sep)) {
+      const exact = path.join(current, segment)
+      if (await exists(exact)) {
+        current = exact
+        continue
+      }
+      const wanted = segment.normalize('NFC')
+      let entries: string[]
+      try {
+        entries = await fs.readdir(current)
+      } catch {
+        return absolutePath
+      }
+      const match = entries.find((entry) => entry !== segment && entry.normalize('NFC') === wanted)
+      if (!match) return absolutePath
+      current = path.join(current, match)
+    }
+    return current
   }
 
   /**
@@ -1714,6 +1982,7 @@ export class WorkspaceService {
       const result = await execFile('git', args, {
         cwd: workDir,
         timeout: GIT_TIMEOUT_MS,
+        windowsHide: true,
         maxBuffer: MAX_GIT_BUFFER_BYTES,
         encoding: 'utf8',
       })

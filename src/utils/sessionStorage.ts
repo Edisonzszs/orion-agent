@@ -1,3 +1,4 @@
+import { getAgentProfile } from './agentProfile.js'
 import { feature } from 'bun:bundle'
 import type { UUID } from 'crypto'
 import type { Dirent } from 'fs'
@@ -81,6 +82,7 @@ import { logError } from './log.js'
 import { extractTag, isCompactBoundaryMessage } from './messages.js'
 import type { ModelAlias } from './model/aliases.js'
 import { sanitizePath } from './path.js'
+import type { PermissionMode } from './permissions/PermissionMode.js'
 import {
   extractJsonStringField,
   extractLastJsonStringField,
@@ -257,6 +259,17 @@ export function getAgentTranscriptPath(agentId: AgentId): string {
   return join(base, `agent-${agentId}.jsonl`)
 }
 
+/**
+ * Prompt snapshot sidecar for the current session (system prompt, tool
+ * catalog and user context per request). Lives in the same session directory
+ * as `subagents/`; main-thread and subagent requests share one file and are
+ * told apart by the record's `scope`.
+ */
+export function getPromptSnapshotPath(): string {
+  const projectDir = getSessionProjectDir() ?? getProjectDir(getOriginalCwd())
+  return join(projectDir, getSessionId(), 'prompt-snapshots.jsonl')
+}
+
 function getAgentMetadataPath(agentId: AgentId): string {
   return getAgentTranscriptPath(agentId).replace(/\.jsonl$/, '.meta.json')
 }
@@ -297,6 +310,22 @@ export type AgentMetadata = {
     /** The runtime's sequential agent number within the run. */
     agentIndex: number
   }
+  /**
+   * Set on an in-process teammate's transcript. A teammate keeps this one
+   * transcript for its whole life, and SendMessage resumes a teammate that is
+   * no longer running from it. The fields below restore its team identity.
+   * All optional — older metadata files and ordinary subagents lack them.
+   */
+  taskKind?: 'in_process_teammate'
+  teamName?: string
+  /** The teammate's name within its team. */
+  name?: string
+  color?: string
+  planModeRequired?: boolean
+  /** agentType of the custom or plugin Agent the teammate was spawned as. */
+  customAgentType?: string
+  /** Permission mode of the teammate's latest turn. */
+  permissionMode?: PermissionMode
 }
 
 /**
@@ -882,6 +911,17 @@ class Project {
     if (!this.sessionFile || this.shouldSkipPersistence()) return
     const sessionId = getSessionId() as UUID
     if (!sessionId) return
+
+    // Standard remains the legacy default. Only the experimental profile needs
+    // an explicit record, preserving the ordinary transcript shape. Written
+    // first: when this call creates the file it is the head record, otherwise
+    // it lands at EOF — readSessionAgentProfile only reads those two windows.
+    if (getAgentProfile() === 'lean') {
+      appendEntryToFile(this.sessionFile, {
+        type: 'session-meta', isMeta: true, sessionId,
+        agentProfile: 'lean', timestamp: new Date().toISOString(),
+      }, allowCreate)
+    }
 
     // One sync tail read to refresh SDK-mutable fields. Same
     // LITE_READ_BUF_SIZE window readLiteMetadata uses. Empty string on

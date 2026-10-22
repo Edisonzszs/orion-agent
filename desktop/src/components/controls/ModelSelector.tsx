@@ -1,5 +1,12 @@
+import { MODEL_SLOTS, type ModelSlot } from '@/lib/providerModelContext'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { ArrowRight, Check, ChevronDown } from 'lucide-react'
+import {
+  COMPOSER_MENU_ITEM,
+  COMPOSER_MENU_ITEM_ACTIVE,
+  COMPOSER_MENU_SECTION,
+} from '@/components/chat/composerMenuStyles'
 import {
   BUNDLED_PROVIDER_PRESETS,
   getBundledPresetReasoningProviderKind,
@@ -14,7 +21,7 @@ import { useChatStore } from '../../stores/chatStore'
 import { useProviderStore } from '../../stores/providerStore'
 import { DRAFT_RUNTIME_SELECTION_KEY, useSessionRuntimeStore } from '../../stores/sessionRuntimeStore'
 import { useSettingsStore } from '../../stores/settingsStore'
-import type { SavedProvider } from '../../types/provider'
+import type { ModelMapping, SavedProvider } from '../../types/provider'
 import type { RuntimeSelection } from '../../types/runtime'
 import type { ModelInfo, ReasoningEffortLevel } from '../../types/settings'
 import { useDismissable } from '@/hooks/useDismissable'
@@ -22,8 +29,8 @@ import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { isDesktopRuntime } from '../../lib/desktopRuntime'
 import {
   normalizeRuntimeSelection,
+  reconcileRuntimeSelection,
   resolveDefaultRuntimeSelection,
-  resolveProviderRuntimeModelId,
   resolveProviderSlotModelId,
 } from '../../lib/runtimeSelection'
 import { useHahaOAuthStore } from '../../stores/hahaOAuthStore'
@@ -33,6 +40,12 @@ import {
   GROK_OFFICIAL_MODELS,
   GROK_OFFICIAL_PROVIDER_ID,
 } from '../../constants/grokOfficialProvider'
+import { useHahaDeepSeekOAuthStore } from '../../stores/hahaDeepSeekOAuthStore'
+import {
+  DEEPSEEK_ACCOUNT_CATALOG_MODELS,
+  DEEPSEEK_ACCOUNT_PROVIDER_ID,
+  buildDeepSeekAccountProvider,
+} from '../../constants/deepseekAccountProvider'
 import { MobileBottomSheet } from '@/components/ui/MobileBottomSheet'
 import { SearchField } from '@/components/ui/SearchField'
 import { ReasoningEffortPopover } from './ReasoningEffortPopover'
@@ -46,7 +59,7 @@ import {
   resolveModelReasoningProfile,
 } from '../../../../src/shared/modelReasoning'
 
-type ProviderChoice = {
+export type ModelProviderChoice = {
   providerId: string | null
   providerName: string
   isDefault: boolean
@@ -62,11 +75,14 @@ type Props = {
    * feature to prepend semantic choices such as an inherited model.
    */
   models?: ModelInfo[]
+  /** Server-authoritative catalog for delegation, without changing global provider state. */
+  runtimeChoices?: ModelProviderChoice[]
   ariaLabel?: string
   appearance?: 'toolbar' | 'field'
   runtimeSelection?: RuntimeSelection
   onRuntimeSelectionChange?: (selection: RuntimeSelection) => void
   runtimeKey?: string
+  lockedProviderId?: string | null
   disabled?: boolean
   compact?: boolean
   fluid?: boolean
@@ -114,11 +130,53 @@ function officialChoices(
   models: ModelInfo[],
   isDefault: boolean,
   officialName: string,
-): ProviderChoice {
+): ModelProviderChoice {
   return {
     providerId,
     providerName: officialName,
     isDefault,
+    models,
+  }
+}
+
+function baseModelId(id: string): string {
+  return id.trim().replace(/\[1m\]$/i, '')
+}
+
+/**
+ * The account login keeps the API-key provider's alias rows (slot labels,
+ * reasoning options) for the mapping the user saved in Settings, named the way
+ * the account names its models, followed by
+ * the account models no alias points at. While the account is the active
+ * provider, `availableModels` carries the server's live `/models` listing.
+ */
+function deepSeekAccountChoice(
+  activeId: string | null,
+  providerName: string,
+  labels: Record<ModelSlot, string>,
+  availableModels: ModelInfo[],
+  savedModels: ModelMapping,
+): ModelProviderChoice {
+  const provider = buildDeepSeekAccountProvider(savedModels)
+  const isActive = activeId === DEEPSEEK_ACCOUNT_PROVIDER_ID
+  const catalog = isActive && availableModels.length > 0
+    ? availableModels
+    : DEEPSEEK_ACCOUNT_CATALOG_MODELS
+  const namesByBaseId = new Map(catalog.map((model) => [baseModelId(model.id), model.name]))
+  const models = buildProviderModels(provider, labels).map((model) => ({
+    ...model,
+    name: namesByBaseId.get(baseModelId(model.id)) ?? model.name,
+  }))
+  const mappedBaseIds = new Set(models.map((model) => baseModelId(model.id)))
+  for (const listed of catalog) {
+    if (mappedBaseIds.has(baseModelId(listed.id))) continue
+    mappedBaseIds.add(baseModelId(listed.id))
+    models.push(buildProviderModelRow(provider, listed.id, listed.name, ''))
+  }
+  return {
+    providerId: DEEPSEEK_ACCOUNT_PROVIDER_ID,
+    providerName,
+    isDefault: isActive,
     models,
   }
 }
@@ -137,14 +195,12 @@ function mergeOfficialModels(availableModels: ModelInfo[]): ModelInfo[] {
 
 function buildProviderModels(
   provider: SavedProvider,
-  labels: Record<'main' | 'haiku' | 'sonnet' | 'opus', string>,
+  labels: Record<ModelSlot, string>,
 ): ModelInfo[] {
-  const entries: Array<{ id: string; label: string }> = [
-    { id: resolveProviderSlotModelId(provider, 'main'), label: labels.main },
-    { id: resolveProviderSlotModelId(provider, 'haiku'), label: labels.haiku },
-    { id: resolveProviderSlotModelId(provider, 'sonnet'), label: labels.sonnet },
-    { id: resolveProviderSlotModelId(provider, 'opus'), label: labels.opus },
-  ]
+  const entries = MODEL_SLOTS.map(slot => ({
+    id: resolveProviderSlotModelId(provider, slot),
+    label: labels[slot],
+  }))
 
   const byId = new Map<string, { id: string; labels: string[] }>()
   for (const entry of entries) {
@@ -159,24 +215,32 @@ function buildProviderModels(
     byId.set(entry.id, { id: entry.id, labels: [entry.label] })
   }
 
-  return [...byId.values()].map((entry) => {
-    const reasoningProfile = resolveModelReasoningProfile(
-      entry.id,
-      provider.apiFormat,
-      getProviderModelCapabilityOverride(provider, entry.id),
-      getBundledPresetReasoningProviderKind(provider.presetId),
-    )
-    return {
-      id: entry.id,
-      name: entry.id,
-      description: entry.labels.join(' · '),
-      context: '',
-      supportedReasoningEfforts: [...(reasoningProfile?.supportedReasoningEfforts ?? [])],
-      ...(reasoningProfile?.defaultReasoningEffort
-        ? { defaultReasoningEffort: reasoningProfile.defaultReasoningEffort }
-        : {}),
-    }
-  })
+  return [...byId.values()].map((entry) =>
+    buildProviderModelRow(provider, entry.id, entry.id, entry.labels.join(' · ')))
+}
+
+function buildProviderModelRow(
+  provider: SavedProvider,
+  id: string,
+  name: string,
+  description: string,
+): ModelInfo {
+  const reasoningProfile = resolveModelReasoningProfile(
+    id,
+    provider.apiFormat,
+    getProviderModelCapabilityOverride(provider, id),
+    getBundledPresetReasoningProviderKind(provider.presetId),
+  )
+  return {
+    id,
+    name,
+    description,
+    context: '',
+    supportedReasoningEfforts: [...(reasoningProfile?.supportedReasoningEfforts ?? [])],
+    ...(reasoningProfile?.defaultReasoningEffort
+      ? { defaultReasoningEffort: reasoningProfile.defaultReasoningEffort }
+      : {}),
+  }
 }
 
 function buildProviderChoices(
@@ -186,11 +250,14 @@ function buildProviderChoices(
   officialName: string,
   openAIOfficialName: string,
   grokOfficialName: string,
-  labels: Record<'main' | 'haiku' | 'sonnet' | 'opus', string>,
+  deepSeekAccountName: string,
+  deepSeekAccountModels: ModelMapping,
+  labels: Record<ModelSlot, string>,
   claudeOfficialLoggedIn: boolean,
   openAIOfficialLoggedIn: boolean,
   grokOfficialLoggedIn: boolean,
-): ProviderChoice[] {
+  deepSeekAccountLoggedIn: boolean,
+): ModelProviderChoice[] {
   const claudeOfficialModels = activeId === null && availableModels.length > 0
     ? mergeOfficialModels(availableModels)
     : OFFICIAL_MODELS
@@ -201,7 +268,7 @@ function buildProviderChoices(
     ? availableModels
     : GROK_OFFICIAL_MODELS
 
-  const choices: ProviderChoice[] = []
+  const choices: ModelProviderChoice[] = []
 
   if (claudeOfficialLoggedIn) {
     choices.push(officialChoices(null, claudeOfficialModels, activeId === null, officialName))
@@ -221,6 +288,9 @@ function buildProviderChoices(
       activeId === GROK_OFFICIAL_PROVIDER_ID,
       grokOfficialName,
     ))
+  }
+  if (deepSeekAccountLoggedIn) {
+    choices.push(deepSeekAccountChoice(activeId, deepSeekAccountName, labels, availableModels, deepSeekAccountModels))
   }
 
   for (const provider of providers) {
@@ -244,11 +314,13 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
   value,
   onChange,
   models,
+  runtimeChoices,
   ariaLabel,
   appearance = 'toolbar',
   runtimeSelection: controlledRuntimeSelection,
   onRuntimeSelectionChange,
   runtimeKey,
+  lockedProviderId,
   disabled = false,
   compact = false,
   fluid = false,
@@ -265,6 +337,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
   const {
     providers,
     activeId,
+    deepSeekAccountModels,
     hasLoadedProviders,
     isLoading: providersLoading,
     fetchProviders,
@@ -275,6 +348,8 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
   const fetchOpenAIOAuthStatus = useHahaOpenAIOAuthStore((s) => s.fetchStatus)
   const grokOAuthStatus = useHahaGrokOAuthStore((s) => s.status)
   const fetchGrokOAuthStatus = useHahaGrokOAuthStore((s) => s.fetchStatus)
+  const deepSeekOAuthStatus = useHahaDeepSeekOAuthStore((s) => s.status)
+  const fetchDeepSeekOAuthStatus = useHahaDeepSeekOAuthStore((s) => s.fetchStatus)
   const runtimeSelection = useSessionRuntimeStore((state) =>
     runtimeKey ? state.selections[runtimeKey] : undefined,
   )
@@ -311,6 +386,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
 
   useEffect(() => {
     if (
+      runtimeChoices !== undefined ||
       !isRuntimeScoped ||
       hasLoadedProviders ||
       providersLoading ||
@@ -318,15 +394,24 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
     ) return
     requestedProvidersRef.current = true
     void fetchProviders()
-  }, [fetchProviders, hasLoadedProviders, isRuntimeScoped, providersLoading])
+  }, [fetchProviders, hasLoadedProviders, isRuntimeScoped, providersLoading, runtimeChoices])
 
   useEffect(() => {
-    if (!isRuntimeScoped || !open || requestedOAuthStatusRef.current) return
+    if (runtimeChoices !== undefined || !isRuntimeScoped || !open || requestedOAuthStatusRef.current) return
     requestedOAuthStatusRef.current = true
     void fetchClaudeOAuthStatus()
     void fetchOpenAIOAuthStatus()
     void fetchGrokOAuthStatus()
-  }, [fetchClaudeOAuthStatus, fetchGrokOAuthStatus, fetchOpenAIOAuthStatus, isRuntimeScoped, open])
+    void fetchDeepSeekOAuthStatus()
+  }, [
+    fetchClaudeOAuthStatus,
+    fetchDeepSeekOAuthStatus,
+    fetchGrokOAuthStatus,
+    fetchOpenAIOAuthStatus,
+    isRuntimeScoped,
+    runtimeChoices,
+    open,
+  ])
 
   const closeSelector = useCallback(() => setOpen(false), [])
 
@@ -395,6 +480,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
   const roleLabels = useMemo(
     () => ({
       main: t('settings.providers.mainModel'),
+      fable: t('settings.providers.fableModel'),
       haiku: t('settings.providers.haikuModel'),
       sonnet: t('settings.providers.sonnetModel'),
       opus: t('settings.providers.opusModel'),
@@ -403,33 +489,49 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
   )
 
   const providerChoices = useMemo(
-    () => buildProviderChoices(
+    () => runtimeChoices ?? buildProviderChoices(
       providers,
       activeId,
       availableModels,
       t('settings.providers.officialName'),
       t('settings.providers.openaiOfficialName'),
       t('settings.providers.grokOfficialName'),
+      t('settings.providers.deepseekAccountName'),
+      deepSeekAccountModels,
       roleLabels,
       claudeOAuthStatus?.loggedIn === true,
       openAIOAuthStatus?.loggedIn === true,
       grokOAuthStatus?.loggedIn === true,
+      deepSeekOAuthStatus?.loggedIn === true,
     ),
-    [activeId, availableModels, providers, roleLabels, t, claudeOAuthStatus, grokOAuthStatus, openAIOAuthStatus],
+    [
+      runtimeChoices,
+      activeId,
+      availableModels,
+      providers,
+      deepSeekAccountModels,
+      roleLabels,
+      t,
+      claudeOAuthStatus,
+      grokOAuthStatus,
+      openAIOAuthStatus,
+      deepSeekOAuthStatus,
+    ],
   )
   const normalizedSearchQuery = searchQuery.trim().toLocaleLowerCase()
   const selectableModels = isControlled && models ? models : availableModels
   const filteredProviderChoices = useMemo(() => {
-    if (!normalizedSearchQuery) return providerChoices
+    const choices = lockedProviderId === undefined ? providerChoices : providerChoices.filter(choice => choice.providerId === lockedProviderId)
+    if (!normalizedSearchQuery) return choices
 
-    return providerChoices.flatMap((choice) => {
+    return choices.flatMap((choice) => {
       const providerMatches = choice.providerName.toLocaleLowerCase().includes(normalizedSearchQuery)
       const models = providerMatches
         ? choice.models
         : choice.models.filter(model => modelMatchesSearch(model, normalizedSearchQuery))
       return models.length > 0 ? [{ ...choice, models }] : []
     })
-  }, [normalizedSearchQuery, providerChoices])
+  }, [normalizedSearchQuery, providerChoices, lockedProviderId])
   const filteredAvailableModels = useMemo(
     () => normalizedSearchQuery
       ? selectableModels.filter(model => modelMatchesSearch(model, normalizedSearchQuery))
@@ -449,25 +551,33 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
       storeModel?.id,
     )
     : null
-  const requestedRuntimeProvider = providers.find(
-    (provider) => provider.id === requestedRuntimeSelection?.providerId,
-  )
-  const activeRuntimeSelection = requestedRuntimeSelection && providerChoices.some(
-    (choice) => choice.providerId === requestedRuntimeSelection.providerId,
-  )
-    ? {
-      ...requestedRuntimeSelection,
-      modelId: requestedRuntimeProvider
-        ? resolveProviderRuntimeModelId(
-          requestedRuntimeProvider,
-          requestedRuntimeSelection.modelId,
-        )
-        : requestedRuntimeSelection.modelId,
-    }
+  const resolvedRuntimeSelection = runtimeChoices !== undefined
+    ? requestedRuntimeSelection
+    : requestedRuntimeSelection
+    ? reconcileRuntimeSelection(requestedRuntimeSelection, {
+      providers, activeId, hasLoadedProviders: hasLoadedProviders && lockedProviderId === undefined,
+      currentModelId: storeModel?.id,
+      defaultEffortLevel: effortLevel,
+    })
     : null
+  // OAuth catalogs are loaded lazily. Their absence must not erase an already
+  // selected model, even while another provider is the global default.
+  const activeRuntimeSelection = resolvedRuntimeSelection && (
+    controlledRuntimeSelection || runtimeSelection ||
+    providerChoices.some((choice) => choice.providerId === resolvedRuntimeSelection.providerId)
+  ) ? resolvedRuntimeSelection : null
 
   const selectedProviderChoice = activeRuntimeSelection
-    ? providerChoices.find((choice) => choice.providerId === activeRuntimeSelection.providerId) ?? null
+    ? providerChoices.find((choice) => choice.providerId === activeRuntimeSelection.providerId)
+      ?? (activeRuntimeSelection.providerId === null
+        ? officialChoices(null, mergeOfficialModels(activeId === null ? availableModels : []), activeId === null, t('settings.providers.officialName'))
+        : activeRuntimeSelection.providerId === OPENAI_OFFICIAL_PROVIDER_ID
+          ? officialChoices(OPENAI_OFFICIAL_PROVIDER_ID, activeId === OPENAI_OFFICIAL_PROVIDER_ID && availableModels.length ? availableModels : OPENAI_OFFICIAL_MODELS, activeId === OPENAI_OFFICIAL_PROVIDER_ID, t('settings.providers.openaiOfficialName'))
+          : activeRuntimeSelection.providerId === GROK_OFFICIAL_PROVIDER_ID
+            ? officialChoices(GROK_OFFICIAL_PROVIDER_ID, activeId === GROK_OFFICIAL_PROVIDER_ID && availableModels.length ? availableModels : GROK_OFFICIAL_MODELS, activeId === GROK_OFFICIAL_PROVIDER_ID, t('settings.providers.grokOfficialName'))
+            : activeRuntimeSelection.providerId === DEEPSEEK_ACCOUNT_PROVIDER_ID
+              ? deepSeekAccountChoice(activeId, t('settings.providers.deepseekAccountName'), roleLabels, availableModels, deepSeekAccountModels)
+              : null)
     : null
 
   const selectedRuntimeModel = activeRuntimeSelection
@@ -488,7 +598,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
     (selectedRuntimeProvider.apiFormat ?? 'anthropic') === 'anthropic' &&
     !isOpenAIReasoningModel(selectedRuntimeModel?.id ?? '')
 
-  const needsProviderConfiguration = isRuntimeScoped && providerChoices.length === 0
+  const needsProviderConfiguration = isRuntimeScoped && !activeRuntimeSelection && providerChoices.length === 0
   const buttonModelLabel = isRuntimeScoped
     ? selectedRuntimeModel?.name
       ?? (needsProviderConfiguration ? t('model.configureProvider') : t('model.selectModel'))
@@ -508,6 +618,8 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
   const runtimeEffortOptions = supportedRuntimeEfforts === undefined
     ? EFFORT_OPTIONS.filter((option) => option.value !== 'xhigh')
     : EFFORT_OPTIONS.filter((option) => supportedRuntimeEfforts.includes(option.value))
+  const showEffortPill = canEditRuntimeEffort && !!selectedRuntimeEffort && runtimeEffortOptions.length > 0
+  const showOpenAIFastMode = activeRuntimeSelection?.providerId === OPENAI_OFFICIAL_PROVIDER_ID && lockedProviderId === undefined
 
   const navigateToProviderSettings = useCallback(() => {
     setOpen(false)
@@ -519,7 +631,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
     if (disabled) return
     setEffortOpen(false)
 
-    if (!isRuntimeScoped || providerChoices.length > 0) {
+    if (runtimeChoices !== undefined || !isRuntimeScoped || providerChoices.length > 0) {
       setOpen(true)
       return
     }
@@ -527,7 +639,8 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
     const claudeStatus = useHahaOAuthStore.getState().status
     const openAIStatus = useHahaOpenAIOAuthStore.getState().status
     const grokStatus = useHahaGrokOAuthStore.getState().status
-    const statuses = [claudeStatus, openAIStatus, grokStatus]
+    const deepSeekStatus = useHahaDeepSeekOAuthStore.getState().status
+    const statuses = [claudeStatus, openAIStatus, grokStatus, deepSeekStatus]
     const providerState = useProviderStore.getState()
     if (providerState.providers.length > 0) {
       setOpen(true)
@@ -557,11 +670,13 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
         fetchClaudeOAuthStatus(),
         fetchOpenAIOAuthStatus(),
         fetchGrokOAuthStatus(),
+        fetchDeepSeekOAuthStatus(),
       ])
       const hasOfficialLogin = [
         useHahaOAuthStore.getState().status,
         useHahaOpenAIOAuthStore.getState().status,
         useHahaGrokOAuthStore.getState().status,
+        useHahaDeepSeekOAuthStore.getState().status,
       ].some((status) => status?.loggedIn === true)
       if (hasOfficialLogin) {
         setOpen(true)
@@ -572,11 +687,13 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
   }, [
     disabled,
     fetchClaudeOAuthStatus,
+    fetchDeepSeekOAuthStatus,
     fetchGrokOAuthStatus,
     fetchOpenAIOAuthStatus,
     isRuntimeScoped,
     navigateToProviderSettings,
     providerChoices.length,
+    runtimeChoices,
   ])
 
   useImperativeHandle(selectorRef, () => ({
@@ -584,12 +701,14 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
   }), [openSelector])
 
   const handleRuntimeSelect = (selection: RuntimeSelection) => {
+    if (lockedProviderId !== undefined && selection.providerId !== lockedProviderId) return
     const provider = providers.find((entry) => entry.id === selection.providerId)
-    const normalizedSelection = normalizeRuntimeSelection(
+    const normalizedSelection = runtimeChoices !== undefined ? selection : normalizeRuntimeSelection(
       selection,
       provider?.apiFormat,
       provider ? getBundledPresetReasoningProviderKind(provider.presetId) : undefined,
     )
+    if (lockedProviderId !== undefined) normalizedSelection.effortLevel = activeRuntimeSelection?.effortLevel
     onRuntimeSelectionChange?.(normalizedSelection)
     if (runtimeKey) {
       useSessionRuntimeStore.getState().setSelection(runtimeKey, normalizedSelection)
@@ -601,11 +720,16 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
   }
 
   const handleRuntimeEffortSelect = (level: ReasoningEffortLevel) => {
-    if (!activeRuntimeSelection) return
+    if (!activeRuntimeSelection || lockedProviderId !== undefined) return
     handleRuntimeSelect({
       ...activeRuntimeSelection,
       effortLevel: level,
     })
+  }
+
+  const handleOpenAIFastModeChange = (enabled: boolean) => {
+    if (!activeRuntimeSelection || !showOpenAIFastMode) return
+    handleRuntimeSelect({ ...activeRuntimeSelection, openAIFastMode: enabled })
   }
 
   const hasMatchingModels = isRuntimeScoped
@@ -631,39 +755,39 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
           through it (and above the panel edge). As a sibling above the
           scrollport, the list is hard-clipped below the header instead. */}
       {!isMobileBrowser && (
-        <div className="flex-none border-b border-[var(--color-border)] px-3.5 pb-2 pt-3">
-          <div className="mb-2 px-1 text-[10px] font-bold uppercase tracking-widest text-[var(--color-text-tertiary)]">
+        <div className="flex-none border-b border-[var(--color-border)] px-1 pb-1.5">
+          <div className={COMPOSER_MENU_SECTION}>
             {t('model.configuration')}
           </div>
           {searchField}
         </div>
       )}
-      <div className={`overflow-y-auto ${isMobileBrowser ? 'p-1' : 'min-h-0 flex-1 p-1.5'}`}>
+      <div className={`overflow-y-auto ${isMobileBrowser ? 'p-1' : 'min-h-0 flex-1 p-1'}`}>
         {!hasMatchingModels && (
           <div
             role="status"
-            className={`flex items-center justify-center px-4 text-center text-sm text-[var(--color-text-tertiary)] ${isMobileBrowser ? 'min-h-28' : 'min-h-24'}`}
+            className={`flex items-center justify-center px-4 text-center text-[13px] text-[var(--color-text-tertiary)] ${isMobileBrowser ? 'min-h-28' : 'min-h-24'}`}
           >
             {t('model.noMatches')}
           </div>
         )}
 
         {isRuntimeScoped ? (
-          <div className="space-y-3">
+          <div className="space-y-1">
             {filteredProviderChoices.map((choice) => (
-              <div key={choice.providerId ?? 'official'} className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2 px-3 pt-1">
-                  <span className="truncate text-xs font-semibold text-[var(--color-text-tertiary)]">
+              <div key={choice.providerId ?? 'official'}>
+                <div className={`flex items-center justify-between gap-2 ${COMPOSER_MENU_SECTION}`}>
+                  <span className="truncate">
                     {choice.providerName}
                   </span>
                   {choice.isDefault && (
-                    <span className="flex-shrink-0 text-[10px] font-medium text-[var(--color-text-tertiary)]">
+                    <span className="flex-shrink-0 font-normal">
                       {t('settings.providers.default')}
                     </span>
                   )}
                 </div>
 
-                <div className="space-y-1">
+                <div className="space-y-px">
                   {choice.models.map((model) => {
                     const isSelected =
                       activeRuntimeSelection?.providerId === choice.providerId &&
@@ -711,35 +835,32 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
                             providerId: choice.providerId,
                             modelId: model.id,
                             ...(nextEffort ? { effortLevel: nextEffort } : {}),
+                            ...(choice.providerId === OPENAI_OFFICIAL_PROVIDER_ID &&
+                              activeRuntimeSelection?.providerId === OPENAI_OFFICIAL_PROVIDER_ID &&
+                              activeRuntimeSelection.openAIFastMode !== undefined
+                              ? { openAIFastMode: activeRuntimeSelection.openAIFastMode }
+                              : {}),
                           })
                         }}
-                        className={`
-                          w-full rounded-[var(--radius-md)] border px-3 text-left transition-colors
-                          ${isMobileBrowser ? 'min-h-[56px] py-3' : 'py-2'}
-                          ${isSelected
-                            ? 'border-[var(--color-model-option-selected-border)] bg-[var(--color-model-option-selected-bg)]'
-                            : 'border-transparent hover:bg-[var(--color-surface-hover)]'
-                          }
-                        `}
+                        aria-current={isSelected || undefined}
+                        className={`${COMPOSER_MENU_ITEM} ${isMobileBrowser ? 'min-h-[56px] py-3' : ''} ${isSelected ? COMPOSER_MENU_ITEM_ACTIVE : ''}`}
                       >
-                        <div className="flex items-center gap-3">
-                          <div className="min-w-0 flex-1">
-                            {/* Model ids are identifiers, so they sit in the
-                                mono face alongside paths and token counts. */}
-                            <div className="truncate font-mono text-[13px] font-medium text-[var(--color-text-primary)]">
-                              {model.name}
-                            </div>
-                            {model.description && (
-                              <div className="mt-0.5 truncate pr-[6px] text-[11px] text-[var(--color-text-tertiary)]">
-                                {model.description}
-                              </div>
-                            )}
+                        <div className="grid min-w-0 flex-1 gap-px">
+                          {/* Model ids are identifiers, so they sit in the
+                              mono face alongside paths and token counts. */}
+                          <div className="truncate font-mono text-[13px] text-[var(--color-text-primary)]">
+                            {model.name}
                           </div>
-
-                          {isSelected && (
-                            <span className="material-symbols-outlined flex-shrink-0 text-[16px] text-[var(--color-brand)]">check</span>
+                          {model.description && (
+                            <div className="truncate pr-[6px] text-xs text-[var(--color-text-tertiary)]">
+                              {model.description}
+                            </div>
                           )}
                         </div>
+
+                        {isSelected && (
+                          <Check aria-hidden="true" size={14} strokeWidth={2} className="flex-shrink-0 text-[var(--color-brand)]" />
+                        )}
                       </button>
                     )
                   })}
@@ -748,7 +869,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
             ))}
           </div>
         ) : (
-          <div className="space-y-1">
+          <div className="space-y-px">
             {filteredAvailableModels.map((model) => {
               const isSelected = model.id === selectedModel?.id
               return (
@@ -762,29 +883,21 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
                     }
                     setOpen(false)
                   }}
-                  className={`
-                    w-full rounded-[var(--radius-md)] px-3 text-left transition-colors
-                    ${isMobileBrowser ? 'min-h-[56px] py-3' : 'py-2'}
-                    ${isSelected
-                      ? 'border border-[var(--color-model-option-selected-border)] bg-[var(--color-model-option-selected-bg)]'
-                      : 'hover:bg-[var(--color-surface-hover)]'
-                    }
-                  `}
+                  aria-current={isSelected || undefined}
+                  className={`${COMPOSER_MENU_ITEM} ${isMobileBrowser ? 'min-h-[56px] py-3' : ''} ${isSelected ? COMPOSER_MENU_ITEM_ACTIVE : ''}`}
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate font-mono text-[13px] font-medium text-[var(--color-text-primary)]">{model.name}</div>
-                      {model.description && (
-                        <div className="mt-0.5 truncate text-[11px] text-[var(--color-text-tertiary)]">
-                          {model.description}
-                        </div>
-                      )}
-                    </div>
-
-                    {isSelected && (
-                      <span className="material-symbols-outlined flex-shrink-0 text-[16px] text-[var(--color-brand)]">check</span>
+                  <div className="grid min-w-0 flex-1 gap-px">
+                    <div className="truncate font-mono text-[13px] text-[var(--color-text-primary)]">{model.name}</div>
+                    {model.description && (
+                      <div className="truncate text-xs text-[var(--color-text-tertiary)]">
+                        {model.description}
+                      </div>
                     )}
                   </div>
+
+                  {isSelected && (
+                    <Check aria-hidden="true" size={14} strokeWidth={2} className="flex-shrink-0 text-[var(--color-brand)]" />
+                  )}
                 </button>
               )
             })}
@@ -814,7 +927,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
       <div
         ref={dropdownRef}
         data-testid="model-selector-dropdown"
-        className="fixed z-[var(--z-dropdown)] flex flex-col overflow-hidden rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface-container-lowest)] shadow-[var(--shadow-overlay)]"
+        className="fixed z-[var(--z-dropdown)] flex flex-col overflow-hidden rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-container-lowest)] shadow-[var(--shadow-dropdown)]"
         style={{
           top: dropdownPosition.top,
           bottom: dropdownPosition.bottom,
@@ -843,10 +956,10 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
           desktop composer, which narrows for the right panel, not for touch. */}
       <div
         ref={ref}
-        className={`flex min-w-0 items-stretch rounded-[var(--radius-md)] transition-colors ${
+        className={`flex min-w-0 items-stretch transition-colors ${
           appearance === 'field'
-            ? 'h-10 w-full border border-[var(--color-border)] bg-[var(--color-surface)] hover:border-[var(--color-border-focus)] hover:bg-[var(--color-surface-container-low)]'
-            : 'hover:bg-[var(--color-surface-hover)]'
+            ? 'h-10 w-full rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] hover:border-[var(--color-outline)]'
+            : `h-7 rounded-[var(--radius-sm)] hover:bg-[var(--color-surface-hover)] ${open || effortOpen ? 'bg-[var(--color-surface-hover)]' : ''}`
         } ${isMobileBrowser ? 'min-h-11' : ''} ${fluid ? 'w-full' : ''} ${disabled ? 'opacity-50' : ''}`}
       >
         <button
@@ -866,13 +979,13 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
           // focused. The ring traces `border-radius`, so on the half-rounded
           // halves of this segmented control it otherwise drew a box that was
           // rounded down one side and square down the other.
-          className={`flex min-w-0 items-center gap-2 text-xs font-medium text-[var(--color-text-secondary)] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] disabled:cursor-not-allowed ${
+          className={`flex min-w-0 items-center gap-1.5 text-xs text-[var(--color-text-secondary)] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] disabled:cursor-not-allowed ${
             appearance === 'field'
               ? 'h-full w-full rounded-[var(--radius-md)] px-3 text-left'
-              : `rounded-l-[var(--radius-md)] focus-visible:rounded-[var(--radius-md)] ${fluid ? 'flex-1' : ''} ${compact ? 'max-w-[112px] py-1.5 pl-2.5 pr-1' : 'max-w-[220px] py-1.5 pl-2.5 pr-1'}`
+              : `rounded-l-[var(--radius-sm)] focus-visible:rounded-[var(--radius-sm)] pl-2 ${fluid ? 'flex-1' : ''} ${compact ? 'max-w-[112px]' : 'max-w-[220px]'} ${showEffortPill ? 'pr-1' : 'rounded-r-[var(--radius-sm)] pr-1.5'}`
           }`}
         >
-          <span className={`${appearance === 'field' ? 'text-sm font-normal' : compact ? 'text-xs font-medium' : 'text-[13px] font-medium'} min-w-0 flex-1 truncate text-[var(--color-text-primary)]`}>
+          <span className={`${appearance === 'field' ? 'text-[13px]' : 'text-xs'} min-w-0 flex-1 truncate text-[var(--color-text-primary)]`}>
             {buttonModelLabel}
           </span>
           {!canEditRuntimeEffort && !compact && buttonProviderLabel && (
@@ -880,26 +993,34 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
               {buttonProviderLabel}
             </span>
           )}
-          <span className={`material-symbols-outlined flex-shrink-0 text-[var(--color-text-tertiary)] ${appearance === 'field' ? 'text-[16px]' : 'text-[12px]'}`}>
-            {needsProviderConfiguration ? 'arrow_forward' : 'expand_more'}
-          </span>
+          {needsProviderConfiguration
+            ? <ArrowRight aria-hidden="true" size={appearance === 'field' ? 16 : 12} strokeWidth={2} className="flex-shrink-0 text-[var(--color-text-tertiary)]" />
+            : !showEffortPill && <ChevronDown aria-hidden="true" size={appearance === 'field' ? 16 : 12} strokeWidth={2} className="flex-shrink-0 text-[var(--color-text-tertiary)]" />}
         </button>
 
-        {canEditRuntimeEffort && selectedRuntimeEffort && runtimeEffortOptions.length > 0 && (
+        {showEffortPill && selectedRuntimeEffort && (
           <button
             ref={effortButtonRef}
             type="button"
-            disabled={disabled}
-            aria-label={`${t('model.effort')}: ${effortLabels[selectedRuntimeEffort]}`}
+            disabled={disabled || lockedProviderId !== undefined}
+            aria-label={`${t('model.effort')}: ${effortLabels[selectedRuntimeEffort]}${showOpenAIFastMode && activeRuntimeSelection?.openAIFastMode ? ` · ${t('model.openAIFastMode')}` : ''}`}
             aria-expanded={effortOpen}
             onClick={() => {
               if (disabled) return
               setOpen(false)
               setEffortOpen(!effortOpen)
             }}
-            className={`shrink-0 rounded-r-[var(--radius-md)] pr-2.5 text-[var(--color-text-secondary)] outline-none transition-colors hover:text-[var(--color-text-primary)] focus-visible:rounded-[var(--radius-md)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] disabled:cursor-not-allowed ${compact ? 'pl-1 text-[10px]' : 'pl-1.5 text-[12px]'}`}
+            // The effort rides on the model name as a small sunken pill; the
+            // chevron moves here so the pair reads "model · effort ⌄".
+            className={`flex shrink-0 items-center gap-1 rounded-r-[var(--radius-sm)] pl-0.5 pr-1.5 text-[var(--color-text-tertiary)] outline-none transition-colors hover:text-[var(--color-text-primary)] focus-visible:rounded-[var(--radius-sm)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] disabled:cursor-not-allowed`}
           >
-            {effortLabels[selectedRuntimeEffort]}
+            <span className="inline-flex h-[18px] items-center rounded-full bg-[var(--color-surface-container)] px-1.5 text-[11px]">
+              {effortLabels[selectedRuntimeEffort]}
+            </span>
+            {showOpenAIFastMode && activeRuntimeSelection?.openAIFastMode && (
+              <span className="text-[11px] text-[var(--color-text-secondary)]">{t('model.openAIFastMode')}</span>
+            )}
+            <ChevronDown aria-hidden="true" size={12} strokeWidth={2} className="flex-shrink-0" />
           </button>
         )}
       </div>
@@ -913,6 +1034,10 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
           labels={effortLabels}
           ariaLabel={t('model.effort')}
           onChange={handleRuntimeEffortSelect}
+          {...(showOpenAIFastMode ? {
+            fastMode: activeRuntimeSelection?.openAIFastMode === true,
+            onFastModeChange: handleOpenAIFastModeChange,
+          } : {})}
           onClose={() => setEffortOpen(false)}
         />
       )}

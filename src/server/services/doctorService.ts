@@ -221,6 +221,12 @@ export class DoctorService {
         'user',
         path.join(this.configDir, PRODUCT_DATA_DIR_NAME, 'grok-oauth.json'),
       ),
+      this.jsonTarget(
+        'deepseek-oauth',
+        'DeepSeek account token',
+        'user',
+        path.join(this.configDir, 'cc-haha', 'deepseek-oauth.json'),
+      ),
     ]
 
     if (this.projectRoot) {

@@ -36,6 +36,23 @@ describe('sessionsApi', () => {
     expect(init).toMatchObject({ method: 'GET' })
   })
 
+  it('requests one bounded sidebar preview per project', async () => {
+    const response = {
+      sessions: [],
+      projects: [{ projectRoot: '/workspace/repo', total: 42 }],
+      total: 42,
+    }
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify(response), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }))
+
+    expect(await sessionsApi.list({ view: 'sidebar', perProjectLimit: 6 })).toEqual(response)
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      'http://127.0.0.1:3456/api/sessions?view=sidebar&perProjectLimit=6',
+    )
+  })
+
   it('fetches one historical session summary without requesting its messages', async () => {
     const summary = {
       id: 'historical-session',
@@ -229,6 +246,73 @@ describe('sessionsApi', () => {
     expect(init).toMatchObject({ method: 'GET' })
   })
 
+  it('downloads a workspace document as a blob from the raw route with an encoded path', async () => {
+    const bytes = new Uint8Array([0x25, 0x50, 0x44, 0x46])
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(bytes, {
+      status: 200,
+      headers: { 'Content-Type': 'application/pdf' },
+    }))
+
+    const blob = await sessionsApi.getWorkspaceRaw('session-1', 'docs/论文 final.pdf')
+
+    expect(blob.size).toBe(bytes.byteLength)
+    expect(blob.type).toBe('application/pdf')
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe('http://127.0.0.1:3456/api/sessions/session-1/workspace/raw?path=docs%2F%E8%AE%BA%E6%96%87+final.pdf')
+    expect(init).toMatchObject({ method: 'GET' })
+  })
+
+  it('surfaces a refused document download as an API error instead of a blob', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('too large', { status: 413 }))
+
+    await expect(sessionsApi.getWorkspaceRaw('session-1', 'big.docx')).rejects.toMatchObject({ status: 413 })
+  })
+
+  describe('document download timing', () => {
+    // A hung transfer must be cut off, but a whole file over a remote link is
+    // far slower than the JSON the default two-minute limit is sized for.
+    function hangingFetch() {
+      const seen: { signal?: AbortSignal } = {}
+      vi.spyOn(globalThis, 'fetch').mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
+        seen.signal = init?.signal ?? undefined
+        seen.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+      }))
+      return seen
+    }
+
+    // What the promise rejected with, without leaving an unawaited assertion behind.
+    const settle = (promise: Promise<unknown>) => promise.then(() => null, (error: unknown) => error)
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('allows ten minutes rather than the default request timeout', async () => {
+      vi.useFakeTimers()
+      const seen = hangingFetch()
+
+      const settled = settle(sessionsApi.getWorkspaceRaw('session-1', 'a.pdf'))
+      await vi.advanceTimersByTimeAsync(10 * 60_000 - 1)
+      expect(seen.signal?.aborted).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(seen.signal?.aborted).toBe(true)
+      expect(await settled).toMatchObject({ name: 'AbortError' })
+    })
+
+    it('stops as soon as the caller cancels', async () => {
+      const seen = hangingFetch()
+      const caller = new AbortController()
+
+      const settled = settle(sessionsApi.getWorkspaceRaw('session-1', 'a.pdf', caller.signal))
+      expect(seen.signal?.aborted).toBe(false)
+
+      caller.abort()
+      expect(seen.signal?.aborted).toBe(true)
+      expect(await settled).toMatchObject({ name: 'AbortError' })
+    })
+  })
+
   it('preserves optional local index progress from session list responses', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch')
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
@@ -258,5 +342,112 @@ describe('sessionsApi', () => {
       discovered: 12,
       indexed: 4,
     })
+  })
+})
+
+describe('full session history assembly', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const page = (id: string, cursor: string | null, extra = {}) => ({
+    messages: [{ id, type: 'assistant', content: id }],
+    taskNotifications: [{ taskId: id }],
+    page: {
+      nextCursor: cursor,
+      hasMore: cursor !== null,
+      historyComplete: false,
+      sourceVersion: 'fixture-version',
+      scannedBytes: 10,
+      omittedOversizedEntries: 0,
+      ...extra,
+    },
+  })
+  const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+
+  it('joins every raw page chronologically before returning and clears transport cursors', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(response(page('result', 'middle')))
+      .mockResolvedValueOnce(response(page('call', 'oldest', { previousCursor: 'newer' })))
+      .mockResolvedValueOnce(response(page('user', null, { previousCursor: 'middle' })))
+    const result = await sessionsApi.getFullHistory('fixture')
+    expect(result.messages.map(message => message.id)).toEqual(['user', 'call', 'result'])
+    expect(result.taskNotifications?.map(notice => notice.taskId)).toEqual(['user', 'call', 'result'])
+    expect(result.page).toMatchObject({ nextCursor: null, hasMore: false, historyComplete: true, scannedBytes: 30 })
+    expect(fetchMock.mock.calls.map(call => call[0])).toEqual([
+      'http://127.0.0.1:3456/api/sessions/fixture/messages?mode=full',
+      'http://127.0.0.1:3456/api/sessions/fixture/messages?cursor=middle',
+      'http://127.0.0.1:3456/api/sessions/fixture/messages?cursor=oldest',
+    ])
+  })
+
+  it('keeps the single-request fast path', async () => {
+    const original = page('all', null, { historyComplete: true })
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(response(original))
+    expect(await sessionsApi.getFullHistory('fixture')).toEqual(original)
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    [{ omittedOversizedEntries: 2 }, { omittedOversizedEntries: 3 }, 5, false],
+    [{}, { contentTruncated: true }, 0, true],
+  ])('retains incomplete-content evidence after exhausting cursors', async (newestExtra, oldestExtra, omitted, truncated) => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(response(page('new', 'older', newestExtra)))
+      .mockResolvedValueOnce(response(page('old', null, oldestExtra)))
+    expect((await sessionsApi.getFullHistory('fixture')).page).toMatchObject({
+      hasMore: false, historyComplete: false, omittedOversizedEntries: omitted, contentTruncated: truncated,
+    })
+  })
+
+  it('rejects a changed source instead of returning a mixed transcript', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(response(page('new', 'older')))
+      .mockResolvedValueOnce(response(page('old', null, { sourceVersion: 'changed' })))
+    await expect(sessionsApi.getFullHistory('fixture')).rejects.toThrow('Session history changed')
+  })
+
+  it('rejects a cursor cycle instead of looping forever', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(response(page('new', 'older')))
+      .mockResolvedValueOnce(response(page('old', 'older')))
+    await expect(sessionsApi.getFullHistory('fixture')).rejects.toThrow('cursor did not advance')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('rejects a failed continuation without exposing its successfully loaded tail', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(response(page('new', 'older')))
+      .mockResolvedValueOnce(response({ error: 'HISTORY_CHANGED', message: 'Rewritten' }, 409))
+    await expect(sessionsApi.getFullHistory('fixture')).rejects.toThrow()
+  })
+
+  it('forwards cancellation into an in-flight continuation', async () => {
+    const controller = new AbortController()
+    let continuationStarted!: () => void
+    const started = new Promise<void>(resolve => { continuationStarted = resolve })
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(response(page('new', 'older')))
+      .mockImplementationOnce((_url, init) => new Promise<Response>((_resolve, reject) => {
+        expect(init?.signal).toBeDefined()
+        init?.signal?.addEventListener('abort', () => reject(controller.signal.reason), { once: true })
+        continuationStarted()
+      }))
+    const request = sessionsApi.getFullHistory('fixture', { signal: controller.signal })
+    await started
+    controller.abort()
+    await expect(request).rejects.toThrow()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('honors cancellation before starting a continuation', async () => {
+    const controller = new AbortController()
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () => {
+      controller.abort()
+      return response(page('new', 'older'))
+    })
+    await expect(sessionsApi.getFullHistory('fixture', { signal: controller.signal })).rejects.toThrow()
+    expect(fetchMock).toHaveBeenCalledOnce()
   })
 })

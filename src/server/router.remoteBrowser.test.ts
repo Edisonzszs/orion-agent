@@ -43,7 +43,7 @@ describe('remote browser API routing', () => {
       const result = data.provider ?? data.providers[0]
       expect(result.apiKey).toBe('')
       expect(result.hasApiKey).toBe(true)
-      expect(result.imageGeneration).toEqual({ model: 'fixture-image', apiKey: '', hasApiKey: true })
+      expect(result.imageGeneration).toEqual({ protocol: 'openai_images', model: 'fixture-image', apiKey: '', hasApiKey: true })
       expect(result.requestCompatibility).toEqual({ maxOutputTokens: 2048 })
       expect(JSON.stringify(data)).not.toContain('fake-existing-key')
       expect(JSON.stringify(data)).not.toContain('fake-top-level-secret')
@@ -108,6 +108,24 @@ describe('remote browser API routing', () => {
     const response = await request('/api/settings/user', 'PUT', patch)
     expect(response.status).toBe(200)
     expect(SettingsService.prototype.updateUserSettings).toHaveBeenCalledWith(patch)
+  })
+
+  test('rechecks waiting questions after automatic answer settings are saved', async () => {
+    const refresh = spyOn(conversationService, 'refreshAutoQuestionSettings').mockImplementation(() => {})
+    const patch = { autoQuestion: { enabled: true, timeoutMinutes: 5 } }
+    expect((await request('/api/settings/user', 'PUT', patch)).status).toBe(200)
+    expect(SettingsService.prototype.updateUserSettings).toHaveBeenCalledWith(patch)
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  test('projects automatic answer settings into remote General reads', async () => {
+    spyOn(SettingsService.prototype, 'getUserSettings').mockResolvedValue({
+      autoQuestion: { enabled: true, timeoutMinutes: 10 },
+      env: { API_KEY: 'fake-never-expose' },
+    })
+    expect(await (await request('/api/settings/user')).json()).toEqual({
+      autoQuestion: { enabled: true, timeoutMinutes: 10 },
+    })
   })
 
   test('rejects protected routes and malformed patches before touching persistence', async () => {

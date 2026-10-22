@@ -6,14 +6,20 @@ import { normalizeLegacyDeepSeekManagedEnv } from '../../utils/providerManagedEn
 import { isOpenAIOfficialProviderId } from './openaiOfficialProvider.js'
 import { isGrokOfficialProviderId } from './grokOfficialProvider.js'
 import {
+  isDeepSeekAccountProviderId,
+  migrateLegacyDeepSeekAccountModels,
+} from './deepseekAccountProvider.js'
+import {
   BUILT_IN_PROVIDER_IDS,
+  DEEPSEEK_ACCOUNT_PROVIDER_ID,
+  PROVIDER_DEEPSEEK_ACCOUNT_MODEL_IDS_SCHEMA_VERSION,
+  PROVIDER_IMAGE_PROTOCOL_SCHEMA_VERSION,
   PROVIDER_TOOL_SEARCH_OPT_IN_SCHEMA_VERSION,
-  PROVIDER_REQUEST_COMPATIBILITY_SCHEMA_VERSION,
 } from '../types/provider.js'
 import { PRODUCT_DATA_DIR_NAME } from '../../constants/orionProduct.js'
 import { importLegacyProductDataDir } from './legacyDataDirImport.js'
 
-export const CURRENT_PROVIDER_INDEX_SCHEMA_VERSION = PROVIDER_REQUEST_COMPATIBILITY_SCHEMA_VERSION
+export const CURRENT_PROVIDER_INDEX_SCHEMA_VERSION = PROVIDER_DEEPSEEK_ACCOUNT_MODEL_IDS_SCHEMA_VERSION
 
 type MigrationReport = {
   migratedEntries: string[]
@@ -67,6 +73,24 @@ function isSavedProvider(value: unknown): value is JsonObject {
     typeof value.baseUrl === 'string' &&
     isProviderModels(value.models)
   )
+}
+
+function normalizeOfficialProviderModels(value: unknown, sourceSchemaVersion: number): JsonObject {
+  if (!isRecord(value)) return {}
+  const normalized: JsonObject = { ...value }
+  for (const id of BUILT_IN_PROVIDER_IDS) {
+    if (!isProviderModels(value[id])) {
+      delete normalized[id]
+    }
+  }
+  const deepSeekAccountModels = normalized[DEEPSEEK_ACCOUNT_PROVIDER_ID]
+  if (
+    sourceSchemaVersion < PROVIDER_DEEPSEEK_ACCOUNT_MODEL_IDS_SCHEMA_VERSION &&
+    isRecord(deepSeekAccountModels)
+  ) {
+    normalized[DEEPSEEK_ACCOUNT_PROVIDER_ID] = migrateLegacyDeepSeekAccountModels(deepSeekAccountModels)
+  }
+  return normalized
 }
 
 function isLegacyProviderModel(value: unknown): value is LegacyProviderModel {
@@ -166,12 +190,14 @@ function migrateProvidersIndex(value: unknown): JsonObject {
       activeId: null,
       providers: [],
       providerOrder: [...BUILT_IN_PROVIDER_IDS],
+      officialProviderModels: {},
     }
   }
 
   const {
     activeProviderId: _legacyActiveProviderId,
     providerOrder: rawProviderOrder,
+    officialProviderModels: rawOfficialProviderModels,
     ...rest
   } = value
   const sourceSchemaVersion = typeof value.schemaVersion === 'number' ? value.schemaVersion : 1
@@ -183,6 +209,18 @@ function migrateProvidersIndex(value: unknown): JsonObject {
     .map((provider) => sourceSchemaVersion < PROVIDER_TOOL_SEARCH_OPT_IN_SCHEMA_VERSION
       ? { ...provider, toolSearchEnabled: false }
       : provider)
+    .map((provider) => {
+      const imageGeneration = provider.imageGeneration
+      if (sourceSchemaVersion >= PROVIDER_IMAGE_PROTOCOL_SCHEMA_VERSION ||
+        !isRecord(imageGeneration) || typeof imageGeneration.model !== 'string' ||
+        !imageGeneration.model.trim() || imageGeneration.protocol !== undefined) {
+        return provider
+      }
+      return {
+        ...provider,
+        imageGeneration: { ...imageGeneration, protocol: 'openai_images' },
+      }
+    })
   const rawActiveId =
     typeof value.activeId === 'string'
       ? value.activeId
@@ -192,7 +230,8 @@ function migrateProvidersIndex(value: unknown): JsonObject {
   const activeId = rawActiveId && (
     providers.some((provider) => provider.id === rawActiveId) ||
     isOpenAIOfficialProviderId(rawActiveId) ||
-    isGrokOfficialProviderId(rawActiveId)
+    isGrokOfficialProviderId(rawActiveId) ||
+    isDeepSeekAccountProviderId(rawActiveId)
   )
     ? rawActiveId
     : null
@@ -203,6 +242,7 @@ function migrateProvidersIndex(value: unknown): JsonObject {
     activeId,
     providers,
     providerOrder: normalizeProviderOrder(rawProviderOrder, providers),
+    officialProviderModels: normalizeOfficialProviderModels(rawOfficialProviderModels, sourceSchemaVersion),
   }
 }
 

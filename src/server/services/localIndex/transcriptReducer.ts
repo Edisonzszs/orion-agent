@@ -56,6 +56,7 @@ type ReducerEntry = {
   timestamp?: string
   customTitle?: unknown
   aiTitle?: unknown
+  agentProfile?: unknown
   permissionMode?: unknown
   requestId?: unknown
   version?: unknown
@@ -72,6 +73,7 @@ type ReducerEntry = {
 }
 
 type ReducerState = {
+  isTeamWorker: boolean
   fallbackCreatedAt: string
   fallbackModifiedAt: string
   fallbackWorkDir: string | null
@@ -85,10 +87,12 @@ type ReducerState = {
   customTitle: string | null
   latestWorkDir: string | null
   latestCwd: string | null
+  agentProfile: 'standard' | 'lean'
   permissionMode: string | undefined
   runtimeProviderId: string | null | undefined
   runtimeModelId: string | undefined
   effortLevel: string | undefined
+  openAIFastMode: boolean | undefined
   repository: PersistedRepositorySession | undefined
   worktreeSession: PersistedWorktreeSession | null | undefined
   nextOrdinal: number
@@ -120,6 +124,7 @@ type ReducerState = {
 
 export type TranscriptReductionOptions = {
   isSubagent?: boolean
+  validateRetainedMetadata?: (entry: Record<string, unknown>) => void
 }
 
 const projectionStates = new WeakMap<TranscriptProjection, ReducerState>()
@@ -133,6 +138,25 @@ const VALID_SESSION_PERMISSION_MODES = new Set([
   'auto',
 ])
 const VALID_SESSION_EFFORT_LEVELS = new Set(['low', 'medium', 'high', 'xhigh', 'max'])
+
+export function resolveSessionEffortLevel(
+  record: Record<string, unknown>,
+  previous: string | undefined,
+): string | undefined {
+  if (typeof record.effortLevel === 'string' && VALID_SESSION_EFFORT_LEVELS.has(record.effortLevel)) {
+    return record.effortLevel
+  }
+  // A complete runtime selection replaces the previous selection, including
+  // its effort override. Historical partial metadata remains a patch.
+  if (
+    (record.runtimeProviderId === null || typeof record.runtimeProviderId === 'string') &&
+    typeof record.runtimeModelId === 'string' && record.runtimeModelId.length > 0
+  ) {
+    return undefined
+  }
+  return previous
+}
+
 const ACTIVITY_TRANSCRIPT_MESSAGE_TYPES = new Set([
   'user',
   'assistant',
@@ -244,10 +268,13 @@ function createInitialState(
     customTitle: null,
     latestWorkDir: null,
     latestCwd: null,
+    agentProfile: 'standard',
     permissionMode: undefined,
     runtimeProviderId: undefined,
     runtimeModelId: undefined,
     effortLevel: undefined,
+    openAIFastMode: undefined,
+    isTeamWorker: false,
     repository: undefined,
     worktreeSession: undefined,
     nextOrdinal: 0,
@@ -506,6 +533,7 @@ function applyActivityEntry(state: ReducerState, entry: ReducerEntry): void {
 }
 
 function applyEntry(state: ReducerState, entry: ReducerEntry): void {
+  if (entry.entrypoint === 'claude-desktop-team-worker') state.isTeamWorker = true
   applyActivityEntry(state, entry)
   if (!state.hasCreatedAt && entry.timestamp) {
     state.createdAt = entry.timestamp
@@ -527,6 +555,7 @@ function applyEntry(state: ReducerState, entry: ReducerEntry): void {
 
   const record = entry as Record<string, unknown>
   if (entry.type === 'session-meta') {
+    if (entry.agentProfile === 'standard' || entry.agentProfile === 'lean') state.agentProfile = entry.agentProfile
     if (typeof record.workDir === 'string') {
       state.latestWorkDir = normalizeDriveRootPathForPlatform(record.workDir)
     }
@@ -542,12 +571,8 @@ function applyEntry(state: ReducerState, entry: ReducerEntry): void {
     if (typeof record.runtimeModelId === 'string') {
       state.runtimeModelId = record.runtimeModelId
     }
-    if (
-      typeof record.effortLevel === 'string' &&
-      VALID_SESSION_EFFORT_LEVELS.has(record.effortLevel)
-    ) {
-      state.effortLevel = record.effortLevel
-    }
+    state.effortLevel = resolveSessionEffortLevel(record, state.effortLevel)
+    if (typeof record.openAIFastMode === 'boolean') state.openAIFastMode = record.openAIFastMode
   }
 
   if (typeof entry.cwd === 'string' && entry.cwd.trim()) {
@@ -606,12 +631,15 @@ function summaryFromState(state: ReducerState): SessionListSummary {
     modifiedAt: state.semanticModifiedAt ?? state.fallbackModifiedAt,
     messageCount: state.messageCount,
     workDir: state.latestWorkDir || state.latestCwd || state.fallbackWorkDir,
+    agentProfile: state.agentProfile ?? 'standard',
     ...(state.permissionMode ? { permissionMode: state.permissionMode } : {}),
     ...(state.runtimeProviderId !== undefined
       ? { runtimeProviderId: state.runtimeProviderId }
       : {}),
     ...(state.runtimeModelId ? { runtimeModelId: state.runtimeModelId } : {}),
     ...(state.effortLevel ? { effortLevel: state.effortLevel } : {}),
+    ...(state.openAIFastMode !== undefined ? { openAIFastMode: state.openAIFastMode } : {}),
+    ...(state.isTeamWorker ? { isTeamWorker: true } : {}),
     ...(state.repository ? { repository: { ...state.repository } } : {}),
     ...(state.worktreeSession !== undefined
       ? {
@@ -755,6 +783,9 @@ export function reduceTranscriptWithLocators(
     } catch {
       malformedLineCount += 1
       continue
+    }
+    if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      options.validateRetainedMetadata?.(entry)
     }
     applyEntry(state, entry)
     const locator = locatorFromEntry(entry, chunk, state, jsonlLine)
