@@ -9,8 +9,8 @@ import {
 
 describe('attachment image sources', () => {
   it('recognizes managed image results in a relocated data directory', () => {
-    expect(isManagedGeneratedImagePath('D:\\Haha Data\\cc-haha\\generated-images\\session\\image.png')).toBe(true)
-    expect(isManagedGeneratedImagePath('/Volumes/Data/haha/cc-haha/generated-images/session/image.png')).toBe(true)
+    expect(isManagedGeneratedImagePath('D:\\Haha Data\\orion\\generated-images\\session\\image.png')).toBe(true)
+    expect(isManagedGeneratedImagePath('/Volumes/Data/haha/orion/generated-images/session/image.png')).toBe(true)
     expect(isManagedGeneratedImagePath('/project/generated-images/image.png')).toBe(false)
   })
 
@@ -62,7 +62,7 @@ describe('isManagedGeneratedImagePath', () => {
   })
 
   it('keeps recognising images generated before the rename', () => {
-    expect(isManagedGeneratedImagePath('/home/u/.claude/cc-haha/generated-images/a.png')).toBe(true)
+    expect(isManagedGeneratedImagePath('/home/u/.claude/orion/generated-images/a.png')).toBe(true)
   })
 
   it('rejects other paths', () => {

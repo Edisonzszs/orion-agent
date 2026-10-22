@@ -74,7 +74,7 @@ export default function SiteHeader({ activeSection, locale = 'zh', localeHref })
         <div className="site-header__inner">
           <a className="brand" href={toSiteHref(home)}>
             <img alt="" src={toSiteHref('/images/app-icon.png')} width="26" height="26" />
-            <span>cc-haha</span>
+            <span>orion</span>
           </a>
 
           <nav aria-label={c.nav} className="site-nav" data-open={open} id="site-nav">

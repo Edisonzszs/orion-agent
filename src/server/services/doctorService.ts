@@ -225,7 +225,7 @@ export class DoctorService {
         'deepseek-oauth',
         'DeepSeek account token',
         'user',
-        path.join(this.configDir, 'cc-haha', 'deepseek-oauth.json'),
+        path.join(this.configDir, 'orion', 'deepseek-oauth.json'),
       ),
     ]
 

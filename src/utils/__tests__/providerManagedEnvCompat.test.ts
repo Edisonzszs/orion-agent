@@ -46,7 +46,7 @@ describe('provider managed env compatibility', () => {
   })
 
   test('treats image protocol routing as provider-managed env', () => {
-    expect(isProviderManagedEnvVar('CC_HAHA_IMAGE_PROTOCOL')).toBe(true)
+    expect(isProviderManagedEnvVar('ORION_IMAGE_PROTOCOL')).toBe(true)
     expect(isProviderManagedEnvVar('cc_haha_image_protocol')).toBe(true)
   })
 })

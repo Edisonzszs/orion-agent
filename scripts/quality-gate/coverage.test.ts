@@ -551,7 +551,7 @@ describe('coverage subprocess output', () => {
 
   // Root ignores directory permissions, so only a non-root POSIX run proves the retry.
   test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('removes a sandbox whose tests left read-only directories behind', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'cc-haha-coverage-readonly-'))
+    const root = mkdtempSync(join(tmpdir(), 'orion-coverage-readonly-'))
     const script = join(root, 'leaves-readonly.ts')
     const logPath = join(root, 'logs', 'coverage.log')
     try {
@@ -577,7 +577,7 @@ describe('coverage subprocess output', () => {
         console.warn = originalWarn
       }
       expect(result.exitCode).toBe(0)
-      expect(result.output).toContain('cc-haha-coverage-test-')
+      expect(result.output).toContain('orion-coverage-test-')
       expect(existsSync(result.output)).toBe(false)
       expect(warnings).toEqual([])
     } finally {
@@ -587,7 +587,7 @@ describe('coverage subprocess output', () => {
 
   test('reports a sandbox it cannot remove instead of failing the finished run', () => {
     const warnings: string[] = []
-    expect(() => removeSandboxHome(join(tmpdir(), 'cc-haha-coverage-missing-\0-sandbox'), message => warnings.push(message))).not.toThrow()
+    expect(() => removeSandboxHome(join(tmpdir(), 'orion-coverage-missing-\0-sandbox'), message => warnings.push(message))).not.toThrow()
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toContain('could not remove test sandbox')
   })

@@ -1170,7 +1170,7 @@ describe('EmptySession', () => {
     mocks.createSession.mockResolvedValue({ sessionId: 'explicit-auth-session' })
     mocks.getProviderAuthStatus.mockImplementation(async (providerId?: string) => (
       providerId === 'provider-explicit'
-        ? { hasAuth: true, source: 'cc-haha-provider' }
+        ? { hasAuth: true, source: 'orion-provider' }
         : { hasAuth: false, source: 'none' }
     ))
     useSessionRuntimeStore.getState().setSelection('__draft__', {
@@ -1376,7 +1376,7 @@ describe('EmptySession', () => {
 
   it('pastes copied desktop files into a new-session draft as path attachments', async () => {
     mocks.isTauriRuntime = true
-    const copiedFile = new File(['{\"name\":\"cc-haha\"}'], 'ignored-name.json', {
+    const copiedFile = new File(['{\"name\":\"orion\"}'], 'ignored-name.json', {
       type: 'application/json',
     })
     Object.defineProperty(copiedFile, 'path', {

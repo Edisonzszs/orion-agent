@@ -1031,7 +1031,7 @@ app.whenReady().then(async () => {
     await createMainWindow()
     return
   }
-  if (validation) process.env.CC_HAHA_MIGRATION_VALIDATION = '1'
+  if (validation) process.env.ORION_MIGRATION_VALIDATION = '1'
   installSystemAppearanceWatch()
   screen.on('display-metrics-changed', (_event, _display, changedMetrics) => {
     if (changedMetrics.includes('scaleFactor') || changedMetrics.includes('bounds')) {
@@ -1045,14 +1045,14 @@ app.whenReady().then(async () => {
       await getDataMigration().completeValidation()
       validation = false
       await getServerRuntime().activateAfterMigrationValidation()
-      delete process.env.CC_HAHA_MIGRATION_VALIDATION
+      delete process.env.ORION_MIGRATION_VALIDATION
     }
   } catch (error) {
     if (validation) {
       try {
         await getServerRuntime().stopAllAndWait()
         await getDataMigration().failValidation(error)
-        delete process.env.CC_HAHA_MIGRATION_VALIDATION
+        delete process.env.ORION_MIGRATION_VALIDATION
         clearAppManagedPortableEnv()
         applyStartupPortableMode(app)
         serverRuntime = null

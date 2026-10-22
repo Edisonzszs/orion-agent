@@ -657,7 +657,7 @@ describe('titleService protocol routing', () => {
     process.env.CLAUDE_CONFIG_DIR = tmpDir
     // The proxy records traces for a session-scoped request; give them a home so
     // the background writer does not fail the run with an unhandled ENOENT.
-    await fs.mkdir(path.join(tmpDir, 'cc-haha', 'traces'), { recursive: true })
+    await fs.mkdir(path.join(tmpDir, 'orion', 'traces'), { recursive: true })
   })
 
   afterEach(async () => {

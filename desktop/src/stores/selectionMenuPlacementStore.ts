@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 
 /**
- * Deliberately its own key rather than a field on `cc-haha-chat-appearance`:
+ * Deliberately its own key rather than a field on `orion-chat-appearance`:
  * the bubble position is not a reading style, so changing it must not rewrite
  * the appearance record, and "Reset chat appearance" must not clear it.
  */

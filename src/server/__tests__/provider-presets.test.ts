@@ -22,7 +22,7 @@ test.each(['gemini_native', 'xai_images'] as const)('keeps a preset image protoc
     baseUrl: preset.baseUrl, apiFormat: preset.apiFormat, models: preset.defaultModels,
     imageGeneration: preset.defaultImageGeneration,
   })
-  expect(env.CC_HAHA_IMAGE_PROTOCOL).toBe(protocol)
+  expect(env.ORION_IMAGE_PROTOCOL).toBe(protocol)
 })
 
 beforeEach(async () => {
@@ -502,12 +502,12 @@ describe('provider presets API', () => {
 
     test('sends the session id the gateway requires plus a client-identifying user agent', () => {
       expect(opencodeGo.upstreamHeaders).toEqual({
-        'User-Agent': 'cc-haha/$VERSION',
+        'User-Agent': 'orion/$VERSION',
         'x-opencode-session': '$SESSION_ID',
       })
       const resolved = resolveUpstreamHeaders(opencodeGo.upstreamHeaders, { sessionId: 's-1' })
       expect(resolved['x-opencode-session']).toBe('s-1')
-      expect(resolved['User-Agent']).toMatch(/^cc-haha\//)
+      expect(resolved['User-Agent']).toMatch(/^orion\//)
     })
 
     test('publishes a context window for every model it offers as a default', () => {

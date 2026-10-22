@@ -229,7 +229,7 @@ describe('ElectronServerRuntime', () => {
 
   it('keeps adapters stopped until migrated startup is validated and explicitly activated', async () => {
     const paths: string[] = []
-    const runtime = createRuntime({ env: { CC_HAHA_MIGRATION_VALIDATION: '1' }, fetch: (async input => {
+    const runtime = createRuntime({ env: { ORION_MIGRATION_VALIDATION: '1' }, fetch: (async input => {
       paths.push(String(input))
       return Response.json(String(input).endsWith('/validate') ? { valid: true } : { activated: true })
     }) as typeof fetch })

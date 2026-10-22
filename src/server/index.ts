@@ -234,9 +234,9 @@ function originFromUrl(value: string | null): string | null {
 }
 
 export function startServer(port = PORT, host = HOST) {
-  if (process.env.CC_HAHA_MIGRATION_VALIDATION === '1') migrationMaintenance.beginValidation()
+  if (process.env.ORION_MIGRATION_VALIDATION === '1') migrationMaintenance.beginValidation()
   if (!migrationMaintenance.isActive) enableConfigs()
-  const trustedRendererOrigin = resolveTrustedRendererOrigin(process.env.CC_HAHA_TRUSTED_RENDERER_ORIGIN)
+  const trustedRendererOrigin = resolveTrustedRendererOrigin(process.env.ORION_TRUSTED_RENDERER_ORIGIN)
   // Warm the synchronous disconnect-grace cache from managed settings so the
   // first client disconnect honors the configured value (issue #764).
   if (!migrationMaintenance.isActive) void refreshDisconnectGraceMs()
@@ -297,7 +297,7 @@ export function startServer(port = PORT, host = HOST) {
             recover: quiesceServerRuntimeForRecovery,
             activate: async () => {
               migrationMaintenance.activateValidation()
-              delete process.env.CC_HAHA_MIGRATION_VALIDATION
+              delete process.env.ORION_MIGRATION_VALIDATION
               enableConfigs()
               void refreshDisconnectGraceMs()
               if (process.env.NODE_ENV !== 'test') {

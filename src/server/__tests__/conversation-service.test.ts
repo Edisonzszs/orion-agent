@@ -216,7 +216,7 @@ describe('ConversationService', () => {
 
   test('keeps inherited provider env when no desktop provider config exists', async () => {
     const service = new ConversationService() as any
-    const env = (await service.buildChildEnv('D:\\workspace\\code\\myself_code\\cc-haha')) as Record<string, string>
+    const env = (await service.buildChildEnv('D:\\workspace\\code\\myself_code\\orion')) as Record<string, string>
 
     expect(env.ANTHROPIC_AUTH_TOKEN).toBe('test-token')
     expect(env.ANTHROPIC_BASE_URL).toBe('https://example.invalid/anthropic')
@@ -224,7 +224,7 @@ describe('ConversationService', () => {
     expect(env.CLAUDE_CODE_ATTRIBUTION_HEADER).toBe('0')
     expect(env.CLAUDE_CODE_DIAGNOSTICS_FILE).toBe(path.join(tmpDir, 'orion', 'diagnostics', 'cli-diagnostics.jsonl'))
     expect(env.CLAUDE_COWORK_MEMORY_PATH_OVERRIDE).toBe(
-      `${path.join(tmpDir, 'projects', 'D--workspace-code-myself-code-cc-haha', 'memory')}${path.sep}`,
+      `${path.join(tmpDir, 'projects', 'D--workspace-code-myself-code-orion', 'memory')}${path.sep}`,
     )
     const diagnosticsDirectory = await fs.stat(path.dirname(env.CLAUDE_CODE_DIAGNOSTICS_FILE))
     expect(diagnosticsDirectory).toBeTruthy()
@@ -400,7 +400,7 @@ describe('ConversationService', () => {
     )
 
     const service = new ConversationService() as any
-    const env = (await service.buildChildEnv('D:\\workspace\\code\\myself_code\\cc-haha')) as Record<string, string>
+    const env = (await service.buildChildEnv('D:\\workspace\\code\\myself_code\\orion')) as Record<string, string>
 
     expect(env.ANTHROPIC_AUTH_TOKEN).toBeUndefined()
     expect(env.ANTHROPIC_BASE_URL).toBeUndefined()
@@ -673,7 +673,7 @@ describe('ConversationService', () => {
     const originalAccountUuid = process.env.CLAUDE_CODE_ACCOUNT_UUID
     process.env.CLAUDE_CODE_ACCOUNT_UUID = 'inherited-parent-account'
     try {
-      const ccHahaDir = path.join(tmpDir, 'cc-haha')
+      const ccHahaDir = path.join(tmpDir, 'orion')
       await fs.mkdir(ccHahaDir, { recursive: true })
       await fs.writeFile(
         path.join(ccHahaDir, 'settings.json'),
@@ -1412,20 +1412,20 @@ describe('ConversationService', () => {
   })
 
   test('Fast mode is isolated to explicit ChatGPT OAuth launches and cannot leak from parent env', async () => {
-    const original = process.env.CC_HAHA_OPENAI_FAST_MODE
-    process.env.CC_HAHA_OPENAI_FAST_MODE = '1'
+    const original = process.env.ORION_OPENAI_FAST_MODE
+    process.env.ORION_OPENAI_FAST_MODE = '1'
     try {
       const service = new ConversationService() as any
       const build = (providerId: string | null, openAIFastMode?: boolean) =>
         service.buildChildEnv('/tmp', undefined, { providerId, model: 'future-model', openAIFastMode })
-      expect((await build('openai-official', true)).CC_HAHA_OPENAI_FAST_MODE).toBe('1')
-      expect((await build('openai-official', false)).CC_HAHA_OPENAI_FAST_MODE).toBeUndefined()
-      expect((await build('openai-official')).CC_HAHA_OPENAI_FAST_MODE).toBeUndefined()
-      expect((await build('grok-official', true)).CC_HAHA_OPENAI_FAST_MODE).toBeUndefined()
-      expect((await build(null, true)).CC_HAHA_OPENAI_FAST_MODE).toBeUndefined()
+      expect((await build('openai-official', true)).ORION_OPENAI_FAST_MODE).toBe('1')
+      expect((await build('openai-official', false)).ORION_OPENAI_FAST_MODE).toBeUndefined()
+      expect((await build('openai-official')).ORION_OPENAI_FAST_MODE).toBeUndefined()
+      expect((await build('grok-official', true)).ORION_OPENAI_FAST_MODE).toBeUndefined()
+      expect((await build(null, true)).ORION_OPENAI_FAST_MODE).toBeUndefined()
     } finally {
-      if (original === undefined) delete process.env.CC_HAHA_OPENAI_FAST_MODE
-      else process.env.CC_HAHA_OPENAI_FAST_MODE = original
+      if (original === undefined) delete process.env.ORION_OPENAI_FAST_MODE
+      else process.env.ORION_OPENAI_FAST_MODE = original
     }
   })
 
@@ -1449,7 +1449,7 @@ describe('ConversationService', () => {
   })
 
   test('buildChildEnv builds the DeepSeek account env for a session-scoped selection over another active provider', async () => {
-    const ccHahaDir = path.join(tmpDir, 'cc-haha')
+    const ccHahaDir = path.join(tmpDir, 'orion')
     await fs.mkdir(ccHahaDir, { recursive: true })
     await fs.writeFile(
       path.join(ccHahaDir, 'providers.json'),
@@ -1459,7 +1459,7 @@ describe('ConversationService', () => {
       path.join(ccHahaDir, 'settings.json'),
       JSON.stringify({
         env: {
-          CC_HAHA_GROK_OAUTH_PROVIDER: '1',
+          ORION_GROK_OAUTH_PROVIDER: '1',
           GROK_OAUTH_FILE: '/stale/grok.json',
           ANTHROPIC_MODEL: 'grok-4.5',
           ANTHROPIC_AUTH_TOKEN: 'stale-token',
@@ -1472,17 +1472,17 @@ describe('ConversationService', () => {
       model: 'deepseek-v4-flash',
     })) as Record<string, string>
 
-    expect(env.CC_HAHA_DEEPSEEK_OAUTH_PROVIDER).toBe('1')
-    expect(env.DEEPSEEK_OAUTH_FILE).toBe(path.join(tmpDir, 'cc-haha', 'deepseek-oauth.json'))
+    expect(env.ORION_DEEPSEEK_OAUTH_PROVIDER).toBe('1')
+    expect(env.DEEPSEEK_OAUTH_FILE).toBe(path.join(tmpDir, 'orion', 'deepseek-oauth.json'))
     expect(env.ANTHROPIC_BASE_URL).toBe('https://api.deepseek.com/anthropic')
     expect(env.ANTHROPIC_MODEL).toBe('deepseek-v4-flash')
     expect(env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST).toBe('1')
     expect(env.ANTHROPIC_AUTH_TOKEN).toBeUndefined()
     // The account grant never reaches the child; the fetch layer reads the file.
     expect(JSON.stringify(env)).not.toContain('dsh_')
-    expect(env.CC_HAHA_GROK_OAUTH_PROVIDER).toBeUndefined()
+    expect(env.ORION_GROK_OAUTH_PROVIDER).toBeUndefined()
     expect(env.GROK_OAUTH_FILE).toBeUndefined()
-    expect(env.CC_HAHA_OPENAI_OAUTH_PROVIDER).toBeUndefined()
+    expect(env.ORION_OPENAI_OAUTH_PROVIDER).toBeUndefined()
   })
 
   test('buildChildEnv passes OpenAI-native effort without leaking Claude effort state', async () => {

@@ -15,7 +15,7 @@ describe('fuzzyScore', () => {
 
   it('returns -1 when the query is not a subsequence', () => {
     expect(fuzzyScore('xyz', 'MediaCrawler')).toBe(-1)
-    expect(fuzzyScore('hahac', 'cc-haha')).toBe(-1) // 'c' after haha never appears
+    expect(fuzzyScore('hahac', 'orion')).toBe(-1) // 'c' after haha never appears
   })
 
   it('rewards boundary hits over mid-word scatter', () => {
@@ -42,7 +42,7 @@ describe('fuzzyScore', () => {
 describe('fuzzyFilter', () => {
   const projects = [
     { label: 'NanmiCoder/MediaCrawler', path: '/Users/nanmi/workspace/myself_code/MediaCrawler' },
-    { label: 'cc-haha', path: '/Users/nanmi/workspace/myself_code/claude-code-haha' },
+    { label: 'orion', path: '/Users/nanmi/workspace/myself_code/claude-code-haha' },
     { label: '399-Union-Alpha-新模型', path: '/Users/nanmi/个人自媒体/399-Union-Alpha-新模型' },
   ]
   const keys = (p: (typeof projects)[number]) => [p.label, p.path]
@@ -54,7 +54,7 @@ describe('fuzzyFilter', () => {
 
   it('excludes non-matching items entirely', () => {
     const result = fuzzyFilter(projects, 'haha', keys)
-    expect(result.map((p) => p.label)).toEqual(['cc-haha'])
+    expect(result.map((p) => p.label)).toEqual(['orion'])
   })
 
   it('ranks better matches first while keeping non-matches out', () => {
@@ -66,7 +66,7 @@ describe('fuzzyFilter', () => {
     // 'myself_code' only appears in the path, not the label
     const result = fuzzyFilter(projects, 'myself_code', keys)
     expect(result).toHaveLength(2)
-    expect(result.map((p) => p.label)).toContain('cc-haha')
+    expect(result.map((p) => p.label)).toContain('orion')
   })
 
   it('keeps original relative order on equal scores', () => {

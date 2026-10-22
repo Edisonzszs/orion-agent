@@ -24,8 +24,8 @@ it('the real adapter launcher confirms inactivity when migration races credentia
       TMP: root,
       TEMP: root,
       CLAUDE_CONFIG_DIR: data,
-      CC_HAHA_MIGRATION_CONTROL: '1',
-      CC_HAHA_LOCAL_ACCESS_TOKEN: 'isolated-migration-token',
+      ORION_MIGRATION_CONTROL: '1',
+      ORION_LOCAL_ACCESS_TOKEN: 'isolated-migration-token',
     },
     stdio: ['pipe', 'pipe', 'pipe'],
   })

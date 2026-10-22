@@ -34,7 +34,7 @@ function envelope(data: unknown): Response {
 beforeEach(async () => {
   tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'haha-deepseek-oauth-'))
   previousConfigDir = process.env.CLAUDE_CONFIG_DIR
-  previousPlatformOrigin = process.env.CC_HAHA_DEEPSEEK_PLATFORM_ORIGIN
+  previousPlatformOrigin = process.env.ORION_DEEPSEEK_PLATFORM_ORIGIN
   process.env.CLAUDE_CONFIG_DIR = tempDir
   resetSettingsCache()
   recorded = []
@@ -80,7 +80,7 @@ beforeEach(async () => {
       return envelope(null)
     },
   })
-  process.env.CC_HAHA_DEEPSEEK_PLATFORM_ORIGIN = `http://127.0.0.1:${platform.port}`
+  process.env.ORION_DEEPSEEK_PLATFORM_ORIGIN = `http://127.0.0.1:${platform.port}`
   service = new HahaDeepSeekOAuthService()
 })
 
@@ -90,9 +90,9 @@ afterEach(async () => {
   if (previousConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
   else process.env.CLAUDE_CONFIG_DIR = previousConfigDir
   if (previousPlatformOrigin === undefined) {
-    delete process.env.CC_HAHA_DEEPSEEK_PLATFORM_ORIGIN
+    delete process.env.ORION_DEEPSEEK_PLATFORM_ORIGIN
   } else {
-    process.env.CC_HAHA_DEEPSEEK_PLATFORM_ORIGIN = previousPlatformOrigin
+    process.env.ORION_DEEPSEEK_PLATFORM_ORIGIN = previousPlatformOrigin
   }
   resetSettingsCache()
   await fs.rm(tempDir, { recursive: true, force: true })
@@ -149,7 +149,7 @@ describe('HahaDeepSeekOAuthService', () => {
     const tokens = await service.loadTokens()
     expect(tokens).toMatchObject({
       token: 'dsh_test_account_token',
-      issuer: process.env.CC_HAHA_DEEPSEEK_PLATFORM_ORIGIN,
+      issuer: process.env.ORION_DEEPSEEK_PLATFORM_ORIGIN,
       name: 'Test User',
       contact: 'u***@example.com',
     })
@@ -260,7 +260,7 @@ describe('HahaDeepSeekOAuthService', () => {
   test('logout removes the grant locally and revokes it with the account header', async () => {
     await service.saveTokens({
       token: 'dsh_test_account_token',
-      issuer: process.env.CC_HAHA_DEEPSEEK_PLATFORM_ORIGIN!,
+      issuer: process.env.ORION_DEEPSEEK_PLATFORM_ORIGIN!,
       deviceId: 'device-1',
     })
     await service.logout()
@@ -273,7 +273,7 @@ describe('HahaDeepSeekOAuthService', () => {
   test('a platform-revoked grant stops showing as signed in and is forgotten locally', async () => {
     await service.saveTokens({
       token: 'dsh_test_account_token',
-      issuer: process.env.CC_HAHA_DEEPSEEK_PLATFORM_ORIGIN!,
+      issuer: process.env.ORION_DEEPSEEK_PLATFORM_ORIGIN!,
       deviceId: 'device-1',
       name: 'Test User',
     })
@@ -289,7 +289,7 @@ describe('HahaDeepSeekOAuthService', () => {
   test('an unreachable platform keeps the stored login and is not asked again immediately', async () => {
     await service.saveTokens({
       token: 'dsh_test_account_token',
-      issuer: process.env.CC_HAHA_DEEPSEEK_PLATFORM_ORIGIN!,
+      issuer: process.env.ORION_DEEPSEEK_PLATFORM_ORIGIN!,
       deviceId: 'device-1',
       name: 'Test User',
     })
@@ -304,7 +304,7 @@ describe('HahaDeepSeekOAuthService', () => {
   test('fills in the account name from the profile when the grant was stored without one', async () => {
     await service.saveTokens({
       token: 'dsh_test_account_token',
-      issuer: process.env.CC_HAHA_DEEPSEEK_PLATFORM_ORIGIN!,
+      issuer: process.env.ORION_DEEPSEEK_PLATFORM_ORIGIN!,
       deviceId: 'device-1',
     })
     profileData = { email: 'p***@example.com', id_profile: { name: 'Profile User' } }

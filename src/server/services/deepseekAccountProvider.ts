@@ -25,7 +25,7 @@ import {
 
 export { DEEPSEEK_ACCOUNT_PROVIDER_ID, DEEPSEEK_OAUTH_FILE_ENV_KEY }
 export const DEEPSEEK_ACCOUNT_PROVIDER_NAME = 'DeepSeek Account'
-export const DEEPSEEK_OAUTH_PROVIDER_ENV_KEY = 'CC_HAHA_DEEPSEEK_OAUTH_PROVIDER'
+export const DEEPSEEK_OAUTH_PROVIDER_ENV_KEY = 'ORION_DEEPSEEK_OAUTH_PROVIDER'
 
 export function isDeepSeekAccountProviderId(id: string | null | undefined): boolean {
   return id === DEEPSEEK_ACCOUNT_PROVIDER_ID

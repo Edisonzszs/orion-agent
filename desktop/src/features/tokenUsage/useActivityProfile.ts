@@ -9,8 +9,8 @@ import { useTranslation } from '../../i18n'
 import { publicAssetPath } from '../../lib/publicAsset'
 
 export const DEFAULT_PROFILE: DesktopProfilePreferences = {
-  displayName: 'cc-haha',
-  subtitle: 'github.com/NanmiCoder/cc-haha',
+  displayName: 'orion',
+  subtitle: 'github.com/Edisonzszs/orion-agent',
   avatarFile: null,
   avatarUpdatedAt: null,
 }

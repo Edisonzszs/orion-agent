@@ -958,8 +958,8 @@ describe('DesktopUiPreferencesService voiceInput section', () => {
   afterEach(teardown)
 
   async function writeDesktopUiFile(contents: Record<string, unknown>) {
-    await fs.mkdir(path.join(tmpDir, 'cc-haha'), { recursive: true })
-    await fs.writeFile(path.join(tmpDir, 'cc-haha', 'desktop-ui.json'), JSON.stringify(contents), 'utf-8')
+    await fs.mkdir(path.join(tmpDir, 'orion'), { recursive: true })
+    await fs.writeFile(path.join(tmpDir, 'orion', 'desktop-ui.json'), JSON.stringify(contents), 'utf-8')
   }
 
   test('normalizes old schema files without voiceInput and preserves unknown fields', async () => {

@@ -155,7 +155,7 @@ describe('openTargetService', () => {
   it.each(['/Applications/Zed.app', join(homedir(), 'Applications', 'Zed.app')])(
     'detects Zed installed at %s and opens projects and files through the app bundle',
     async (appPath) => {
-      const dir = await makeDir('cc-haha zed-')
+      const dir = await makeDir('orion zed-')
       const file = join(dir, 'hello world.txt')
       await writeFile(file, 'fixture')
       const state = createService('darwin', { paths: { [appPath]: true } })
@@ -177,7 +177,7 @@ describe('openTargetService', () => {
   )
 
   it.each(['zed', 'zeditor'])('detects and launches Linux Zed using %s', async (command) => {
-    const dir = await makeDir('cc-haha zed-')
+    const dir = await makeDir('orion zed-')
     const state = createService('linux', { commands: { [command]: true } })
     try {
       expect((await state.service.listTargets()).targets.map((target) => target.id)).toEqual(['zed'])
@@ -189,7 +189,7 @@ describe('openTargetService', () => {
   })
 
   it('detects and launches the resolved Windows Zed executable', async () => {
-    const dir = await makeDir('cc-haha zed-')
+    const dir = await makeDir('orion zed-')
     const executablePath = 'C:/fixture/Zed/zed.exe'
     const state = createService('win32', {
       commandPaths: { 'zed.exe': executablePath },

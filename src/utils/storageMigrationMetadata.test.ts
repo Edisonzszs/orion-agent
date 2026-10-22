@@ -39,7 +39,7 @@ describe('copied storage metadata migration', () => {
     await relocateManagedData(alias, target, stage)
     const state = JSON.parse(await readFile(join(stage, 'connectors/state.json'), 'utf8'))
     expect(state.connectors.dingtalk).toMatchObject({ enabled: true, installation: { directory: join(target, 'connectors/runtime/dingtalk/1.0.50-win32-x64') } })
-    expect(JSON.parse(await readFile(join(stage, 'cc-haha/storage-relocations.json'), 'utf8')).previousRoots).toEqual([alias, source])
+    expect(JSON.parse(await readFile(join(stage, 'orion/storage-relocations.json'), 'utf8')).previousRoots).toEqual([alias, source])
   })
 
   test('rebases old connector/plugin fixtures, regenerates owned skills and preserves shared state and transcript bytes', async () => {
@@ -47,7 +47,7 @@ describe('copied storage metadata migration', () => {
     const older = join(root, 'older')
     const nativeDir = join(source, 'connectors', 'runtime', 'dingtalk', '1.0.50-win32-x64')
     const cache = join(source, 'plugins', 'cache', 'haha-connectors', 'office-dingtalk', '1.0.50-connector.1')
-    await put('cc-haha/storage-relocations.json', { version: 1, previousRoots: [older, source], futureField: { keep: true } })
+    await put('orion/storage-relocations.json', { version: 1, previousRoots: [older, source], futureField: { keep: true } })
     await put('connectors/state.json', { unknown: 123, connectors: { dingtalk: { installed: true, enabled: true, installedVersion: '1.0.50', unknownRecord: 'keep', installation: {
       directory: nativeDir, command: join(nativeDir, 'dws.exe'), args: [], env: { DWS_CONFIG_DIR: join(source, 'connectors', 'accounts', 'dingtalk', 'dws'), DWS_KEYCHAIN_DIR: join(source, 'connectors', 'accounts', 'dingtalk', 'keychain'), DWS_DISABLE_KEYCHAIN: '1', UNKNOWN: 'keep' }, unknownInstall: true,
     } } } })
@@ -80,7 +80,7 @@ describe('copied storage metadata migration', () => {
     expect(await readFile(join(stage, 'settings.json'), 'utf8')).toBe(settings)
     expect(await readFile(join(stage, 'projects/repo/session.jsonl'), 'utf8')).toBe(transcript)
     expect(await readFile(join(source, 'connectors/marketplace/plugins/office-dingtalk/skills/office-dingtalk/SKILL.md'), 'utf8')).toBe('old generated skill')
-    expect(JSON.parse(await readFile(join(stage, 'cc-haha/storage-relocations.json'), 'utf8')))
+    expect(JSON.parse(await readFile(join(stage, 'orion/storage-relocations.json'), 'utf8')))
       .toEqual({ version: 1, previousRoots: [older, source], futureField: { keep: true } })
   })
 
@@ -96,10 +96,10 @@ describe('copied storage metadata migration', () => {
 
   test('rejects unsupported schemas and overlapping previous roots', async () => {
     const { source, target, stage, put } = await fixture()
-    await put('cc-haha/storage-relocations.json', { version: 2, previousRoots: [] })
+    await put('orion/storage-relocations.json', { version: 2, previousRoots: [] })
     await cp(source, stage, { recursive: true })
     await expect(relocateManagedData(source, target, stage)).rejects.toThrow('Unsupported')
-    await writeFile(join(stage, 'cc-haha/storage-relocations.json'), JSON.stringify({ version: 1, previousRoots: [join(target, 'nested')] }))
+    await writeFile(join(stage, 'orion/storage-relocations.json'), JSON.stringify({ version: 1, previousRoots: [join(target, 'nested')] }))
     await expect(relocateManagedData(source, target, stage)).rejects.toThrow('overlaps')
   })
 

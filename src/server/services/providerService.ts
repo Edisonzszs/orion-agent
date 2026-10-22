@@ -1,8 +1,8 @@
 /**
  * Provider Service — preset-based provider configuration
  *
- * Storage: ~/.claude/cc-haha/providers.json (lightweight index)
- * Active provider env vars written to ~/.claude/cc-haha/settings.json
+ * Storage: ~/.claude/orion/providers.json (lightweight index)
+ * Active provider env vars written to ~/.claude/orion/settings.json
  * (isolated from the original Claude Code's ~/.claude/settings.json)
  */
 
@@ -96,7 +96,7 @@ import {
 
 type ProviderAuthStatus = {
   hasAuth: boolean
-  source: 'cc-haha-provider' | 'claude-oauth' | 'openai-oauth' | 'grok-oauth' | 'deepseek-oauth' | 'original-settings' | 'env' | 'none'
+  source: 'orion-provider' | 'claude-oauth' | 'openai-oauth' | 'grok-oauth' | 'deepseek-oauth' | 'original-settings' | 'env' | 'none'
   activeProvider?: string
 }
 
@@ -688,7 +688,7 @@ export class ProviderService {
       )
       const authEnv = buildProviderAuthEnv(provider, presetDefaultEnv, needsProxy)
       if (Object.values(authEnv).some(value => value.length > 0)) {
-        return { hasAuth: true, source: 'cc-haha-provider', activeProvider: provider.name }
+        return { hasAuth: true, source: 'orion-provider', activeProvider: provider.name }
       }
     }
     if (globalDefault) return this.checkAmbientAuth()
@@ -1044,7 +1044,7 @@ export class ProviderService {
  */
 function connectivityProbeSessionId(): string {
   const random = globalThis.crypto?.randomUUID?.()
-  return random ? `cc-haha-probe-${random}` : 'cc-haha-probe'
+  return random ? `orion-probe-${random}` : 'orion-probe'
 }
 
 function buildDirectTestRequest(

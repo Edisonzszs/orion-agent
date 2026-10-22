@@ -58,7 +58,7 @@ try {
   const keylessStatus = await scopedAuthStatus(keylessProvider.id)
   if (JSON.stringify(keylessStatus) !== JSON.stringify({ hasAuth: false, source: 'none', activeProvider: 'Keyless fixture' })) throw new Error(`Provider-scoped auth-status borrowed ambient credentials: ${JSON.stringify(keylessStatus)}`)
   const keyedStatus = await scopedAuthStatus(keyedProvider.id)
-  if (JSON.stringify(keyedStatus) !== JSON.stringify({ hasAuth: true, source: 'cc-haha-provider', activeProvider: 'Keyed fixture' })) throw new Error(`Provider-scoped auth-status missed the provider key: ${JSON.stringify(keyedStatus)}`)
+  if (JSON.stringify(keyedStatus) !== JSON.stringify({ hasAuth: true, source: 'orion-provider', activeProvider: 'Keyed fixture' })) throw new Error(`Provider-scoped auth-status missed the provider key: ${JSON.stringify(keyedStatus)}`)
   const createdResponse = await fetch(`${remote}/api/sessions`, {
     method: 'POST', headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' },
     body: JSON.stringify({ workDir: process.env.HOME, permissionMode: 'default' }),

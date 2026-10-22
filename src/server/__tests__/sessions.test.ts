@@ -2439,7 +2439,7 @@ describe('SessionService', () => {
       { ...makeUserEntry('start two background commands', userId), parentUuid: null },
       { ...makeAssistantEntry('dispatched', userId), uuid: dispatchedId },
       {
-        type: 'cc-haha-task-notification',
+        type: 'orion-task-notification',
         isMeta: true,
         taskNotification: {
           taskId: 'alpha',
@@ -4567,7 +4567,7 @@ describe('Sessions API', () => {
     await writeSessionFile('-tmp-api-owned-terminal', sessionId, [
       makeSnapshotEntry(),
       {
-        type: 'cc-haha-task-notification',
+        type: 'orion-task-notification',
         isMeta: true,
         taskNotification: {
           taskId: 'nested-workflow-task',

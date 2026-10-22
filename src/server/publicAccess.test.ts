@@ -82,7 +82,7 @@ describe('public transport boundary', () => {
     const f = fixture(async (_request, url) => {
       requested.push(`${url.pathname}${url.search}`)
       return Response.json({
-        hasAuth: true, source: 'cc-haha-provider', activeProvider: 'Fixture provider',
+        hasAuth: true, source: 'orion-provider', activeProvider: 'Fixture provider',
         apiKey: 'fake-provider-secret', env: { ANTHROPIC_API_KEY: 'fake-provider-secret' },
       })
     })
@@ -90,7 +90,7 @@ describe('public transport boundary', () => {
     const response = await f.remote('/api/providers/auth-status?providerId=fixture-provider', undefined, cookie)
     expect(response.status).toBe(200)
     const text = await response.text()
-    expect(JSON.parse(text)).toEqual({ hasAuth: true, source: 'cc-haha-provider', activeProvider: 'Fixture provider' })
+    expect(JSON.parse(text)).toEqual({ hasAuth: true, source: 'orion-provider', activeProvider: 'Fixture provider' })
     expect(text).not.toContain('fake-provider-secret')
     expect(requested).toEqual(['/api/providers/auth-status?providerId=fixture-provider'])
   })

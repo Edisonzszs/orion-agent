@@ -15,14 +15,14 @@ function decodeFileWrites(nsh: string): string {
 
 describe('Windows installer process matching', () => {
   test.skipIf(process.platform !== 'win32')('handles blocked helper writes and old-uninstaller results in native NSIS', () => {
-    const compiler = process.env.CC_HAHA_TEST_MAKENSIS ?? path.join(
+    const compiler = process.env.ORION_TEST_MAKENSIS ?? path.join(
       process.env.LOCALAPPDATA ?? '', 'electron-builder', 'Cache', 'nsis',
       'nsis-3.0.4.1-nsis-3.0.4.1', 'Bin', 'makensis.exe',
     )
-    const templates = process.env.CC_HAHA_TEST_NSIS_TEMPLATES
+    const templates = process.env.ORION_TEST_NSIS_TEMPLATES
       ?? path.resolve('desktop/node_modules/app-builder-lib/templates/nsis')
     if (!existsSync(compiler) || !existsSync(path.join(templates, 'include/getProcessInfo.nsh'))) {
-      throw new Error('Native NSIS regression requires electron-builder dependencies and its cached compiler, or CC_HAHA_TEST_MAKENSIS/CC_HAHA_TEST_NSIS_TEMPLATES')
+      throw new Error('Native NSIS regression requires electron-builder dependencies and its cached compiler, or ORION_TEST_MAKENSIS/ORION_TEST_NSIS_TEMPLATES')
     }
     const installer = readFileSync('desktop/build/installer.nsh', 'utf8').replace(/\r\n/g, '\n')
     const checkStart = installer.indexOf('!macro customCheckAppRunning')
@@ -32,7 +32,7 @@ describe('Windows installer process matching', () => {
     expect(writeEnd).toBeGreaterThan(writeStart)
     // Expand the actual hook's write/fallback transition, rather than copying it.
     const writeHook = installer.slice(installer.indexOf('\n', writeStart) + 1, writeEnd)
-    const root = mkdtempSync(path.join(tmpdir(), 'cc-haha-nsis-write-'))
+    const root = mkdtempSync(path.join(tmpdir(), 'orion-nsis-write-'))
     const env = createSandboxedTestEnvironment(path.join(root, 'home'))
     const cases = [
       { name: 'locked', target: 'locked', result: 0, exit: 0 },
@@ -55,8 +55,8 @@ AllowSkipFiles off
 Name "Isolated installer write regression"
 OutFile "${executable}"
 !addincludedir "${templates}\include"
-!define APP_GUID "cc-haha-nsis-test-no-user-state"
-!define UNINSTALL_APP_KEY "cc-haha-nsis-test-no-user-state"
+!define APP_GUID "orion-nsis-test-no-user-state"
+!define UNINSTALL_APP_KEY "orion-nsis-test-no-user-state"
 !define APP_FILENAME "isolated-test"
 !define PRODUCT_FILENAME "isolated-test"
 !define BUILD_RESOURCES_DIR "${path.resolve('desktop/build')}"
@@ -192,7 +192,7 @@ SectionEnd
       installerHook.indexOf('!macro CcHahaKillInstallProcess'),
     )
     expect(findProcess).toMatch(
-      /\$\{If\} \$\{_RETURN\} != 0\s+\$\{AndIf\} \$\{_RETURN\} != 1[\s\S]*?StrCpy \$IsPowerShellAvailable 1\s+\$\{EndIf\}\s+\$\{EndIf\}\s+\$\{If\} \$IsPowerShellAvailable != 0\s+Delete "\$PLUGINSDIR\\cc-haha-processes\.csv"/,
+      /\$\{If\} \$\{_RETURN\} != 0\s+\$\{AndIf\} \$\{_RETURN\} != 1[\s\S]*?StrCpy \$IsPowerShellAvailable 1\s+\$\{EndIf\}\s+\$\{EndIf\}\s+\$\{If\} \$IsPowerShellAvailable != 0\s+Delete "\$PLUGINSDIR\\orion-processes\.csv"/,
     )
   })
 

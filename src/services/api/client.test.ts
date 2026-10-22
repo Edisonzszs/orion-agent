@@ -245,7 +245,7 @@ describe('getAnthropicClient', () => {
       deviceId: 'device-1',
     }))
     const keys = [
-      'CC_HAHA_DEEPSEEK_OAUTH_PROVIDER',
+      'ORION_DEEPSEEK_OAUTH_PROVIDER',
       'DEEPSEEK_OAUTH_FILE',
       'ANTHROPIC_BASE_URL',
       'ANTHROPIC_API_KEY',
@@ -253,7 +253,7 @@ describe('getAnthropicClient', () => {
       'CLAUDE_CONFIG_DIR',
     ] as const
     const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
-    process.env.CC_HAHA_DEEPSEEK_OAUTH_PROVIDER = '1'
+    process.env.ORION_DEEPSEEK_OAUTH_PROVIDER = '1'
     process.env.DEEPSEEK_OAUTH_FILE = tokenFile
     process.env.ANTHROPIC_BASE_URL = 'https://api.deepseek.com/anthropic'
     process.env.ANTHROPIC_API_KEY = 'deepseek-oauth-dummy-key'

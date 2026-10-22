@@ -414,7 +414,7 @@ describe('uiStore settings tab persistence', () => {
   })
 
   it('lands a stale persisted Trace entry on General, where the capture toggle moved', async () => {
-    window.localStorage.setItem('cc-haha-active-settings-tab', 'trace')
+    window.localStorage.setItem('orion-active-settings-tab', 'trace')
 
     const { useUIStore } = await import('./uiStore')
 

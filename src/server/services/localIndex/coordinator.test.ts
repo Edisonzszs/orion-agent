@@ -421,7 +421,7 @@ describe('local index coordinator', () => {
   it('keeps serving a ready snapshot while a watched batch reconciles', async () => {
     const root = await createTempDir('coordinator-stable-ready')
     const configDir = join(root, 'config')
-    const databasePath = join(configDir, 'cc-haha', 'db', 'index-v1.sqlite')
+    const databasePath = join(configDir, 'orion', 'db', 'index-v1.sqlite')
     const first = await createRealTranscript(configDir, '-repo', 'first', 'First')
     let watcherOptions!: ReconciliationWatcherOptions
     let releaseProjection!: () => void
@@ -494,7 +494,7 @@ describe('local index coordinator', () => {
     const coordinator = createLocalIndexCoordinator({
       resolveMode: () => ({ mode: 'on', warningCode: null }),
       resolveScope: () => '/tmp/config',
-      resolveDatabasePath: () => '/tmp/config/cc-haha/db/index-v1.sqlite',
+      resolveDatabasePath: () => '/tmp/config/orion/db/index-v1.sqlite',
       openDatabase: () => database,
       createIndex: () => index,
       discoverSources: async () => [],
@@ -788,7 +788,7 @@ describe('local index coordinator', () => {
 
     const root = await createTempDir('coordinator-activity-cost-upgrade')
     const configDir = join(root, 'config')
-    const databasePath = join(configDir, 'cc-haha', 'db', 'index-v1.sqlite')
+    const databasePath = join(configDir, 'orion', 'db', 'index-v1.sqlite')
     const transcriptPath = join(configDir, 'projects', '-repo', 'cost-upgrade.jsonl')
     await mkdir(dirname(transcriptPath), { recursive: true })
     await writeFile(transcriptPath, [
@@ -2476,7 +2476,7 @@ describe('source-scoped index failures', () => {
   it('keeps the index ready when a stale-version transcript gained a record over the buffer threshold', async () => {
     const root = await createTempDir('coordinator-oversized-record')
     const configDir = join(root, 'config')
-    const databasePath = join(configDir, 'cc-haha', 'db', 'index-v1.sqlite')
+    const databasePath = join(configDir, 'orion', 'db', 'index-v1.sqlite')
     const legacy = await createRealTranscript(configDir, '-repo', LEGACY, 'Legacy image session')
     await createRealTranscript(configDir, '-repo', HEALTHY, 'Healthy session')
     const previous = createLocalIndexCoordinator({
@@ -2551,7 +2551,7 @@ describe('source-scoped index failures', () => {
     const coordinator = createLocalIndexCoordinator({
       resolveMode: () => ({ mode: 'on', warningCode: null }),
       resolveScope: () => configDir,
-      resolveDatabasePath: () => join(configDir, 'cc-haha', 'db', 'index-v1.sqlite'),
+      resolveDatabasePath: () => join(configDir, 'orion', 'db', 'index-v1.sqlite'),
       openDatabase: () => fakeDatabase(() => {}),
       createIndex: () => index,
       createProjector: () => fakeProjector(index, new Map([[LEGACY, failure]])),
@@ -2585,7 +2585,7 @@ describe('source-scoped index failures', () => {
     const coordinator = createLocalIndexCoordinator({
       resolveMode: () => ({ mode: 'on', warningCode: null }),
       resolveScope: () => configDir,
-      resolveDatabasePath: () => join(configDir, 'cc-haha', 'db', 'index-v1.sqlite'),
+      resolveDatabasePath: () => join(configDir, 'orion', 'db', 'index-v1.sqlite'),
       openDatabase: () => fakeDatabase(() => {}),
       createIndex: () => index,
       createProjector: () => fakeProjector(index, failures, release.promise, gatedId),
@@ -2634,7 +2634,7 @@ describe('source-scoped index failures', () => {
     const coordinator = createLocalIndexCoordinator({
       resolveMode: () => ({ mode: 'on', warningCode: null }),
       resolveScope: () => configDir,
-      resolveDatabasePath: () => join(configDir, 'cc-haha', 'db', 'index-v1.sqlite'),
+      resolveDatabasePath: () => join(configDir, 'orion', 'db', 'index-v1.sqlite'),
       openDatabase: () => fakeDatabase(() => {}),
       createIndex: () => index,
       createProjector: () => fakeProjector(index, new Map([[LEGACY, { code: 'LOCAL_INDEX_SOURCE_LIMIT' }]]), release.promise, LONG),
@@ -2657,7 +2657,7 @@ describe('source-scoped index failures', () => {
     const coordinator = createLocalIndexCoordinator({
       resolveMode: () => ({ mode: 'on', warningCode: null }),
       resolveScope: () => '/tmp/config',
-      resolveDatabasePath: () => '/tmp/config/cc-haha/db/index-v1.sqlite',
+      resolveDatabasePath: () => '/tmp/config/orion/db/index-v1.sqlite',
       openDatabase: () => fakeDatabase(() => {}),
       createIndex: () => index,
       createProjector: () => fakeProjector(index, new Map()),
@@ -2677,7 +2677,7 @@ describe('source-scoped index failures', () => {
   it('remembers a transcript over its budget across restarts without rereading it on appends', async () => {
     const root = await createTempDir('coordinator-persisted-limit')
     const configDir = join(root, 'config')
-    const databasePath = join(configDir, 'cc-haha', 'db', 'index-v1.sqlite')
+    const databasePath = join(configDir, 'orion', 'db', 'index-v1.sqlite')
     const record = `${JSON.stringify({ type: 'progress' })}\n`
     const longPath = join(configDir, 'projects', '-repo', `${LONG}.jsonl`)
     await mkdir(dirname(longPath), { recursive: true })
@@ -2766,7 +2766,7 @@ describe('source-scoped index failures', () => {
   it('serves the snapshot at startup while a previous run left only a transcript failure behind', async () => {
     const root = await createTempDir('coordinator-previous-run-degraded')
     const configDir = join(root, 'config')
-    const databasePath = join(configDir, 'cc-haha', 'db', 'index-v1.sqlite')
+    const databasePath = join(configDir, 'orion', 'db', 'index-v1.sqlite')
     await createRealTranscript(configDir, '-repo', HEALTHY, 'Healthy session')
     rememberEnvironment()
     process.env.CLAUDE_CONFIG_DIR = configDir

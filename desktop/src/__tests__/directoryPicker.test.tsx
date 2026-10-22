@@ -47,7 +47,7 @@ const PROJECTS: RecentProject[] = [
     realPath: '/Users/nanmi/workspace/myself_code/claude-code-haha',
     projectName: 'claude-code-haha',
     isGit: true,
-    repoName: 'NanmiCoder/cc-haha',
+    repoName: 'Edisonzszs/orion-agent',
     branch: 'main',
     modifiedAt: '2026-09-17T10:00:00Z',
     sessionCount: 30,
@@ -92,7 +92,7 @@ describe('DirectoryPicker project list', () => {
     await screen.findByText('NanmiCoder/MediaCrawler')
     expect(sessionsApi.getRecentProjects).toHaveBeenCalledWith(500, 5000)
     // All known projects render, not just a top-10 slice.
-    expect(screen.getByText('NanmiCoder/cc-haha')).toBeInTheDocument()
+    expect(screen.getByText('Edisonzszs/orion-agent')).toBeInTheDocument()
     expect(screen.getByText('399-Union-Alpha-新模型')).toBeInTheDocument()
   })
 
@@ -101,7 +101,7 @@ describe('DirectoryPicker project list', () => {
     const search = await screen.findByPlaceholderText('搜索项目…')
     fireEvent.change(search, { target: { value: 'haha' } })
 
-    expect(screen.getByText('NanmiCoder/cc-haha')).toBeInTheDocument()
+    expect(screen.getByText('Edisonzszs/orion-agent')).toBeInTheDocument()
     expect(screen.queryByText('NanmiCoder/MediaCrawler')).not.toBeInTheDocument()
     expect(screen.queryByText('399-Union-Alpha-新模型')).not.toBeInTheDocument()
 
@@ -155,7 +155,7 @@ describe('DirectoryPicker project list', () => {
 
     // Pick the source folder through the modal's own picker.
     fireEvent.click(within(dialog).getByText('选择项目...'))
-    const folderRow = await screen.findByRole('option', { name: /cc-haha/ })
+    const folderRow = await screen.findByRole('option', { name: /orion/ })
     fireEvent.click(folderRow)
 
     // The name defaults to the folder basename; rename it.

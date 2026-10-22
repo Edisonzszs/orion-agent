@@ -13813,7 +13813,7 @@ describe('chatStore history mapping', () => {
     ]))
     // The desktop notification previews the same reply the transcript shows.
     expect(notifyDesktopMock).toHaveBeenCalledWith(expect.objectContaining({
-      title: 'Claude Code Haha 已完成回复',
+      title: 'Orion Agent 已完成回复',
       body: expect.stringContaining('alpha 任务完成'),
     }))
 

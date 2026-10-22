@@ -277,7 +277,7 @@
     "needsApiKey": true,
     "websiteUrl": "https://aruhub.com",
     "apiKeyUrl": "https://aruhub.com/sign-up?aff=Z54g",
-    "promoText": "AruHub 为 cc-haha 用户提供专属福利：通过「获取 API Key」链接注册即送 1 美元全模型通用额度，不限模型。支持 GPT、Claude，按量付费，适合持续 AI Coding。",
+    "promoText": "AruHub 为 orion 用户提供专属福利：通过「获取 API Key」链接注册即送 1 美元全模型通用额度，不限模型。支持 GPT、Claude，按量付费，适合持续 AI Coding。",
     "featured": true,
     "isNew": true,
     "authStrategy": "api_key",
@@ -301,7 +301,7 @@
     "needsApiKey": true,
     "websiteUrl": "https://modelflare.dev",
     "apiKeyUrl": "https://modelflare.dev/sign-up?utm_source=github&utm_campaign=cchaha",
-    "promoText": "Modelflare 为 cc-haha 用户提供特惠：单笔充值 US$20 解锁 GPT 0.015 倍分组，US$50 解锁 Claude 0.03 倍分组。通过「获取 API Key」专属链接注册参与。",
+    "promoText": "Modelflare 为 orion 用户提供特惠：单笔充值 US$20 解锁 GPT 0.015 倍分组，US$50 解锁 Claude 0.03 倍分组。通过「获取 API Key」专属链接注册参与。",
     "featured": true,
     "isNew": true,
     "authStrategy": "auth_token",
@@ -396,7 +396,7 @@
       }
     ],
     "upstreamHeaders": {
-      "User-Agent": "cc-haha/$VERSION",
+      "User-Agent": "orion/$VERSION",
       "x-opencode-session": "$SESSION_ID"
     },
     "modelContextWindows": {

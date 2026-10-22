@@ -2090,7 +2090,7 @@ describe('Sidebar', () => {
     const now = new Date().toISOString()
     useSessionStore.setState({
       sessions: [
-        makeSession('child-1', 'Child Session', 'D:\\workspace\\code\\cc-haha', now),
+        makeSession('child-1', 'Child Session', 'D:\\workspace\\code\\orion', now),
       ],
     })
     useTabStore.setState({
@@ -2105,7 +2105,7 @@ describe('Sidebar', () => {
     })
 
     await waitFor(() => {
-      expect(useUIStore.getState().newSessionDraft?.workDir).toBe('D:\\workspace\\code\\cc-haha')
+      expect(useUIStore.getState().newSessionDraft?.workDir).toBe('D:\\workspace\\code\\orion')
     })
     expect(JSON.parse(window.localStorage.getItem(PROJECT_HIDDEN_STORAGE_KEY) ?? '[]')).toEqual(['D:\\'])
     expect(desktopUiPreferencesApiMock.updateSidebarPreferences).not.toHaveBeenCalled()

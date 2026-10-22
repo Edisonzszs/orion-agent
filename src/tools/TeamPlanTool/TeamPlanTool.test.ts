@@ -20,14 +20,14 @@ import { captureLegacyPlanTasks, resolveProposedTeamPlan, snapshotTeamAgents, te
 let directory: string
 let context: ToolUseContext
 let saved: Record<string, string | undefined>
-const keys = ['CLAUDE_CONFIG_DIR', 'CC_HAHA_TEAM_REVIEW_REQUIRED', 'CC_HAHA_TEAM_LEADER_RUNTIME', 'CLAUDE_CODE_SUBAGENT_MODEL']
+const keys = ['CLAUDE_CONFIG_DIR', 'ORION_TEAM_REVIEW_REQUIRED', 'ORION_TEAM_LEADER_RUNTIME', 'CLAUDE_CODE_SUBAGENT_MODEL']
 
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'team-plan-tools-'))
   saved = Object.fromEntries(keys.map(key => [key, process.env[key]]))
   process.env.CLAUDE_CONFIG_DIR = directory
-  process.env.CC_HAHA_TEAM_REVIEW_REQUIRED = '1'
-  process.env.CC_HAHA_TEAM_LEADER_RUNTIME = JSON.stringify({ providerId: 'fake-provider', modelId: 'fake-model' })
+  process.env.ORION_TEAM_REVIEW_REQUIRED = '1'
+  process.env.ORION_TEAM_LEADER_RUNTIME = JSON.stringify({ providerId: 'fake-provider', modelId: 'fake-model' })
   delete process.env.CLAUDE_CODE_SUBAGENT_MODEL
   let state = { mainLoopModel: 'fake-model', inbox: { messages: [] } } as ReturnType<ToolUseContext['getAppState']>
   context = {
@@ -84,7 +84,7 @@ describe('whole-team planning tools', () => {
     const result = teamPlanToolResult({ teamName: 'review-team', state: 'running', members: [], tasks: [] } as never)
     expect(result.message).toContain('running')
     expect(result.message).not.toContain('No teammate has started')
-    delete process.env.CC_HAHA_TEAM_REVIEW_REQUIRED
+    delete process.env.ORION_TEAM_REVIEW_REQUIRED
     expect(getPrompt()).not.toContain('Human review before execution')
   })
 
@@ -138,7 +138,7 @@ describe('whole-team planning tools', () => {
 
   test('a persisted desktop draft cannot fall through to an execution backend if the environment flag is absent', async () => {
     await TeamCreateTool.call({ team_name: 'review-team' }, context)
-    delete process.env.CC_HAHA_TEAM_REVIEW_REQUIRED
+    delete process.env.ORION_TEAM_REVIEW_REQUIRED
     const staged = await spawnTeammate({ name: 'worker', team_name: 'review-team', prompt: 'Work' }, context)
     expect(staged.data.staged).toBe(true)
     expect((await readTeamFileAsync('review-team'))?.members).toHaveLength(1)
@@ -170,8 +170,8 @@ describe('whole-team planning tools', () => {
     // move the member to a different, billed provider.
     expect(resolveProposedTeamPlan(proposal('anthropic'), context).members[0]?.runtime).toEqual({ providerId: 'fake-provider', modelId: 'fake-model' })
     expect(resolveProposedTeamPlan(proposal('claude-official'), context).members[0]?.runtime.providerId).toBe('fake-provider')
-    await mkdir(join(directory, 'cc-haha'), { recursive: true })
-    await writeFile(join(directory, 'cc-haha', 'providers.json'), JSON.stringify({ schemaVersion: 6, activeId: null, providers: [{ id: 'configured-provider', presetId: 'custom', name: 'Configured', apiKey: 'fake', baseUrl: 'http://127.0.0.1:1', apiFormat: 'anthropic', models: { main: 'm', haiku: 'm', sonnet: 'm', opus: 'm' } }] }))
+    await mkdir(join(directory, 'orion'), { recursive: true })
+    await writeFile(join(directory, 'orion', 'providers.json'), JSON.stringify({ schemaVersion: 6, activeId: null, providers: [{ id: 'configured-provider', presetId: 'custom', name: 'Configured', apiKey: 'fake', baseUrl: 'http://127.0.0.1:1', apiFormat: 'anthropic', models: { main: 'm', haiku: 'm', sonnet: 'm', opus: 'm' } }] }))
     expect(resolveProposedTeamPlan(proposal('configured-provider'), context).members[0]?.runtime).toEqual({ providerId: 'configured-provider', modelId: 'claude-sonnet-5-5' })
   })
 

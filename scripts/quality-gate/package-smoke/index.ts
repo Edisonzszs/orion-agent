@@ -1180,7 +1180,7 @@ function inspectWindowsArtifacts(rootDir: string, report: PackageSmokeReport, op
       if (!existsSync(executable)) throw new Error('The Windows app executable is missing')
       // Desktop packaging installs the builder's PE parser; the root-only
       // policy lane must not import desktop dependencies while checking Linux.
-      iconProbeRoot = mkdtempSync(join(tmpdir(), 'cc-haha-windows-icon-'))
+      iconProbeRoot = mkdtempSync(join(tmpdir(), 'orion-windows-icon-'))
       const result = (options.commandRunner ?? defaultCommandRunner)('bun', [
         'run', join(rootDir, 'desktop', 'scripts', 'assert-windows-icon.ts'), executable, expectedIconPath,
       ], {

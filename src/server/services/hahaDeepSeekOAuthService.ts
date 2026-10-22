@@ -51,7 +51,7 @@ const PROFILE_TIMEOUT_MS = 5_000
 
 export const DEEPSEEK_OAUTH_SUCCESS_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>DeepSeek Login Success</title>
 <style>body{font-family:-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#fafafa;color:#333}.card{text-align:center;padding:40px;background:white;border-radius:12px;box-shadow:0 4px 16px rgba(0,0,0,.06)}h1{color:#16a34a;margin:0 0 12px}p{color:#666}</style>
-</head><body><div class="card"><h1>✓ DeepSeek Login Successful</h1><p>Authorization is complete. You can close this window and return to Claude Code Haha.</p></div><script>setTimeout(() => window.close(), 3000)</script></body></html>`
+</head><body><div class="card"><h1>✓ DeepSeek Login Successful</h1><p>Authorization is complete. You can close this window and return to Orion Agent.</p></div><script>setTimeout(() => window.close(), 3000)</script></body></html>`
 
 function renderErrorHtml(message: string): string {
   return `<!doctype html><html><head><meta charset="utf-8"><title>DeepSeek Login Failed</title>
@@ -70,7 +70,7 @@ function escapeHtml(value: string): string {
 
 function getCcHahaDir(): string {
   const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
-  return path.join(configDir, 'cc-haha')
+  return path.join(configDir, 'orion')
 }
 
 export function getHahaDeepSeekOAuthFilePath(): string {
@@ -299,7 +299,7 @@ export class HahaDeepSeekOAuthService {
             })
             response.end(
               renderErrorHtml(
-                'Sign-in failed. Close this tab and try again in Claude Code Haha.',
+                'Sign-in failed. Close this tab and try again in Orion Agent.',
               ),
             )
           })

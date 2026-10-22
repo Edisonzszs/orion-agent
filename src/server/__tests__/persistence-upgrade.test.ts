@@ -36,7 +36,7 @@ describe('persistent storage upgrade migrations', () => {
   })
 
   test('upgrades v6 image settings to an explicit protocol and preserves unknown fields on later edits', async () => {
-    const dir = path.join(tempDir, 'cc-haha')
+    const dir = path.join(tempDir, 'orion')
     const file = path.join(dir, 'providers.json')
     await fs.mkdir(dir, { recursive: true })
     const fixture = {
@@ -76,7 +76,7 @@ describe('persistent storage upgrade migrations', () => {
     expect(rewritten.providers[0].imageGeneration.futureImage).toEqual({ keep: true })
     await service.activateProvider('future')
     const env = readActiveProviderManagedEnv(tempDir)
-    expect(env.CC_HAHA_IMAGE_PROTOCOL).toBe('future_protocol')
+    expect(env.ORION_IMAGE_PROTOCOL).toBe('future_protocol')
     expect(getImageGenerationRuntimeConfig(env)).toBeNull()
   })
 
@@ -252,7 +252,7 @@ describe('persistent storage upgrade migrations', () => {
   })
 
   test('keeps DeepSeek Account active and its model mapping across a provider index upgrade', async () => {
-    const ccHahaDir = path.join(tempDir, 'cc-haha')
+    const ccHahaDir = path.join(tempDir, 'orion')
     await fs.mkdir(ccHahaDir, { recursive: true })
     await fs.writeFile(
       path.join(ccHahaDir, 'providers.json'),
@@ -289,7 +289,7 @@ describe('persistent storage upgrade migrations', () => {
   })
 
   test('points a saved DeepSeek Account mapping at the flash model the account lists', async () => {
-    const ccHahaDir = path.join(tempDir, 'cc-haha')
+    const ccHahaDir = path.join(tempDir, 'orion')
     await fs.mkdir(ccHahaDir, { recursive: true })
     const savedMapping = {
       main: 'deepseek-v4-pro[1m]',
@@ -321,7 +321,7 @@ describe('persistent storage upgrade migrations', () => {
     const report = await ensurePersistentStorageUpgraded()
 
     expect(report.failures).toEqual([])
-    expect(report.migratedEntries).toContain('cc-haha/providers.json')
+    expect(report.migratedEntries).toContain('orion/providers.json')
     const migrated = JSON.parse(
       await fs.readFile(path.join(ccHahaDir, 'providers.json'), 'utf-8'),
     ) as {
@@ -345,7 +345,7 @@ describe('persistent storage upgrade migrations', () => {
   })
 
   test('leaves a DeepSeek Account mapping saved under the current schema as the user chose it', async () => {
-    const ccHahaDir = path.join(tempDir, 'cc-haha')
+    const ccHahaDir = path.join(tempDir, 'orion')
     await fs.mkdir(ccHahaDir, { recursive: true })
     const current = {
       schemaVersion: CURRENT_PROVIDER_INDEX_SCHEMA_VERSION,
@@ -365,7 +365,7 @@ describe('persistent storage upgrade migrations', () => {
 
     const report = await ensurePersistentStorageUpgraded()
 
-    expect(report.migratedEntries).not.toContain('cc-haha/providers.json')
+    expect(report.migratedEntries).not.toContain('orion/providers.json')
     expect(JSON.parse(await fs.readFile(path.join(ccHahaDir, 'providers.json'), 'utf-8'))).toEqual(current)
   })
 
@@ -725,7 +725,7 @@ describe('persistent storage upgrade migrations', () => {
   })
 
   test('preserves valid OAuth model mappings and unknown future entries while dropping malformed known entries', async () => {
-    const dir = path.join(tempDir, 'cc-haha')
+    const dir = path.join(tempDir, 'orion')
     const file = path.join(dir, 'providers.json')
     await fs.mkdir(dir, { recursive: true })
     await fs.writeFile(file, JSON.stringify({
