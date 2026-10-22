@@ -59,7 +59,9 @@ async function run(cmd: string[], cwd: string) {
 }
 
 function releaseNotesPath(version: string) {
-  return path.join('release-notes', `v${version}.md`)
+  // Git tree paths and the error contract use forward slashes on every platform;
+  // path.join would emit backslashes on Windows and miss the file.
+  return `release-notes/v${version}.md`
 }
 
 /** Step 1: bump the version and commit it with its notes on release/v<version>. */

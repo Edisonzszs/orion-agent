@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { remoteAccessApi } from '@/api/publicAccess'
 import { ApiError } from '@/api/client'
-import { BrandSeal } from '@/components/composite/BrandSeal'
+import { OrionMark } from '@/components/composite/OrionMark'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Spinner } from '@/components/ui/Spinner'
@@ -107,7 +107,7 @@ export function RemoteAccessGate({ children }: { children: ReactNode }) {
   return <main className="flex min-h-screen items-center justify-center bg-[var(--color-surface)] px-4 py-10 text-[var(--color-text-primary)]">
     <div className="w-full max-w-[400px] rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface-container-lowest)] px-6 pb-6 pt-7 shadow-[var(--shadow-card)]">
       <div className="flex flex-col items-center text-center">
-        <BrandSeal size="lg" />
+        <OrionMark size="lg" />
         <h1 className="mt-4 text-[18px] font-semibold leading-snug">{t('publicAccess.title')}</h1>
         <div className="mt-2 flex w-full items-start justify-center gap-2">
           {waiting && <Spinner size={14} className="mt-[3px] shrink-0 text-[var(--color-text-tertiary)]" />}

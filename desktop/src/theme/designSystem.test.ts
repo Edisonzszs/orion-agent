@@ -95,7 +95,7 @@ describe('「素」 design system', () => {
     // The sparkle said "AI" on the thinking line, skills, memory and new-feature
     // prompts alike, so it said nothing about any of them. Skills use the box
     // the @ and / menus use for SKILL.md; a working turn uses the running ring.
-    // BrandSeal draws its own sparkles as part of the logo, not this icon.
+    // OrionMark draws its own sparkles as part of the logo, not this icon.
     const sparkleImports = files
       .filter((file) => /import\s*\{[^}]*\b(?:WandSparkles|Sparkles?)\b[^}]*\}\s*from\s*'lucide-react'/.test(file.lines.join('\n')))
       .map((file) => file.path)
