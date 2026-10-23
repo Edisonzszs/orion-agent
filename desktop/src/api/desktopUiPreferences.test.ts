@@ -7,7 +7,7 @@ const preferences = {
   projectDisplayNames: {},
   profile: {
     displayName: 'Orion',
-    subtitle: 'github.com/NanmiCoder/cc-haha',
+    subtitle: 'github.com/Edisonzszs/orion-agent',
     avatarFile: null,
     avatarUpdatedAt: null,
   },

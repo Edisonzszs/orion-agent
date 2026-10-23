@@ -51,7 +51,15 @@ const busyCooldownUntil = new Map<string, number>()
 
 const SCHEDULED_RUN_PARSER_VERSION = 1
 const FINGERPRINT_WINDOW_BYTES = 64 * 1024
-const SCHEDULED_RUN_FINGERPRINT_PREFIX = 'cc-haha-scheduled-run-fingerprint:v1:'
+/** Prefix written by this build. */
+const SCHEDULED_RUN_FINGERPRINT_PREFIX = 'orion-scheduled-run-fingerprint:v1:'
+/** Prefix persisted by earlier builds; accepted on read (see sourceFingerprint.ts). */
+const LEGACY_SCHEDULED_RUN_FINGERPRINT_PREFIXES = ['cc-haha-scheduled-run-fingerprint:v1:'] as const
+
+function matchScheduledRunFingerprintPrefix(value: string): string | null {
+  if (value.startsWith(SCHEDULED_RUN_FINGERPRINT_PREFIX)) return SCHEDULED_RUN_FINGERPRINT_PREFIX
+  return LEGACY_SCHEDULED_RUN_FINGERPRINT_PREFIXES.find(prefix => value.startsWith(prefix)) ?? null
+}
 
 type SourceStats = Pick<Stats, 'size' | 'mtimeMs' | 'ctimeMs' | 'dev' | 'ino'>
 
@@ -126,10 +134,11 @@ function deserializeScheduledRunFingerprint(value: string): {
   fingerprint: SourceFingerprint
   ctimeMs: number
 } | null {
-  if (!value.startsWith(SCHEDULED_RUN_FINGERPRINT_PREFIX)) return null
+  const matched = matchScheduledRunFingerprintPrefix(value)
+  if (matched === null) return null
   try {
     const parsed = JSON.parse(Buffer.from(
-      value.slice(SCHEDULED_RUN_FINGERPRINT_PREFIX.length),
+      value.slice(matched.length),
       'base64url',
     ).toString('utf8')) as unknown
     if (

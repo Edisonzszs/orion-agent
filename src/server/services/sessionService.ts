@@ -4,6 +4,11 @@ import { parseSessionCollaborationEnvelope } from '../../utils/sessionCollaborat
 import { isShutdownTeamPrompt } from '../../utils/swarm/teamShutdownPrompt.js'
 import { readHistoryContexts } from './sessionHistoryContext.js'
 import { recoverBoundedSessionHistory, type SessionHistoryRecovery } from './sessionHistoryRecovery.js'
+import {
+  LEGACY_PERSISTED_TASK_NOTIFICATION_ENTRY_TYPES,
+  PERSISTED_TASK_NOTIFICATION_ENTRY_TYPE,
+  isPersistedTaskNotificationEntryType,
+} from '../../constants/transcriptEntryTypes.js'
 /**
  * Session Service — 会话文件的读写操作封装
  *
@@ -683,10 +688,13 @@ const USER_INTERRUPTION_TEXTS = new Set([
   '[Request interrupted by user for tool use]',
 ])
 
+function entryTypesForTaskNotificationFilter(): string[] {
+  return [PERSISTED_TASK_NOTIFICATION_ENTRY_TYPE, ...LEGACY_PERSISTED_TASK_NOTIFICATION_ENTRY_TYPES]
+}
+
 const NO_RESPONSE_REQUESTED_TEXT = 'No response requested.'
 const TASK_NOTIFICATION_RE = /^<task-notification>\s*[\s\S]*<\/task-notification>$/i
 const TASK_NOTIFICATION_BLOCK_RE = /<task-notification>\s*[\s\S]*?<\/task-notification>/i
-const PERSISTED_TASK_NOTIFICATION_ENTRY_TYPE = 'orion-task-notification'
 const PROVIDER_MODEL_ALIAS_SEPARATORS = ['-', '_', ':', '/', '.', ' ']
 
 function normalizeProviderModelAlias(model: string): string {
@@ -5710,7 +5718,12 @@ export class SessionService {
 
     const entries = await this.readTargetedJsonlEntries(
       found,
-      ['user', 'attachment', 'queue-operation', PERSISTED_TASK_NOTIFICATION_ENTRY_TYPE],
+      [
+        'user',
+        'attachment',
+        'queue-operation',
+        ...entryTypesForTaskNotificationFilter(),
+      ],
     ) ?? await this.readJsonlFile(found.filePath)
     return this.taskNotificationsFromEntries(entries)
   }
@@ -5720,7 +5733,7 @@ export class SessionService {
   ): SessionTaskNotification[] {
     const notifications = new Map<string, SessionTaskNotification>()
     for (const entry of entries) {
-      const notification = entry.type === PERSISTED_TASK_NOTIFICATION_ENTRY_TYPE
+      const notification = isPersistedTaskNotificationEntryType(entry.type)
         ? this.parsePersistedTaskNotification(entry.taskNotification, entry.timestamp)
         : entry.message?.role === 'user'
           ? this.parseTaskNotificationContent(entry.message.content, entry.timestamp)

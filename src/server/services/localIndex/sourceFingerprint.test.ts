@@ -435,12 +435,18 @@ describe('source fingerprint transitions', () => {
 
     const stored = serializeSourceFingerprint(fingerprint)
 
-    expect(stored.startsWith('cc-haha-source-fingerprint:v2:')).toBe(true)
+    expect(stored.startsWith('orion-source-fingerprint:v2:')).toBe(true)
     expect(serializeSourceFingerprint(fingerprint)).toBe(stored)
     expect(deserializeSourceFingerprint(stored)).toEqual(fingerprint)
+    // Rows persisted by earlier builds carry the cc-haha prefix and must
+    // still deserialize; only a malformed payload under either prefix is
+    // rejected.
+    const legacyStored = stored.replace('orion-source-fingerprint:v2:', 'cc-haha-source-fingerprint:v2:')
+    expect(deserializeSourceFingerprint(legacyStored)).toEqual(fingerprint)
     expect(deserializeSourceFingerprint(
       stored.replace(':v2:', ':v1:'),
     )).toBeNull()
+    expect(deserializeSourceFingerprint('orion-source-fingerprint:v2:not-json')).toBeNull()
     expect(deserializeSourceFingerprint('cc-haha-source-fingerprint:v2:not-json')).toBeNull()
   })
 })

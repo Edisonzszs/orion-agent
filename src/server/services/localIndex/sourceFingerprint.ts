@@ -76,7 +76,20 @@ type VerifySourceFingerprintOptions = {
 }
 
 const FINGERPRINT_WINDOW_BYTES = 64 * 1024
-const STORED_FINGERPRINT_PREFIX = 'cc-haha-source-fingerprint:v2:'
+/** Prefix written by this build. */
+const STORED_FINGERPRINT_PREFIX = 'orion-source-fingerprint:v2:'
+/**
+ * Prefix persisted by earlier builds (cc-haha / Orion 0.1.0). Rows in existing
+ * local-index databases carry it, so deserialization accepts it; unrecognized
+ * rows simply fall back to a fresh fingerprint pass, so the legacy prefix
+ * could also be dropped — accepting it just avoids one redundant re-scan.
+ */
+const LEGACY_STORED_FINGERPRINT_PREFIXES = ['cc-haha-source-fingerprint:v2:'] as const
+
+function matchStoredFingerprintPrefix(value: string): string | null {
+  if (value.startsWith(STORED_FINGERPRINT_PREFIX)) return STORED_FINGERPRINT_PREFIX
+  return LEGACY_STORED_FINGERPRINT_PREFIXES.find(prefix => value.startsWith(prefix)) ?? null
+}
 
 const defaultIo: SourceFingerprintIo = {
   openReadonly(path, flags): Promise<FileHandle> {
@@ -407,10 +420,11 @@ function isHash(value: unknown): value is string {
 }
 
 export function deserializeSourceFingerprint(value: string): SourceFingerprint | null {
-  if (!value.startsWith(STORED_FINGERPRINT_PREFIX)) return null
+  const matched = matchStoredFingerprintPrefix(value)
+  if (matched === null) return null
   try {
     const parsed = JSON.parse(
-      Buffer.from(value.slice(STORED_FINGERPRINT_PREFIX.length), 'base64url').toString('utf8'),
+      Buffer.from(value.slice(matched.length), 'base64url').toString('utf8'),
     ) as unknown
     if (!Array.isArray(parsed) || parsed.length !== 9) return null
     const [

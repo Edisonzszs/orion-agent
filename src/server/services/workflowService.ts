@@ -1,3 +1,4 @@
+import { isPersistedTaskNotificationEntryType } from '../../constants/transcriptEntryTypes.js'
 /**
  * Dynamic workflow service for the local API.
  *
@@ -1003,7 +1004,7 @@ class WorkflowService {
       }
     }
 
-    const persisted = entry.type === 'orion-task-notification' &&
+    const persisted = isPersistedTaskNotificationEntryType(entry.type) &&
       isObjectRecord(entry.taskNotification)
       ? entry.taskNotification
       : undefined

@@ -1226,7 +1226,7 @@ async function runAppendScenario(options: BenchmarkOptions, context: {
 export async function runDeterministicAcceptance(
   options: DeterministicAcceptanceOptions,
 ): Promise<DeterministicAcceptanceReport> {
-  const rootDir = await mkdtemp(join(tmpdir(), 'cc-haha-local-index-acceptance-'))
+  const rootDir = await mkdtemp(join(tmpdir(), 'orion-local-index-acceptance-'))
   const homeDir = join(rootDir, 'home')
   const configDir = join(homeDir, '.claude')
   const databasePath = join(configDir, product.dataDirName, 'db', 'index-v1.sqlite')
@@ -1634,7 +1634,7 @@ export async function runBenchmark(
     )
   }
 
-  const rootDir = await mkdtemp(join(tmpdir(), 'cc-haha-local-index-benchmark-'))
+  const rootDir = await mkdtemp(join(tmpdir(), 'orion-local-index-benchmark-'))
   const homeDir = join(rootDir, 'home')
   const configDir = join(homeDir, '.claude')
   const databasePath = join(configDir, product.dataDirName, 'db', 'index-v1.sqlite')
