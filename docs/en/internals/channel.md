@@ -639,13 +639,13 @@ The `dev` flag from `--dangerously-load-development-channels` is **per-entry**, 
 
 ```bash
 # Use approved Channel plugins
-claude --channels plugin:telegram@anthropic plugin:feishu@anthropic
+orion --channels plugin:telegram@anthropic plugin:feishu@anthropic
 
 # Local development mode (bypass allowlist)
-claude --dangerously-load-development-channels plugin:my-channel@local
+orion --dangerously-load-development-channels plugin:my-channel@local
 
 # Both can be used simultaneously
-claude --channels plugin:telegram@anthropic \
+orion --channels plugin:telegram@anthropic \
        --dangerously-load-development-channels plugin:dev-channel@local
 ```
 

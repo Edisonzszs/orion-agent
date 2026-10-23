@@ -639,13 +639,13 @@ Channel 消息入队时设置 `skipSlashCommands: true`，确保 IM 用户发送
 
 ```bash
 # 使用已审批的 Channel 插件
-claude --channels plugin:telegram@anthropic plugin:feishu@anthropic
+orion --channels plugin:telegram@anthropic plugin:feishu@anthropic
 
 # 本地开发模式（旁路白名单）
-claude --dangerously-load-development-channels plugin:my-channel@local
+orion --dangerously-load-development-channels plugin:my-channel@local
 
 # 两者可以同时使用
-claude --channels plugin:telegram@anthropic \
+orion --channels plugin:telegram@anthropic \
        --dangerously-load-development-channels plugin:dev-channel@local
 ```
 
