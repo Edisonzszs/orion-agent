@@ -672,6 +672,11 @@ export class ElectronServerRuntime {
 
   private async resolveSidecarBaseEnvOnce(): Promise<NodeJS.ProcessEnv> {
     const baseEnv = clearProxyEnv(this.baseEnv)
+    if (baseEnv.DISABLE_TELEMETRY === undefined) {
+      // Orion ships no analytics pipeline; default the engine's telemetry
+      // flag off unless the user set it themselves.
+      baseEnv.DISABLE_TELEMETRY = '1'
+    }
     if (!this.resolveSystemProxy) return this.applyPowerShellOverride(baseEnv)
 
     const bridge = this.deps.createSystemProxyBridge(this.resolveSystemProxy)

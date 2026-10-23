@@ -26,7 +26,13 @@ const command = [
 ]
 const child = Bun.spawn(command, {
   cwd: rootDir,
-  env: { ...process.env, CALLER_DIR: callerDir },
+  env: {
+    ...process.env,
+    CALLER_DIR: callerDir,
+    // Orion ships no analytics pipeline; default the engine's telemetry flag
+    // off unless the user set it themselves.
+    ...(process.env.DISABLE_TELEMETRY === undefined ? { DISABLE_TELEMETRY: '1' } : {}),
+  },
   stdin: 'inherit',
   stdout: 'inherit',
   stderr: 'inherit',
