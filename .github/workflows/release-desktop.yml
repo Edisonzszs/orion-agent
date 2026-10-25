@@ -250,7 +250,7 @@ jobs:
               | head -1 \
               | sed -E 's/^[^"]*"([^"]+)".*$/\1/'
           )"
-          if [ -z "$identity" ]; then
+          if [ -z "${identity:-}" ]; then
             echo "::error::Imported certificate does not contain a Developer ID Application identity."
             exit 1
           fi
@@ -277,11 +277,18 @@ jobs:
           security import "$certificate_path"             -k "$keychain_path"             -P "$CSC_KEY_PASSWORD"             -A             -t cert             -f pkcs12
           security set-key-partition-list             -S apple-tool:,apple:,codesign:             -s             -k "$keychain_password"             "$keychain_path"
           security list-keychains -d user -s "$keychain_path"
+          # find-identity -v only lists identities valid for the policy, and a
+          # self-signed certificate is invalid until explicitly trusted.
+          openssl pkcs12 -in "$certificate_path" -nokeys -clcerts \
+            -password pass:"$CSC_KEY_PASSWORD" -out "${RUNNER_TEMP}/orion-agent-cert.pem"
+          security add-trusted-cert -r trustRoot \
+            -k "$keychain_path" "${RUNNER_TEMP}/orion-agent-cert.pem"
           identity="$(
             security find-identity -v -p codesigning "$keychain_path"               | grep -F 'cu-helper-dev'               | head -1               | sed -E 's/^[^"]*"([^"]+)".*$/\1/'
           )"
-          if [ -z "$identity" ]; then
+          if [ -z "${identity:-}" ]; then
             echo "::error::Imported self-signed certificate does not carry the cu-helper-dev code-signing identity."
+            security find-identity -v -p codesigning "$keychain_path" || true
             exit 1
           fi
           echo "Imported stable self-signed native-runtime identity: $identity"
