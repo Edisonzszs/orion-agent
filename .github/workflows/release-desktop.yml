@@ -278,7 +278,7 @@ jobs:
           security set-key-partition-list             -S apple-tool:,apple:,codesign:             -s             -k "$keychain_password"             "$keychain_path"
           security list-keychains -d user -s "$keychain_path"
           identity="$(
-            security find-identity -v -p codesigning "$keychain_path"               | grep -F 'cu-helper-dev'               | head -1               | sed -E 's/^[^"]*"([^"]+)".*$//'
+            security find-identity -v -p codesigning "$keychain_path"               | grep -F 'cu-helper-dev'               | head -1               | sed -E 's/^[^"]*"([^"]+)".*$/\1/'
           )"
           if [ -z "$identity" ]; then
             echo "::error::Imported self-signed certificate does not carry the cu-helper-dev code-signing identity."
