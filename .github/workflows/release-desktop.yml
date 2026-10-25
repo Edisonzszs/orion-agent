@@ -281,7 +281,9 @@ jobs:
           # self-signed certificate is invalid until explicitly trusted.
           openssl pkcs12 -in "$certificate_path" -nokeys -clcerts \
             -password pass:"$CSC_KEY_PASSWORD" -out "${RUNNER_TEMP}/orion-agent-cert.pem"
-          security add-trusted-cert -r trustRoot \
+          # -d (admin domain) via sudo: the user-domain trust write blocks on a
+          # headless runner waiting for a SecurityAgent prompt that never comes.
+          sudo security add-trusted-cert -d -r trustRoot \
             -k "$keychain_path" "${RUNNER_TEMP}/orion-agent-cert.pem"
           identity="$(
             security find-identity -v -p codesigning "$keychain_path"               | grep -F 'cu-helper-dev'               | head -1               | sed -E 's/^[^"]*"([^"]+)".*$/\1/'
