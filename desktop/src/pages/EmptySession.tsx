@@ -5,7 +5,7 @@ import { isComposerReferenceVisible, isComposerSlashCommandVisible } from '@/lib
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useDismissable } from '@/hooks/useDismissable'
 import { ArrowUp, Cpu, Feather, Plus, ShieldCheck } from 'lucide-react'
-import { OrionMark } from '@/components/composite/OrionMark'
+import { publicAssetPath } from '../lib/publicAsset'
 import { NewSessionStarter } from '@/components/layout/NewSessionStarter'
 import { projectTitle } from '@/components/layout/sidebarTaskGroups'
 import { resolveProjectDisplayName } from '../stores/projectDisplayNameStore'
@@ -1004,7 +1004,14 @@ export function EmptySession({ initialWorkDir = '', visible = true, draftRevisio
           : 'min-h-0 flex-1 justify-end overflow-hidden px-8 pb-7 pt-8'
       }`}>
         <div className={`flex flex-col items-center gap-2.5 ${isMobileComposer ? 'max-w-[300px]' : 'max-w-[600px]'}`}>
-          <OrionMark size={isMobileComposer ? 'md' : 'lg'} />
+          {/* The hero carries the full app icon (plate + three-tone mark) —
+              the monochrome OrionMark stays for UI chrome. */}
+          <img
+            src={publicAssetPath('app-icon.svg')}
+            alt=""
+            draggable={false}
+            className={`rounded-[22%] ${isMobileComposer ? 'h-14 w-14' : 'h-24 w-24'}`}
+          />
           <h1
             className={`mt-2 font-semibold leading-[1.3] tracking-tight text-[var(--color-text-primary)] ${
               isMobileComposer ? 'text-[22px]' : 'text-[26px]'

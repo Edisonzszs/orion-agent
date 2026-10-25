@@ -2747,7 +2747,7 @@ export const zh: Record<TranslationKey, string> = {
   'empty.subtitle': '开始一个新的编码会话。Claude 已准备好帮你构建、调试和设计你的项目。',
   'empty.heroTitle': '今天想在 {project} 里做点什么？',
   'empty.heroTitleNoProject': '今天想做点什么？',
-  'empty.heroSubtitle': 'Claude 可以读取项目、修改代码并运行命令。',
+  'empty.heroSubtitle': 'Orion Agent 可以读取项目、修改代码并运行命令。',
   'empty.suggestions': '快捷建议',
   'empty.suggestion.explainRepo': '解释这个仓库的结构',
   'empty.suggestion.fixTests': '修复失败的测试',

@@ -2750,7 +2750,7 @@ export const jp: Record<TranslationKey, string> = {
   'empty.subtitle': '新しいコーディングセッションを開始します。Claude は、プロジェクトの構築、デバッグ、設計をお手伝いする準備ができています。',
   'empty.heroTitle': '今日は {project} で何をしますか？',
   'empty.heroTitleNoProject': '今日は何をしますか？',
-  'empty.heroSubtitle': 'Claude はプロジェクトを読み、コードを編集し、コマンドを実行できます。',
+  'empty.heroSubtitle': 'Orion Agent はプロジェクトを読み、コードを編集し、コマンドを実行できます。',
   'empty.suggestions': 'おすすめ',
   'empty.suggestion.explainRepo': 'このリポジトリの構成を説明して',
   'empty.suggestion.fixTests': '失敗しているテストを直して',

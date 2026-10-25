@@ -2748,7 +2748,7 @@ Row 9, all 8 cells: continuing from straight down, turning left through lower-le
   'empty.subtitle': 'Start a fresh coding session. Claude is ready to help you build, debug, and architect your project.',
   'empty.heroTitle': 'What should we work on in {project} today?',
   'empty.heroTitleNoProject': 'What should we work on today?',
-  'empty.heroSubtitle': 'Claude can read your project, edit code and run commands.',
+  'empty.heroSubtitle': 'Orion Agent can read your project, edit code and run commands.',
   'empty.suggestions': 'Suggestions',
   'empty.suggestion.explainRepo': 'Explain how this repo is structured',
   'empty.suggestion.fixTests': 'Fix the failing tests',

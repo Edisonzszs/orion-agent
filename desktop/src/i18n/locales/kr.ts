@@ -2752,7 +2752,7 @@ export const kr: Record<TranslationKey, string> = {
   'empty.subtitle': '새 코딩 세션을 시작합니다. Claude가 프로젝트를 구축하고 디버깅하며 설계하도록 도울 준비가 되어 있습니다.',
   'empty.heroTitle': '오늘 {project}에서 무엇을 할까요?',
   'empty.heroTitleNoProject': '오늘은 무엇을 할까요?',
-  'empty.heroSubtitle': 'Claude는 프로젝트를 읽고 코드를 수정하며 명령을 실행할 수 있습니다.',
+  'empty.heroSubtitle': 'Orion Agent는 프로젝트를 읽고 코드를 수정하며 명령을 실행할 수 있습니다.',
   'empty.suggestions': '추천',
   'empty.suggestion.explainRepo': '이 저장소의 구조를 설명해 줘',
   'empty.suggestion.fixTests': '실패하는 테스트를 고쳐 줘',
