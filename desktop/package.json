@@ -1,7 +1,7 @@
 {
   "name": "orion-agent-desktop",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Desktop coding agent workbench for Orion Agent.",
   "homepage": "https://github.com/Edisonzszs/orion-agent",
   "author": {
