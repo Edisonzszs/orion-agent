@@ -39,6 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       macos_signed: ${{ steps.validate.outputs.macos_signed }}
+      macos_cert_present: ${{ steps.validate.outputs.macos_cert_present }}
       windows_signed: ${{ steps.validate.outputs.windows_signed }}
     steps:
       - name: Validate release signing and notarization secrets
@@ -75,6 +76,14 @@ jobs:
             echo "macos_signed=false" >> "$GITHUB_OUTPUT"
           else
             echo "macos_signed=true" >> "$GITHUB_OUTPUT"
+          fi
+          # A stable self-signed certificate (no Apple Developer account) is
+          # enough for the native cu-helper: its TCC identity must merely be
+          # constant across builds, which the cert provides.
+          if [ -n "$CSC_LINK" ] && [ -n "$CSC_KEY_PASSWORD" ]; then
+            echo "macos_cert_present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "macos_cert_present=false" >> "$GITHUB_OUTPUT"
           fi
           # A maintainer can explicitly release unsigned Windows builds while
           # SignPath approval is pending, even when its configuration is present.
@@ -249,6 +258,33 @@ jobs:
           echo "ORION_CI_KEYCHAIN=$keychain_path" >> "$GITHUB_ENV"
           echo "ORION_CI_CERTIFICATE=$certificate_path" >> "$GITHUB_ENV"
           echo "Imported native-runtime signing identity: $identity"
+
+      - name: Import stable self-signed identity for native runtimes
+        if: matrix.smoke_platform == 'macos' && needs.signing-preflight.outputs.macos_signed != 'true' && needs.signing-preflight.outputs.macos_cert_present == 'true'
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.MACOS_CERTIFICATE }}
+          CSC_KEY_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          certificate_path="${RUNNER_TEMP}/orion-agent-signing.p12"
+          keychain_path="${RUNNER_TEMP}/orion-agent-signing.keychain-db"
+          keychain_password="$(uuidgen)"
+          printf '%s' "$CSC_LINK" | base64 --decode > "$certificate_path"
+          security create-keychain -p "$keychain_password" "$keychain_path"
+          security set-keychain-settings -lut 21600 "$keychain_path"
+          security unlock-keychain -p "$keychain_password" "$keychain_path"
+          security import "$certificate_path"             -k "$keychain_path"             -P "$CSC_KEY_PASSWORD"             -A             -t cert             -f pkcs12
+          security set-key-partition-list             -S apple-tool:,apple:,codesign:             -s             -k "$keychain_password"             "$keychain_path"
+          security list-keychains -d user -s "$keychain_path"
+          identity="$(
+            security find-identity -v -p codesigning "$keychain_path"               | grep -F 'cu-helper-dev'               | head -1               | sed -E 's/^[^"]*"([^"]+)".*$//'
+          )"
+          if [ -z "$identity" ]; then
+            echo "::error::Imported self-signed certificate does not carry the cu-helper-dev code-signing identity."
+            exit 1
+          fi
+          echo "Imported stable self-signed native-runtime identity: $identity"
 
       - name: Prepare bundled ripgrep
         working-directory: desktop
