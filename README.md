@@ -1,236 +1,65 @@
-<<<<<<< HEAD
 # Orion Agent
 
 <div align="center">
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/Edisonzszs/orion-agent)](https://github.com/Edisonzszs/orion-agent/releases)
+[![License](https://img.shields.io/badge/License-Community_Source--1.0-orange)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](#install)
+
 [简体中文](README.zh-CN.md) · **English**
 
 </div>
 
 Orion Agent is a **local-first desktop AI agent workbench** for macOS, Windows, and Linux: multi-session workspaces, diff review, subagents and Agent Teams, scheduled tasks, IM and phone access — with your own model keys and every change awaiting your approval.
-=======
-# cc-haha
 
-<p align="center">
-  <img src="docs/images/readme-cover-zh.jpg" alt="cc-haha — Claude Code 源码可用桌面端" width="960">
-</p>
+> Privacy principle: no telemetry, no analytics, no phone-home. Nothing leaves your machine except the model traffic you configure; sessions, logs and indexes stay local.
 
-<div align="center">
+## Features
 
-[![GitHub Stars](https://img.shields.io/github/stars/NanmiCoder/cc-haha?style=social)](https://github.com/NanmiCoder/cc-haha/stargazers)
-[![GitHub Forks](https://img.shields.io/github/forks/NanmiCoder/cc-haha?style=social)](https://github.com/NanmiCoder/cc-haha/network/members)
-[![GitHub Issues](https://img.shields.io/github/issues/NanmiCoder/cc-haha)](https://github.com/NanmiCoder/cc-haha/issues)
-[![GitHub Pull Requests](https://img.shields.io/github/issues-pr/NanmiCoder/cc-haha)](https://github.com/NanmiCoder/cc-haha/pulls)
-[![License](https://img.shields.io/badge/License-Community_Source-orange)](https://github.com/NanmiCoder/cc-haha/blob/main/LICENSE)
-[![中文](https://img.shields.io/badge/🇨🇳_简体中文-当前-blue)](README.md)
-[![English](https://img.shields.io/badge/🇺🇸_English-Available-green)](README.en.md)
-[![Docs](https://img.shields.io/badge/📖_文档站点-Visit-FF7A00)](https://cchaha.ai)
-
-**简体中文** · [English](README.en.md)
-
-</div>
-
-cc-haha 是一个**桌面端 Claude Code 工作台**：多会话与全局搜索、分支 / Worktree 启动、Diff 审阅、内置浏览器预览、图形化权限审批、模型自选（Claude / ChatGPT / Grok / 预设 / 本地端点）、图片生成、MCP 与 SubAgent 可视化管理、Agent Teams 协作工作台、动态 Workflow 编排、模型请求追踪、Computer Use、技能市场、多主题、桌面宠物、H5 远程访问、IM 接入和定时任务，集中在一个 macOS / Windows / Linux APP 里。**在 macOS 上，Computer Use 能操作其他应用，同时不占用你的真实鼠标和键盘。**
-
-<p align="center"><b>白金赞助商 · Modelflare</b></p>
-
-<p align="center">
-  <a href="https://modelflare.dev/sign-up?utm_source=github&amp;utm_campaign=cchaha">
-    <img src="docs/images/sponsors/modelflare-banner-zh.png" width="720" alt="Modelflare：满血稳定不掺水，低成本享受全球 SOTA 模型">
-  </a>
-</p>
-
-<p><sub>感谢 <a href="https://modelflare.dev/sign-up?utm_source=github&amp;utm_campaign=cchaha">Modelflare</a> 赞助本项目！Modelflare：满血稳定不掺水，低成本享受全球 SOTA 模型。站点由美国 LLC 主体 Havenbyte LLC 运营，支持 GPT、Claude、Gemini、Grok 等主流模型和常用兼容协议，还支持 40 多种图片和视频模型。</sub></p>
-
-<p><sub><b>缓存补偿是一大亮点：</b>部分 OpenAI 价格优先、稳定和高级分组提供每日 65%、75%、85% 的缓存命中率保障，符合条件的请求没达到目标的，平台补偿差额，结算后可在用量看板查看。</sub></p>
-
-<p><sub><b>特惠活动：</b>单笔充值 US$20 即可解锁 0.015 倍价格倍率的 GPT 特惠分组，单笔充值 US$50 即可解锁 0.03 倍价格倍率的 Claude 特惠分组。通过 <a href="https://modelflare.dev/sign-up?utm_source=github&amp;utm_campaign=cchaha">专属链接注册</a>即可参与。</sub></p>
->>>>>>> v0.7.5
-
-> The engine is a CLI built from Claude Code sources; the desktop app is the shell around it. Nothing leaves your machine except the model traffic you configure.
+- **Multi-session workspaces**: per-project grouping, global search (Ctrl/Cmd+K), branch / worktree launch, a per-session trajectory view, and edit-and-rerun for sent prompts
+- **Diff review**: per-file review, checkpoint rollback, whole-turn undo
+- **Bring your own model**: Claude / ChatGPT / Grok / DeepSeek / OpenCode / custom presets / local Ollama, with cross-session delegation and mid-run switching
+- **Subagents & Agent Teams**: parallel workers, enforced task dependencies, resumable long tasks, human review before launch
+- **MCP, skills & connectors**: visual management with a built-in skill marketplace
+- **Reachability**: scheduled tasks; IM access (Telegram, Feishu, WeChat, DingTalk, WhatsApp, WeCom, QQ, Slack); phone / tablet H5 remote access
+- **Computer Use**: screens, clicks and typing on your machine after explicit authorization (native helper on macOS, Python helper on Windows)
+- **More**: local voice dictation, workspace document preview and annotations, image generation, desktop pet, multiple themes (the "Porcelain" design system)
 
 ## Install
 
-Download the installer for your platform from [Releases](https://github.com/Edisonzszs/orion-agent/releases). On first launch, configure a model provider (Claude, ChatGPT, Grok, a preset, or a local endpoint) in Settings.
+Grab the installer for your platform from [Releases](https://github.com/Edisonzszs/orion-agent/releases):
 
-<<<<<<< HEAD
-## Run the CLI from source
-=======
-<p align="center">
-  <a href="https://github.com/NanmiCoder/cc-haha/releases"><img src="https://img.shields.io/badge/⬇_下载桌面端-macOS_%7C_Windows_%7C_Linux-FF7A00?style=for-the-badge" alt="下载桌面端"></a>
-</p>
+| OS | Package | Note |
+|---|---|---|
+| Windows x64 / ARM64 | `.exe` | unsigned — choose "More info → Run anyway" on SmartScreen |
+| macOS ARM / Intel | `.dmg` | unsigned — right-click → Open on first launch |
+| Linux x64 / ARM64 | `.AppImage` / `.deb` / `.rpm` | — |
 
-<p align="center">
-  <a href="https://cdn.zizhi1.com/cc-haha/site/cchaha-film-1080p-v2.mp4"><img src="docs/images/readme-film-cover-zh-CN.webp" width="720" alt="观看 62 秒 cc-haha 宣传片"></a>
-  <br><sub>由 Claude 制作的 62 秒宣传片，无旁白，点击在浏览器中播放。</sub>
-</p>
+On first launch, configure a provider in **Settings → Providers** (official account login or third-party API) and start a session.
 
-从 0 开始：[下载安装](docs/start/install.md) → [连接模型](docs/start/models.md) → [跑通第一条会话](docs/start/first-session.md) → [设置指南](docs/desktop/settings.md) → [实战案例](docs/cases/index.md)。想体验不抢鼠标的跨应用操作，接着看 [Computer Use 指南](docs/desktop/computer-use.md)。
-
----
-
-## 赞助与合作
-
-本项目由个人利用业余时间维护，欢迎企业或个人赞助支持持续开发，也可洽谈定制、集成或商务合作。
-
-<table>
-  <thead>
-    <tr>
-      <th width="220">赞助商</th>
-      <th align="left">介绍</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td align="center" valign="middle">
-        <a href="https://aruhub.com/sign-up?aff=Z54g">
-          <img src="docs/images/sponsors/aruhub-logo.png" width="180" alt="AruHub">
-        </a>
-      </td>
-      <td valign="middle">
-        感谢 <a href="https://aruhub.com/sign-up?aff=Z54g">AruHub</a> 对本项目的赞助！AruHub 专注为开发者提供长期稳定的主力 API 上游服务。面向 Codex / Claude Code 等高频 AI Coding 场景，提供 GPT 企业分组官方接口、Claude 稳定企业分组，适合长时间持续调用；同时覆盖 GPT、Claude 等主流模型。Image 2 / 2.5 全天稳定供应，低至 0.04 元/张。按量付费，支持企业大用量、开发票及退款。通过 <a href="https://aruhub.com/sign-up?aff=Z54g">专属链接</a>注册即送 1 美元全模型通用额度，不限制模型使用。
-      </td>
-    </tr>
-    <tr>
-      <td align="center" valign="middle">
-        <a href="https://www.zuiquanapi.com/"><b>最全 API<br>中转站导航</b></a>
-      </td>
-      <td valign="middle">
-        朋友做的一个 AI API 中转站导航——<a href="https://www.zuiquanapi.com/">最全 API 中转站导航</a>，汇总各家站点，方便按模型和价格查找、对比。如果你还不知道怎么选中转站，可以先来这里看看。
-      </td>
-    </tr>
-  </tbody>
-</table>
-
-📧 **联系邮箱**：relakkes@gmail.com
-
----
-
-## 安装桌面端
-
-1. 前往 [Releases](https://github.com/NanmiCoder/cc-haha/releases) 下载 macOS / Windows / Linux 桌面端安装包。
-2. 首次启动后，在桌面端设置里配置模型提供商、API Key 和默认模型。
-3. 正式 macOS Release 需要经过签名和公证；如果安装的是 draft/unsigned 临时包，首次打开可能仍需手动放行。Windows 未签名安装包可能出现 SmartScreen 提示，点「更多信息」→「仍要运行」即可。详见 [桌面端安装指南](docs/start/install.md)。
-
-发布可信度与隐私：[Code signing policy](docs/start/code-signing.md) · [隐私与联网说明](docs/start/privacy.md)
-
-## 从源码启动 CLI
-
-适合想调试底层 CLI、服务端或自行开发的用户：
->>>>>>> v0.7.5
+## Run from source
 
 ```bash
 bun install
 cp .env.example .env   # fill in a provider
-bun run orion
+bun run orion          # CLI
 ```
 
-Requires [Bun](https://bun.sh) 1.3+.
+Desktop dev mode: `cd desktop && bun install && bun run electron:dev` (see `desktop/AGENTS.md` for prerequisites). Docs site build: `bun run check:docs`.
 
-## Highlights
+## Data & privacy
 
-- **Multi-session workspace** with per-project history, global search (Cmd/Ctrl+K), and branch/worktree launch
-- **Review every edit** — file-by-file diffs, undo a whole turn
-- **Bring your own model** — official accounts, third-party APIs, or LM Studio / Ollama locally
-- **Subagents & Agent Teams** — parallel workers, visual orchestration
-- **MCP, Skills, and a skill marketplace**
-- **Runs on a schedule**, reachable from your phone (H5) and IM (Telegram / Feishu / WeChat / …)
-- **Computer Use** with explicit authorization, and local model-request traces
+- Data directory: `~/.claude/orion/` (follows the Claude Code standard root convention so sessions and config interoperate; Orion-private data is isolated in that subdirectory)
+- No telemetry, no crash reporting, no feature-flag service: those pipelines were removed from the codebase
+- Sessions, traces, diagnostics and the local index never leave the machine
 
 ## Documentation
 
-Full docs live in [docs/](docs/) — start with [docs/en/start/index.md](docs/en/start/index.md). Internals: [architecture](docs/en/internals/desktop.md), [multi-agent](docs/en/internals/agent.md), [server](docs/en/internals/server.md).
+Full docs live in [docs/](docs/) (primarily Chinese with English mirrors) — start at [docs/start/index.md](docs/start/index.md).
 
-## Tech Stack
+## Acknowledgements & license
 
-TypeScript · Electron + React · Bun · Ink · MCP
+Orion Agent is based on [cc-haha](https://github.com/NanmiCoder/cc-haha), whose engine was built from Claude Code sources. Thanks to the upstream author and community.
 
-## Acknowledgements
-
-Orion Agent is based on [cc-haha](https://github.com/NanmiCoder/cc-haha) (MIT), whose engine was built from Claude Code sources. See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
-
-## License
-
-<<<<<<< HEAD
-[MIT](LICENSE)
-=======
-## 桌面端亮点
-
-- **多会话工作台**：标签页、项目切换、终端入口和会话历史集中管理，侧边栏宽度可拖拽。
-- **全局搜索**：按 Cmd+K 跨所有会话全文搜索，一键跳到命中位置。
-- **分支 / Worktree 启动**：新会话可以选择仓库分支，并决定用当前工作树还是隔离 Worktree。
-- **改动逐个文件审阅**：右侧工作区列出本轮改动，点开就是带语法高亮的 Diff，整轮可撤销。
-- **内置浏览器预览**：Agent 刚改完的页面直接在应用内渲染，登录态和 Cookie 真实可用。
-- **五档权限模式**：从「询问权限」到「跳过权限」，危险命令、工具调用和 AI 反问都在桌面端审批。
-- **模型自选**：Claude / ChatGPT / Grok 官方账号可直接登录；DeepSeek、Kimi、智谱 GLM 等第三方 API 有现成预设；LM Studio、Ollama 的本地模型也接得上。
-- **图片生成**：聊天中直接生成和编辑图片——ChatGPT / Grok 授权登录即可使用，也支持接入任意 OpenAI 兼容的 Images API。
-- **MCP 图形化管理**：界面化增删改 MCP Server，支持 STDIO / Streamable HTTP / SSE 三种传输方式与项目私有、共享、全局三种作用域。
-- **六套配色主题**：纯白、纸墨、经典暖色、青瓷、墨夜、墨夜蓝，可跟随系统深浅色自动切换。
-- **技能市场**：发现、预览、安装 ClawHub / SkillHub 的第三方技能，来源和安全状态摆在明处。
-- **会话活动面板**：集中查看任务进度、后台任务、SubAgent 与来源。
-- **可视化 SubAgent 管理**：图形界面创建和调校子代理，选择模型、工具与权限模式。
-- **Agent Teams 协作工作台**：桌面端可视化多 Agent 协作团队——成员、任务、通信流和依赖泳道一目了然。
-- **动态 Workflow 编排**：模型当场编写并运行编排脚本，并发或流水线调度多个子代理，支持阶段视图、中断与断点续跑。
-- **模型请求追踪**：本地记录每轮模型请求的状态与耗时，可搜索筛选，快速定位卡死或失败调用。
-- **Computer Use**：让 Agent 在授权后截图、点击、输入并控制桌面应用；macOS 原生运行时不占用你的真实鼠标和键盘。
-- **桌面宠物**：搭搭、弧弧、补补、回回随任务状态换动作，也能自己做一只（默认关闭）。
-- **H5 远程访问**：扫码用手机浏览器接入当前会话，锁屏切后台都不打断正在跑的任务。
-- **IM 接入**：通过 Telegram / 飞书 / 微信 / 钉钉 / WhatsApp / 企业微信 / QQ / Slack 远程对话、切换项目和审批权限。
-- **定时任务与用量统计**：创建计划任务在独立会话执行，并查看本机 Token 使用趋势。
-
----
-
-## 更多文档
-
-完整文档站：<https://cchaha.ai>
-
-| 分区 | 文档 |
-|------|------|
-| **开始使用** | [这是什么](docs/start/index.md) · [下载与安装](docs/start/install.md) · [连接模型服务](docs/start/models.md) · [跑通第一条会话](docs/start/first-session.md) · [故障排查](docs/start/troubleshooting.md) |
-| **桌面端功能** | [功能总览](docs/desktop/index.md) · [Computer Use](docs/desktop/computer-use.md) · [桌面宠物](docs/desktop/pets.md) · [手机 H5 与 IM 接力](docs/desktop/remote.md) |
-| **IM 接入** | [总览与配对流程](docs/im/index.md) · [飞书](docs/im/feishu.md) · [Telegram](docs/im/telegram.md) · [微信](docs/im/wechat.md) · [钉钉](docs/im/dingtalk.md) · [WhatsApp](docs/im/whatsapp.md) · [企业微信](docs/im/wecom.md) · [QQ](docs/im/qq.md) · [Slack](docs/im/slack.md) |
-| **命令行** | [安装与启动](docs/cli/index.md) · [命令参考](docs/cli/reference.md) · [环境变量](docs/cli/env.md) |
-| **深入原理** | [桌面端架构](docs/internals/desktop.md) · [多 Agent 系统](docs/internals/agent.md) · [Skills 系统](docs/internals/skills.md) · [记忆系统](docs/internals/memory.md) · [Computer Use 架构](docs/internals/computer-use.md) · [本地 Server 与 API](docs/internals/server.md) · [Channel 系统](docs/internals/channel.md) · [项目结构](docs/internals/structure.md) · [参与贡献与质量门禁](docs/internals/contributing.md) |
-
----
-
-## 技术栈
-
-| 类别 | 技术 |
-|------|------|
-| 语言 | TypeScript |
-| 桌面 APP | Electron |
-| 桌面 UI | React + Vite |
-| 本地运行时 | [Bun](https://bun.sh) |
-| 终端 UI | React + [Ink](https://github.com/vadimdemedes/ink) |
-| CLI 解析 | Commander.js |
-| API | Anthropic SDK |
-| 协议 | MCP, LSP |
-
-## 致谢
-
-感谢以下开源项目和社区实践为本项目提供参考与启发：
-
-- [React](https://github.com/facebook/react)：前端工程与组件化 UI 生态。
-- [Electron](https://github.com/electron/electron)：跨端桌面应用能力与工程实践。
-- [cc-switch](https://github.com/farion1231/cc-switch)：模型供应商配置能力参考。
-- [LINUX DO](https://linux.do/)：新的理想型开发者社区。
-- [AtomGit](https://atomgit.com/NanmiCoder/cc-haha)：为本项目提供国内代码托管。
-
----
-
-## ⭐ Star History
-
-如果这个项目对你有帮助，欢迎点一个 ⭐ Star，让更多人发现 cc-haha。
-
-<a href="https://www.repostars.dev/?repos=NanmiCoder%2Fcc-haha&theme=ocean">
-  <img alt="Star History Chart" src="https://www.repostars.dev/api/embed?repo=NanmiCoder%2Fcc-haha&theme=ocean" />
-</a>
-
----
-
-## 许可说明
-
-当前采用 [cc-haha Community Source License 1.0](LICENSE)。允许个人非商业使用及企业内部自用；接单、对外商业盈利、收费修改或二次开发、商业分发及付费服务须事先取得书面商业授权；二次分发须显著保留来源署名。历史 MIT 授权与第三方许可继续有效。详见[许可说明](LICENSING.md)。当前许可属于源码可用许可，不是 OSI 认可的开源许可证。
->>>>>>> v0.7.5
+- Upstream code up to v0.7.1 is MIT; later additions are licensed under the [cc-haha Community Source License 1.0](LICENSE) (personal / study / internal use and non-commercial community redistribution permitted with attribution). This repository is published under that license as a whole — see [LICENSE](LICENSE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+- This project is maintained for internal research use only.
