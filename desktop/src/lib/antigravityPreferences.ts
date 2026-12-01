@@ -2,7 +2,7 @@ import type { AntigravityModelInfo } from '../types/provider'
 import type { ReasoningEffortLevel } from '../types/settings'
 import { ANTIGRAVITY_ACP_DEFAULT_EFFORTS } from '../constants/antigravityAcp'
 
-export type ComposerEngine = 'cc-haha' | 'antigravity'
+export type ComposerEngine = 'orion' | 'antigravity'
 
 export type AntigravitySavedSelection = {
   modelId: string
@@ -45,9 +45,9 @@ export function readLastComposerEngine(): ComposerEngine {
   try {
     return localStorage.getItem(ANTIGRAVITY_LAST_ENGINE_STORAGE_KEY) === 'antigravity'
       ? 'antigravity'
-      : 'cc-haha'
+      : 'orion'
   } catch {
-    return 'cc-haha'
+    return 'orion'
   }
 }
 

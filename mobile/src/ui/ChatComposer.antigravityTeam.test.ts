@@ -367,7 +367,7 @@ test('NewSession keeps onTeam when Antigravity engine is selected and formats ar
     composer.props.onTeam(true)
     tree = render()
     assert.equal(find(tree, 'ChatComposer').props.team, true, 'Antigravity engine arms team')
-    find(tree, 'Segmented').props.onChange('cc-haha')
+    find(tree, 'Segmented').props.onChange('orion')
     tree = render()
     assert.equal(typeof find(tree, 'ChatComposer').props.onTeam, 'function', 'switching back keeps onTeam')
   `

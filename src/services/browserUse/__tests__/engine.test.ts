@@ -511,7 +511,7 @@ describe('browserUse/engine', () => {
       executionContextId: 42,
     }))
     transport.onCommand('Runtime.evaluate', params => {
-      if (String(params?.expression).trim() === 'globalThis.__ccHahaCursor?.destroy()') {
+      if (String(params?.expression).trim() === 'globalThis.__agentCursor?.destroy()') {
         return new Promise<Record<string, unknown>>(() => {})
       }
       return { result: { value: { arrived: true } } }
@@ -684,7 +684,7 @@ describe('browserUse/engine', () => {
     })
     transport.onCommand('Runtime.evaluate', params => {
       const expr = String(params?.expression ?? '')
-      if (expr.includes('__ccHahaCursor?.move') && failOnceOnMove) {
+      if (expr.includes('__agentCursor?.move') && failOnceOnMove) {
         failOnceOnMove = false
         throw new Error('CDP error (Runtime.evaluate): Cannot find context with specified id')
       }

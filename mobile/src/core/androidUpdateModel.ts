@@ -1,6 +1,6 @@
 import { formatBytes } from './changesView'
 
-export const GITHUB_RELEASES_BASE_URL = 'https://github.com/NanmiCoder/cc-haha/releases'
+export const GITHUB_RELEASES_BASE_URL = 'https://github.com/Edisonzszs/orion-agent/releases'
 export const GITHUB_RELEASES_LATEST_URL = `${GITHUB_RELEASES_BASE_URL}/latest`
 export const GITHUB_ANDROID_MANIFEST_URL = `${GITHUB_RELEASES_BASE_URL}/latest/download/mobile-release-android.json`
 

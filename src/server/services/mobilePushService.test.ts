@@ -556,7 +556,7 @@ test('old registration store without delivery migration loads unchanged and beha
   await next.tick(); await next.stop()
   const ios = f.sent.find(row => row.platform === 'ios')!, droid = f.sent.find(row => row.platform === 'android')!
   expect(ios.payload.aps).toEqual({ alert: { title: 'cc-haha 会话', body: '需要你做决定' }, sound: 'default', category: 'cchahaDecision' })
-  expect(channelOf(droid)).toBe('cc-haha')
+  expect(channelOf(droid)).toBe('orion')
 })
 
 test('delivery preferences persist with the registration, survive reload, and are cleared by an old-style re-registration', () => {
@@ -584,7 +584,7 @@ test('Android split channels route decisions, completions and errors; default ke
     f.state([{ id: 's', activityState: 'running' }]); await f.service.tick()
     f.state([completed()]); await f.service.tick()
     expect(f.sent.map(row => (row.payload.data as { eventType: string }).eventType)).toEqual(['decision', 'error', 'completed'])
-    expect(f.sent.map(channelOf)).toEqual(split ? ['orion-decisions', 'orion-errors', 'orion-completed'] : ['cc-haha', 'cc-haha', 'cc-haha'])
+    expect(f.sent.map(channelOf)).toEqual(split ? ['orion-decisions', 'orion-errors', 'orion-completed'] : ['orion', 'orion', 'orion'])
   }
   const failed = fixture()
   failed.service.register(android({ delivery: { channels: 'split' } }), {})

@@ -7,8 +7,8 @@ import {
   ANTIGRAVITY_CLIENT_INFO,
   ANTIGRAVITY_DEFAULT_MODEL,
   ANTIGRAVITY_PROVIDER_ID,
-  acpModeToCcHahaPermissionMode,
-  ccHahaPermissionModeToAcpMode,
+  acpModeToProductPermissionMode,
+  productPermissionModeToAcpMode,
   discoverAntigravity,
   getAntigravityDiscoveredCommands,
   getAntigravityStatus,
@@ -1099,18 +1099,18 @@ describe('Antigravity ACP server core & integration', () => {
   })
 
   test('mode mapping helpers and subagent prefix parser cover all valid and invalid cases', () => {
-    expect(ccHahaPermissionModeToAcpMode('default')).toBe('default')
-    expect(ccHahaPermissionModeToAcpMode('acceptEdits')).toBe('accept-edits')
-    expect(ccHahaPermissionModeToAcpMode('auto')).toBe('auto')
-    expect(ccHahaPermissionModeToAcpMode('plan')).toBe('plan')
-    expect(ccHahaPermissionModeToAcpMode('bypassPermissions')).toBeUndefined()
-    expect(ccHahaPermissionModeToAcpMode('dontAsk')).toBeUndefined()
+    expect(productPermissionModeToAcpMode('default')).toBe('default')
+    expect(productPermissionModeToAcpMode('acceptEdits')).toBe('accept-edits')
+    expect(productPermissionModeToAcpMode('auto')).toBe('auto')
+    expect(productPermissionModeToAcpMode('plan')).toBe('plan')
+    expect(productPermissionModeToAcpMode('bypassPermissions')).toBeUndefined()
+    expect(productPermissionModeToAcpMode('dontAsk')).toBeUndefined()
 
-    expect(acpModeToCcHahaPermissionMode('default')).toBe('default')
-    expect(acpModeToCcHahaPermissionMode('accept-edits')).toBe('acceptEdits')
-    expect(acpModeToCcHahaPermissionMode('auto')).toBe('auto')
-    expect(acpModeToCcHahaPermissionMode('plan')).toBe('plan')
-    expect(acpModeToCcHahaPermissionMode('unknown')).toBeUndefined()
+    expect(acpModeToProductPermissionMode('default')).toBe('default')
+    expect(acpModeToProductPermissionMode('accept-edits')).toBe('acceptEdits')
+    expect(acpModeToProductPermissionMode('auto')).toBe('auto')
+    expect(acpModeToProductPermissionMode('plan')).toBe('plan')
+    expect(acpModeToProductPermissionMode('unknown')).toBeUndefined()
 
     expect(parseSubagentToolCallPrefix('cbce3c87-0047-4ac1-83a6-683ca132ffcc:call_123')).toBe('cbce3c87-0047-4ac1-83a6-683ca132ffcc')
     expect(parseSubagentToolCallPrefix('call_123')).toBeUndefined()

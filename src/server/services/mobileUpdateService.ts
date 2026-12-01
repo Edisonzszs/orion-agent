@@ -2,12 +2,15 @@ import { createHash, randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { PRODUCT } from '../../constants/orionProduct.js'
 import { SettingsService } from './settingsService.js'
 import { getNetworkProxyFetchOptions, normalizeNetworkSettings } from './networkSettings.js'
 
+const RELEASES_BASE_URL = `https://github.com/${PRODUCT.github.owner}/${PRODUCT.github.repo}/releases`
+
 export const ANDROID_RELEASE_MANIFEST_URL =
-  'https://github.com/NanmiCoder/cc-haha/releases/latest/download/mobile-release-android.json'
-export const GITHUB_RELEASES_BASE_URL = 'https://github.com/NanmiCoder/cc-haha/releases'
+  `${RELEASES_BASE_URL}/latest/download/mobile-release-android.json`
+export const GITHUB_RELEASES_BASE_URL = RELEASES_BASE_URL
 export const MOBILE_UPDATE_HEADER = 'X-CC-Haha-Mobile-Update'
 
 const MAX_MANIFEST_BYTES = 64 * 1024

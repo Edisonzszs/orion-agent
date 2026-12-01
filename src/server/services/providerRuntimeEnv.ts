@@ -654,7 +654,7 @@ function readActiveProviderSnapshot(
   options?: { serverPort?: number },
 ): { providerId: string; schemaVersion: number; env: Record<string, string> } | null {
   try {
-    const raw = fs.readFileSync(path.join(configDir, 'cc-haha', 'providers.json'), 'utf-8')
+    const raw = fs.readFileSync(path.join(configDir, PRODUCT_DATA_DIR_NAME, 'providers.json'), 'utf-8')
     const value = JSON.parse(raw)
     const index = normalizeProvidersIndex(value)
     if (!index?.activeId) return null

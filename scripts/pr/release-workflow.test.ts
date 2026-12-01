@@ -742,14 +742,14 @@ describe('release desktop workflow', () => {
           env: {
             PATH: `${fakeBin}:${process.env.PATH}`,
             HOME: directory,
-            GITHUB_REPOSITORY: 'NanmiCoder/cc-haha',
+            GITHUB_REPOSITORY: 'Edisonzszs/orion-agent',
             FAKE_GH_MODE: scenario.mode,
             FAKE_GH_LOG: log,
           },
         })
         const output = `${result.stdout.toString()}${result.stderr.toString()}`
         expect(result.exitCode, `${scenario.mode}: ${output}`).toBe(scenario.code)
-        expect(readFileSync(log, 'utf8')).toBe("api repos/NanmiCoder/cc-haha/releases/tags/v0.7.7 --jq .draft\n")
+        expect(readFileSync(log, 'utf8')).toBe("api repos/Edisonzszs/orion-agent/releases/tags/v0.7.7 --jq .draft\n")
         if (scenario.mode === 'published') {
           expect(output).toContain('::error::Refusing to overwrite published release v0.7.7')
         }

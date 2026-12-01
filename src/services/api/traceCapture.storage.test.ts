@@ -95,11 +95,11 @@ test.each(['anthropic', 'proxy'] as const)('retains request evidence after a lar
 })
 
 test('preserves legacy settings and the default JSONL and SQLite locations', async () => {
-  const settingsFile = join(config, 'cc-haha', 'settings.json')
-  await fs.mkdir(join(config, 'cc-haha'), { recursive: true })
+  const settingsFile = join(config, 'orion', 'settings.json')
+  await fs.mkdir(join(config, 'orion'), { recursive: true })
   const legacy = { futureField: 'keep', traceCapture: { enabled: false, unknownField: 7 } }
   await fs.writeFile(settingsFile, JSON.stringify(legacy))
-  const storageDir = join(config, 'cc-haha', 'traces')
+  const storageDir = join(config, 'orion', 'traces')
   expect(getTraceStorageDir()).toBe(storageDir)
   expect(await readTraceCaptureSettings()).toEqual({ enabled: false, storageDir })
   expect(await record('disabled')).toBeNull()
@@ -109,7 +109,7 @@ test('preserves legacy settings and the default JSONL and SQLite locations', asy
   })
   await record('default')
   expect(await fs.readFile(join(storageDir, 'shared-session.jsonl'), 'utf8')).toContain('default')
-  expect((await fs.stat(join(config, 'cc-haha', 'db', 'trace-index-v1.sqlite'))).isFile()).toBe(true)
+  expect((await fs.stat(join(config, 'orion', 'db', 'trace-index-v1.sqlite'))).isFile()).toBe(true)
 })
 
 test('stores and reads custom traces and their index without moving managed settings', async () => {
@@ -123,13 +123,13 @@ test('stores and reads custom traces and their index without moving managed sett
   expect(await traceCaptureService.getSessionTraceFile('shared-session')).toEqual({ path: file })
   expect((await traceCaptureService.getSessionTraceOverview('shared-session')).calls.map(call => call.id)).toEqual(['custom'])
   expect((await traceCaptureService.getSessionTraceCall('shared-session', 'custom'))?.model).toBe('custom')
-  expect((await fs.stat(join(storageDir, 'cc-haha', 'db', 'trace-storage-index-v1.sqlite'))).isFile()).toBe(true)
-  await expect(fs.stat(join(config, 'cc-haha', 'traces'))).rejects.toMatchObject({ code: 'ENOENT' })
-  await expect(fs.stat(join(config, 'cc-haha', 'db'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect((await fs.stat(join(storageDir, 'orion', 'db', 'trace-storage-index-v1.sqlite'))).isFile()).toBe(true)
+  await expect(fs.stat(join(config, 'orion', 'traces'))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(fs.stat(join(config, 'orion', 'db'))).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await updateTraceCaptureSettings({ enabled: false })).toEqual({ enabled: false, storageDir })
   expect(await record('disabled')).toBeNull()
-  expect(JSON.parse(await fs.readFile(join(config, 'cc-haha', 'settings.json'), 'utf8'))).toEqual({ traceCapture: { enabled: false } })
-  await expect(fs.stat(join(storageDir, 'cc-haha', 'settings.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(JSON.parse(await fs.readFile(join(config, 'orion', 'settings.json'), 'utf8'))).toEqual({ traceCapture: { enabled: false } })
+  await expect(fs.stat(join(storageDir, 'orion', 'settings.json'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
 test('isolates indexes, reads, lists and deletion across storage roots with the same session id', async () => {
@@ -215,7 +215,7 @@ test('keeps list results and settings on the captured root across an asynchronou
   const readFile = fs.readFile.bind(fs)
   const spy = spyOn(fs, 'readFile').mockImplementation(async (...args) => {
     const result = await readFile(...args)
-    if (args[0] === join(config, 'cc-haha', 'settings.json')) process.env.ORION_TRACE_DIR = second
+    if (args[0] === join(config, 'orion', 'settings.json')) process.env.ORION_TRACE_DIR = second
     return result
   })
   await updateTraceCaptureSettings({ enabled: true })
@@ -302,5 +302,5 @@ test('leaves an occupied path and old trace data untouched after a failed write 
 
 test('treats an empty directory override as unset', () => {
   process.env.ORION_TRACE_DIR = '  '
-  expect(getTraceStorageDir()).toBe(join(config, 'cc-haha', 'traces'))
+  expect(getTraceStorageDir()).toBe(join(config, 'orion', 'traces'))
 })

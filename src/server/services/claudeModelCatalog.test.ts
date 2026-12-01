@@ -208,7 +208,7 @@ describe('desktop Claude model catalog', () => {
 
   test('unreadable desktop credentials do not fall through to CLI credentials', async () => {
     await saveAccount()
-    await writeFile(join(directory, 'cc-haha', 'oauth.json'), 'invalid JSON')
+    await writeFile(join(directory, 'orion', 'oauth.json'), 'invalid JSON')
     const fetchOverride = mockFetch(() => { throw new Error('unexpected call') })
     expect(await getDesktopClaudeModelCatalog({ fetchOverride })).toEqual(CLAUDE_MODEL_CATALOG)
     await expect(refresh(fetchOverride)).rejects.toThrow('Claude OAuth token is unavailable')

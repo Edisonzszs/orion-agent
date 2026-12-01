@@ -188,13 +188,13 @@ describe('managedEnv', () => {
   })
 
   test.each(['active', 'previous'])('loads the subagent override only from its matching settings owner %s', async (owner) => {
-    await writeJson(path.join(tmpDir, 'cc-haha', 'providers.json'), {
+    await writeJson(path.join(tmpDir, 'orion', 'providers.json'), {
       schemaVersion: 10, activeId: 'active', providers: [{
         id: 'active', presetId: 'custom', name: 'Fixture', apiKey: 'fake-key', baseUrl: 'https://fixture.invalid',
         models: { main: 'fixture-main', haiku: 'fixture-small', sonnet: 'fixture-medium', opus: 'fixture-large' },
       }],
     })
-    await writeJson(path.join(tmpDir, 'cc-haha', 'settings.json'), {
+    await writeJson(path.join(tmpDir, 'orion', 'settings.json'), {
       providerEnvOwner: owner, env: { CLAUDE_CODE_SUBAGENT_MODEL: 'selected-subagent' },
     })
     const expected = owner === 'active' ? 'selected-subagent' : undefined
@@ -208,7 +208,7 @@ describe('managedEnv', () => {
     await writeJson(path.join(tmpDir, 'settings.json'), {
       env: { CLAUDE_CODE_SUBAGENT_MODEL: 'official-user-subagent' },
     })
-    await writeJson(path.join(tmpDir, 'cc-haha', 'providers.json'), {
+    await writeJson(path.join(tmpDir, 'orion', 'providers.json'), {
       schemaVersion: 10,
       activeId: 'openai-official',
       providers: [],
@@ -222,12 +222,12 @@ describe('managedEnv', () => {
         },
       },
     })
-    await writeJson(path.join(tmpDir, 'cc-haha', 'settings.json'), {
+    await writeJson(path.join(tmpDir, 'orion', 'settings.json'), {
       providerEnvOwner: 'openai-official',
       model: 'gpt-6.2-astra',
       env: {
         ORION_OPENAI_OAUTH_PROVIDER: '1',
-        OPENAI_CODEX_OAUTH_FILE: path.join(tmpDir, 'cc-haha', 'openai-oauth.json'),
+        OPENAI_CODEX_OAUTH_FILE: path.join(tmpDir, 'orion', 'openai-oauth.json'),
         ANTHROPIC_MODEL: 'gpt-6.2-astra',
         ANTHROPIC_DEFAULT_OPUS_MODEL: 'gpt-6.2-sol',
       },
@@ -250,7 +250,7 @@ describe('managedEnv', () => {
   })
 
   test('does not start standalone proxy or leak custom OpenAI provider env into Claude Official desktop sessions (#2054)', async () => {
-    await writeJson(path.join(tmpDir, 'cc-haha', 'providers.json'), {
+    await writeJson(path.join(tmpDir, 'orion', 'providers.json'), {
       schemaVersion: 10,
       activeId: 'custom-openai',
       providers: [
@@ -286,12 +286,12 @@ describe('managedEnv', () => {
     { activeId: 'grok-official', flag: 'ORION_GROK_OAUTH_PROVIDER' },
     { activeId: 'deepseek-account', flag: 'ORION_DEEPSEEK_OAUTH_PROVIDER' },
   ] as const)('does not leak active $activeId env into Claude Official desktop sessions (#2054)', async ({ activeId, flag }) => {
-    await writeJson(path.join(tmpDir, 'cc-haha', 'providers.json'), {
+    await writeJson(path.join(tmpDir, 'orion', 'providers.json'), {
       schemaVersion: 10,
       activeId,
       providers: [],
     })
-    await writeJson(path.join(tmpDir, 'cc-haha', 'settings.json'), {
+    await writeJson(path.join(tmpDir, 'orion', 'settings.json'), {
       providerEnvOwner: activeId,
       env: {
         [flag]: '1',

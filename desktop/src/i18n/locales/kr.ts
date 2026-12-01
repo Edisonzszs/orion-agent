@@ -696,6 +696,7 @@ export const kr: Record<TranslationKey, string> = {
   "mobileApp.intro": "먼저 휴대폰에 cc-haha를 설치하거나 여세요. 브라우저를 사용해도 됩니다. 그런 다음 아래에서 컴퓨터 연결을 준비하세요.",
   "mobileApp.android": "Android 앱",
   "mobileApp.androidAvailable": "서명된 APK는 데스크톱 릴리스마다 GitHub Releases에 함께 게시됩니다. 내려받아 휴대폰에 설치하세요.",
+  "mobileApp.androidPending": "이 빌드에서는 Android 앱을 제공하지 않습니다. 아래의 휴대폰 브라우저 연결을 사용하세요.",
   "mobileApp.ios": "iPhone / iPad 앱",
   "mobileApp.iosPending": "TestFlight 테스트 초대가 아직 열리지 않았습니다. 사용 가능해지면 여기에 설치 경로가 표시됩니다.",
   "mobileApp.iosAvailable": "App Store에서 TestFlight를 설치한 다음 공개 링크로 테스트에 참여하세요.",

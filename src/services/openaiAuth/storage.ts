@@ -36,7 +36,7 @@ function getProductDataDir(): string {
 export function getOpenAIOAuthAuthority(): string {
   const filePath = getDesktopTokenFilePath()
   // A lock anchor does not move keychain/plaintext credentials into this file.
-  return oauthFileAuthority(filePath ?? path.join(getCcHahaDir(), 'openai-oauth-secure-store'))
+  return oauthFileAuthority(filePath ?? path.join(getProductDataDir(), 'openai-oauth-secure-store'))
 }
 
 function getFileBackedStorageMarkerPath(): string {

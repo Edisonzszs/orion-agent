@@ -278,8 +278,8 @@ describe('whole-team planning tools', () => {
     })
 
     test('explicit model suggestions on another configured provider remain available for review', async () => {
-      await mkdir(join(directory, 'cc-haha'), { recursive: true })
-      await writeFile(join(directory, 'cc-haha', 'providers.json'), JSON.stringify({ providers: [{ id: 'other-provider' }] }))
+      await mkdir(join(directory, 'orion'), { recursive: true })
+      await writeFile(join(directory, 'orion', 'providers.json'), JSON.stringify({ providers: [{ id: 'other-provider' }] }))
       const member = resolveProposedTeamPlan(proposal('opus', 'other-provider'), context).members[0]!
       expect(member.runtime).toEqual({ providerId: 'other-provider', modelId: 'opus', effortLevel: 'high' })
       expect(resolveProposedTeamPlan(proposal('deepseek-v4-pro'), context).members[0]?.runtime)

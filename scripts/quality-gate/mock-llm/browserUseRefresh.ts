@@ -49,9 +49,9 @@ export async function runBrowserUseRefreshScenario(
   })
 
   const workDir = join(sandbox.home, 'project')
-  const configPath = join(sandbox.configDir, 'cc-haha', 'browser-use-config.json')
+  const configPath = join(sandbox.configDir, 'orion', 'browser-use-config.json')
   mkdirSync(workDir, { recursive: true })
-  mkdirSync(join(sandbox.configDir, 'cc-haha'), { recursive: true })
+  mkdirSync(join(sandbox.configDir, 'orion'), { recursive: true })
 
   const setEnabled = (enabled: boolean) => {
     writeFileSync(

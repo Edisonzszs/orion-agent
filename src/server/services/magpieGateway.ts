@@ -25,7 +25,7 @@ import {
 import { getNetworkProxyFetchOptions, loadNetworkSettings } from './networkSettings.js'
 
 export const MAGPIE_PRESET_ID = 'magpie'
-export const MAGPIE_CLIENT_KEY = 'magpie-cc-haha'
+export const MAGPIE_CLIENT_KEY = 'magpie-orion-agent'
 export const MAGPIE_DEFAULT_PORT = 3425
 
 const PROBE_TIMEOUT_MS = 1_200
@@ -236,7 +236,7 @@ export async function fetchMagpieModels(
       headers: {
         Accept: 'application/json',
         Authorization: `Bearer ${MAGPIE_CLIENT_KEY}`,
-        'User-Agent': 'cc-haha',
+        'User-Agent': 'orion-agent',
       },
       signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
     })

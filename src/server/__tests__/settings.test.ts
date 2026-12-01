@@ -1837,7 +1837,7 @@ describe('Models API', () => {
     expect(userRaw.effort).toBe('xhigh')
     expect(userRaw).not.toHaveProperty('effortLevel')
 
-    const managedRaw = JSON.parse(await fs.readFile(path.join(tmpDir, 'cc-haha', 'settings.json'), 'utf-8'))
+    const managedRaw = JSON.parse(await fs.readFile(path.join(tmpDir, 'orion', 'settings.json'), 'utf-8'))
     expect(managedRaw.defaultEffort).toBe('xhigh')
   })
 
@@ -1884,12 +1884,12 @@ describe('Models API', () => {
     const putLang = makeRequest('PUT', '/api/settings/user', { language: 'chinese' })
     expect((await handleSettingsApi(putLang.req, putLang.url, putLang.segments)).status).toBe(200)
 
-    // When both values already live on disk, ccHahaFallbackKeys must not be emitted.
+    // When both values already live on disk, productFallbackKeys must not be emitted.
     const getUserBeforeOverwrite = makeRequest('GET', '/api/settings/user')
     const beforeOverwriteBody = await (
       await handleSettingsApi(getUserBeforeOverwrite.req, getUserBeforeOverwrite.url, getUserBeforeOverwrite.segments)
     ).json()
-    expect(beforeOverwriteBody.ccHahaFallbackKeys).toBeUndefined()
+    expect(beforeOverwriteBody.productFallbackKeys).toBeUndefined()
 
     // Simulate external CC Switch overwriting ~/.claude/settings.json on reboot (#1916).
     const ccSwitchSnapshot = {
@@ -1926,7 +1926,7 @@ describe('Models API', () => {
     const userBody = await userRes.json()
     expect(userBody.language).toBe('chinese')
     expect(userBody.effort).toBe('xhigh')
-    expect(userBody.ccHahaFallbackKeys).toEqual(['language', 'effort'])
+    expect(userBody.productFallbackKeys).toEqual(['language', 'effort'])
 
     // Read-time fallback must not rewrite user-owned ~/.claude/settings.json.
     expect(await fs.readFile(path.join(tmpDir, 'settings.json'), 'utf-8')).toBe(overwrittenJson)
@@ -1936,7 +1936,7 @@ describe('Models API', () => {
     expect(runtime.effort).toBe('xhigh')
 
     // Explicit reset to Default (English, '') must delete language from BOTH settings.json and cc-haha/settings.json,
-    // and never persist ccHahaFallbackKeys if round-tripped.
+    // and never persist productFallbackKeys if round-tripped.
     await fs.writeFile(
       path.join(tmpDir, 'settings.json'),
       JSON.stringify({ ...ccSwitchSnapshot, language: 'chinese' }, null, 2),
@@ -1944,13 +1944,13 @@ describe('Models API', () => {
     )
     const resetLang = makeRequest('PUT', '/api/settings/user', {
       language: '',
-      ccHahaFallbackKeys: ['language', 'effort'],
+      productFallbackKeys: ['language', 'effort'],
     })
     expect((await handleSettingsApi(resetLang.req, resetLang.url, resetLang.segments)).status).toBe(200)
 
     const userDiskAfterLangReset = JSON.parse(await fs.readFile(path.join(tmpDir, 'settings.json'), 'utf-8'))
     expect(userDiskAfterLangReset.language).toBe('')
-    expect(userDiskAfterLangReset).not.toHaveProperty('ccHahaFallbackKeys')
+    expect(userDiskAfterLangReset).not.toHaveProperty('productFallbackKeys')
 
     await fs.writeFile(path.join(tmpDir, 'settings.json'), overwrittenJson, 'utf-8')
     resetSettingsCache()
@@ -1960,7 +1960,7 @@ describe('Models API', () => {
       await handleSettingsApi(getUserAfterReset.req, getUserAfterReset.url, getUserAfterReset.segments)
     ).json()
     expect(resetBody.language).toBeUndefined()
-    expect(resetBody.ccHahaFallbackKeys).toEqual(['effort'])
+    expect(resetBody.productFallbackKeys).toEqual(['effort'])
 
     // Direct SettingsService updates via effortLevel or null/undefined delete keys instead of writing literal null.
     const settingsSvc = new SettingsService()
@@ -1974,7 +1974,7 @@ describe('Models API', () => {
     expect(userAfterNullClear).not.toHaveProperty('language')
 
     const managedAfterClear = JSON.parse(
-      await fs.readFile(path.join(tmpDir, 'cc-haha', 'settings.json'), 'utf-8'),
+      await fs.readFile(path.join(tmpDir, 'orion', 'settings.json'), 'utf-8'),
     )
     expect(managedAfterClear.defaultEffort).toBeUndefined()
     expect(managedAfterClear.language).toBeUndefined()

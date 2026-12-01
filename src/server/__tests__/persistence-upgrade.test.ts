@@ -36,7 +36,7 @@ describe('persistent storage upgrade migrations', () => {
   })
 
   test('upgrades v9 subagent env ownership with a backup and preserves unknown settings', async () => {
-    const dir = path.join(tempDir, 'cc-haha')
+    const dir = path.join(tempDir, 'orion')
     await fs.mkdir(dir, { recursive: true })
     const provider = { id: 'legacy', presetId: 'custom', name: 'Legacy', apiKey: 'fake', baseUrl: 'https://fixture.invalid',
       models: { main: 'main', haiku: 'small', sonnet: 'medium', opus: 'large' } }
@@ -55,7 +55,7 @@ describe('persistent storage upgrade migrations', () => {
   })
 
   test.each([9, 10])('upgrades the pre-usage-script v%i index with a backup while preserving optional scripts and unknown fields', async (schemaVersion) => {
-    const dir = path.join(tempDir, 'cc-haha')
+    const dir = path.join(tempDir, 'orion')
     const file = path.join(dir, 'providers.json')
     await fs.mkdir(dir, { recursive: true })
     const provider = {
@@ -138,7 +138,7 @@ describe('persistent storage upgrade migrations', () => {
   })
 
   test('reads an index saved before ChatGPT window overrides existed and keeps unknown fields beside the new one', async () => {
-    const dir = path.join(tempDir, 'cc-haha')
+    const dir = path.join(tempDir, 'orion')
     const file = path.join(dir, 'providers.json')
     await fs.mkdir(dir, { recursive: true })
     const mapping = { main: 'gpt-6-astra', haiku: 'gpt-6-luna', sonnet: 'gpt-6-astra', opus: 'gpt-6-astra' }
@@ -924,7 +924,7 @@ describe('persistent storage upgrade migrations', () => {
   })
 
   test('keeps an imported usage script, and providers saved without one, unchanged through startup and edits', async () => {
-    const dir = path.join(tempDir, 'cc-haha')
+    const dir = path.join(tempDir, 'orion')
     const file = path.join(dir, 'providers.json')
     await fs.mkdir(dir, { recursive: true })
     const models = { main: 'chat-model', haiku: 'chat-model', sonnet: 'chat-model', opus: 'chat-model' }
@@ -982,9 +982,9 @@ describe('persistent storage upgrade migrations', () => {
   })
 
   test('keeps old cc-haha/settings.json fixtures unchanged until General preferences are saved and preserves unknown fields', async () => {
-    const ccHahaDir = path.join(tempDir, 'cc-haha')
-    const managedPath = path.join(ccHahaDir, 'settings.json')
-    await fs.mkdir(ccHahaDir, { recursive: true })
+    const productDataDir = path.join(tempDir, 'orion')
+    const managedPath = path.join(productDataDir, 'settings.json')
+    await fs.mkdir(productDataDir, { recursive: true })
     const oldFixture = {
       providerEnvOwner: 'legacy-provider',
       env: {
@@ -1018,9 +1018,9 @@ describe('persistent storage upgrade migrations', () => {
   })
 
   test('migrates legacy effort and strips malformed General fields in cc-haha/settings.json with a backup', async () => {
-    const ccHahaDir = path.join(tempDir, 'cc-haha')
-    const managedPath = path.join(ccHahaDir, 'settings.json')
-    await fs.mkdir(ccHahaDir, { recursive: true })
+    const productDataDir = path.join(tempDir, 'orion')
+    const managedPath = path.join(productDataDir, 'settings.json')
+    await fs.mkdir(productDataDir, { recursive: true })
     const legacyManaged = {
       effort: 'xhigh',
       language: '   ',
@@ -1036,11 +1036,11 @@ describe('persistent storage upgrade migrations', () => {
       futureManagedField: { keep: true },
     })
 
-    const backups = (await listFiles(ccHahaDir)).filter((name) =>
+    const backups = (await listFiles(productDataDir)).filter((name) =>
       name.startsWith('settings.json.bak-before-migration-'),
     )
     expect(backups).toHaveLength(1)
-    expect(JSON.parse(await fs.readFile(path.join(ccHahaDir, backups[0]!), 'utf-8'))).toEqual(legacyManaged)
+    expect(JSON.parse(await fs.readFile(path.join(productDataDir, backups[0]!), 'utf-8'))).toEqual(legacyManaged)
 
     resetPersistentStorageMigrationsForTests()
     expect((await ensurePersistentStorageUpgraded()).migratedEntries).toEqual([])

@@ -211,7 +211,7 @@ export type UserSettings = {
   /** Max output tokens escalation mode; absent means 'auto' (follow GrowthBook). */
   maxOutputTokensEscalationMode?: 'auto' | 'enabled' | 'disabled'
   /** Non-persisted read hint naming General settings hydrated from cc-haha/settings.json fallback. */
-  ccHahaFallbackKeys?: Array<'effort' | 'language'>
+  productFallbackKeys?: Array<'effort' | 'language'>
   [key: string]: unknown
 }
 

@@ -139,7 +139,7 @@ export function createMockOnlyRunners(
   return {
     async 'mock-provider-subagent-model'(ctx) {
       const endpoint = `${ctx.baseUrl}/api/providers`
-      const settingsPath = join(ctx.configDir, 'cc-haha', 'settings.json')
+      const settingsPath = join(ctx.configDir, 'orion', 'settings.json')
       const originalSettings = existsSync(settingsPath) ? readFileSync(settingsPath, 'utf8') : undefined
       const providers = await (await fetch(endpoint)).json() as { activeId: string | null }
       const request = async (method: string, route: string, body?: unknown) => {

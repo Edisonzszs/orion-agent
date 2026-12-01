@@ -850,14 +850,14 @@ describe('desktop UI preferences API', () => {
     const response = await handleDesktopUiApi(request.req, request.url, request.segments)
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({
-      profile: { displayName: 'cc-haha', subtitle: 'github.com/NanmiCoder/cc-haha', avatarDataUrl: null },
+      profile: { displayName: 'orion', subtitle: 'github.com/NanmiCoder/cc-haha', avatarDataUrl: null },
     })
   })
 
   test('keeps the profile readable when its managed avatar is missing or exceeds the upload limit', async () => {
     const service = new DesktopUiPreferencesService()
     await service.updateProfileAvatar(new Uint8Array([255, 216, 255]), 'image/jpeg')
-    const avatarPath = path.join(tmpDir, 'cc-haha', 'profile', 'avatar.jpg')
+    const avatarPath = path.join(tmpDir, 'orion', 'profile', 'avatar.jpg')
     await fs.unlink(avatarPath)
     const read = async () => {
       const request = makeRequest('GET', '/api/desktop-ui/preferences/profile')

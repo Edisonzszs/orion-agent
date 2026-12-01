@@ -44,14 +44,14 @@ describe('browserUse/config', () => {
       HOME: join(tempRoot, 'home'),
     })
     expect(withExplicit).toBe(
-      join(tempRoot, 'custom-claude', 'cc-haha', 'browser-use-config.json'),
+      join(tempRoot, 'custom-claude', 'orion', 'browser-use-config.json'),
     )
 
     const withHome = getBrowserUseConfigPath({
       HOME: join(tempRoot, 'home'),
     })
     expect(withHome).toBe(
-      join(tempRoot, 'home', '.claude', 'cc-haha', 'browser-use-config.json'),
+      join(tempRoot, 'home', '.claude', 'orion', 'browser-use-config.json'),
     )
 
     const managedDir = getManagedChromeProfileDir({

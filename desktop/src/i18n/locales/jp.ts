@@ -694,6 +694,7 @@ export const jp: Record<TranslationKey, string> = {
   "mobileApp.intro": "まずスマートフォンに cc-haha をインストールするか開いてください。ブラウザーも利用できます。その後、下でパソコン側の接続を準備します。",
   "mobileApp.android": "Android アプリ",
   "mobileApp.androidAvailable": "署名済みの APK はデスクトップ版のリリースごとに GitHub Releases で公開されます。ダウンロードしてスマートフォンにインストールしてください。",
+  "mobileApp.androidPending": "このビルドでは Android アプリは提供されません。下のスマートフォンブラウザー接続を使ってください。",
   "mobileApp.ios": "iPhone / iPad アプリ",
   "mobileApp.iosPending": "TestFlight のテスト招待はまだ公開されていません。利用可能になり次第、ここにインストールの入口を表示します。",
   "mobileApp.iosAvailable": "App Store で TestFlight をインストールしてから、公開リンクでテストに参加してください。",

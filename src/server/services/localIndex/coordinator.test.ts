@@ -1556,7 +1556,7 @@ describe('local index coordinator', () => {
   it('narrates the activity backfill only during the startup sweep', async () => {
     const root = await createTempDir('coordinator-activity-narration')
     const configDir = join(root, 'config')
-    const databasePath = join(configDir, 'cc-haha', 'db', 'index-v1.sqlite')
+    const databasePath = join(configDir, 'orion', 'db', 'index-v1.sqlite')
     await createRealTranscript(configDir, '-repo', 'activity-narration', 'Initial')
     rememberEnvironment()
     process.env.CLAUDE_CONFIG_DIR = configDir
@@ -2970,7 +2970,7 @@ describe('source-scoped index failures', () => {
 
   it('reconciles watched subagent transcripts via targeted activity updates without full sweeps', async () => {
     const configDir = await createTempDir('coordinator-subagent-targeted')
-    const databasePath = join(configDir, 'cc-haha', 'db', 'index-v1.sqlite')
+    const databasePath = join(configDir, 'orion', 'db', 'index-v1.sqlite')
     const sessionId = '11111111-1111-4111-8111-111111111111'
     await createRealTranscript(configDir, '-repo', sessionId, 'Parent session')
     const subagentsDir = join(configDir, 'projects', '-repo', sessionId, 'subagents')
@@ -3052,7 +3052,7 @@ describe('source-scoped index failures', () => {
 
   it('degrades activity readiness on subagent retry or error without degrading session list, and recovers on bounded retry', async () => {
     const configDir = await createTempDir('coordinator-subagent-retry')
-    const databasePath = join(configDir, 'cc-haha', 'db', 'index-v1.sqlite')
+    const databasePath = join(configDir, 'orion', 'db', 'index-v1.sqlite')
     const sessionId = '22222222-2222-4222-8222-222222222222'
     await createRealTranscript(configDir, '-repo', sessionId, 'Parent session')
     const subagentsDir = join(configDir, 'projects', '-repo', sessionId, 'subagents')

@@ -53,7 +53,7 @@ test('FCM exchanges explicit service-account JWT and posts v1 notification/data 
     return fetch(`http://127.0.0.1:${server.port}/${url.includes('oauth2') ? 'token' : 'send'}`, init)
   } })
   try {
-    const delivery = { platform: 'android' as const, kind: 'notification' as const, token: 'fixture-device-token'.repeat(3), payload: { notification: { title: 'fixture', body: 'ready' }, data: { hostId: 'a', sessionId: 's' }, android: { priority: 'high', notification: { channel_id: 'cc-haha' } } } }
+    const delivery = { platform: 'android' as const, kind: 'notification' as const, token: 'fixture-device-token'.repeat(3), payload: { notification: { title: 'fixture', body: 'ready' }, data: { hostId: 'a', sessionId: 's' }, android: { priority: 'high', notification: { channel_id: 'orion' } } } }
     expect(await transport.send(delivery)).toBe('sent')
     expect(calls.map(call => call.url)).toEqual(['https://oauth2.googleapis.com/token', 'https://fcm.googleapis.com/v1/projects/fixture-project/messages:send'])
     expect(calls.every(call => call.init.redirect === 'error')).toBe(true)

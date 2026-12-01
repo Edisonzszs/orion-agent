@@ -2287,7 +2287,7 @@ describe('settingsStore responseLanguage persistence', () => {
           outputStyle: 'engineer-professional',
           effort: 'xhigh',
           language: 'chinese',
-          ccHahaFallbackKeys: ['language', 'effort'],
+          productFallbackKeys: ['language', 'effort'],
           leanModeEnabled: false,
           autoUpdateEnabled: true,
           agentTeamsEnabled: true,

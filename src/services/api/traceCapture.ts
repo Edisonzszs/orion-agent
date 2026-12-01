@@ -370,7 +370,7 @@ function currentTraceScopeContext(): TraceScopeContext {
   if (configuredDir && (!isAbsolute(configuredDir) || configuredDir.includes('\0'))) {
     throw traceResourceError('TRACE_INVALID_STORAGE_DIR', 'ORION_TRACE_DIR must be an absolute directory path')
   }
-  const storageDir = configuredDir ? resolve(configuredDir) : join(scope, 'cc-haha', 'traces')
+  const storageDir = configuredDir ? resolve(configuredDir) : join(scope, PRODUCT_DATA_DIR_NAME, 'traces')
   // Keep the managed settings scope separate from the trace storage scope.
   // A custom directory gets its own disposable index under the existing
   // managed-path boundary, rather than sharing an index with another root.
@@ -381,7 +381,7 @@ function currentTraceScopeContext(): TraceScopeContext {
     target: {
       // The storage root may equal the config root, whose legacy index describes
       // a different JSONL directory. Never share that index with custom storage.
-      path: join(indexScope, 'cc-haha', 'db', configuredDir ? 'trace-storage-index-v1.sqlite' : 'trace-index-v1.sqlite'),
+      path: join(indexScope, PRODUCT_DATA_DIR_NAME, 'db', configuredDir ? 'trace-storage-index-v1.sqlite' : 'trace-index-v1.sqlite'),
       scope: indexScope,
       customStorage: Boolean(configuredDir),
     },

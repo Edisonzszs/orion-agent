@@ -38,16 +38,16 @@ export const VALID_PERMISSION_MODES = [
 
 export type PermissionMode = (typeof VALID_PERMISSION_MODES)[number]
 
-const ORION_FALLBACK_KEYS = Symbol('ccHahaFallbackKeys')
+const ORION_FALLBACK_KEYS = Symbol('productFallbackKeys')
 
-export type CcHahaFallbackKey = 'effort' | 'language'
+export type ProductFallbackKey = 'effort' | 'language'
 
-export function getCcHahaFallbackKeys(
+export function getProductFallbackKeys(
   settings: Record<string, unknown> | null | undefined,
-): CcHahaFallbackKey[] {
+): ProductFallbackKey[] {
   if (!settings) return []
   const raw = (settings as Record<symbol, unknown>)[ORION_FALLBACK_KEYS]
-  return Array.isArray(raw) ? raw.filter((key): key is CcHahaFallbackKey => key === 'effort' || key === 'language') : []
+  return Array.isArray(raw) ? raw.filter((key): key is ProductFallbackKey => key === 'effort' || key === 'language') : []
 }
 
 export function isValidPermissionMode(mode: unknown): mode is PermissionMode {
@@ -140,7 +140,7 @@ export class SettingsService {
       return user
     }
 
-    const fallbackKeys: CcHahaFallbackKey[] = []
+    const fallbackKeys: ProductFallbackKey[] = []
     if (fallbackLanguage !== undefined) fallbackKeys.push('language')
     if (fallbackEffort !== undefined) fallbackKeys.push('effort')
 
@@ -310,7 +310,7 @@ export class SettingsService {
     await this.withWriteLock(filePath, async () => {
       const current = await this.readJsonFile(filePath)
       const merged = Object.assign({}, current, settings)
-      delete merged.ccHahaFallbackKeys
+      delete merged.productFallbackKeys
 
       if (
         Object.hasOwn(settings, 'language') &&
@@ -409,7 +409,7 @@ export class SettingsService {
       (nextDefaultEffort === undefined || nextDefaultEffort === null) &&
       (nextLanguage === undefined || nextLanguage === null)
     if (onlyClearing) {
-      const managedPath = path.join(this.getConfigDir(), 'cc-haha', 'settings.json')
+      const managedPath = path.join(this.getConfigDir(), PRODUCT_DATA_DIR_NAME, 'settings.json')
       const exists = await fs.access(managedPath).then(() => true, () => false)
       if (!exists) {
         return

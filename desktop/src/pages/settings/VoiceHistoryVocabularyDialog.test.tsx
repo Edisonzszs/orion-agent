@@ -38,7 +38,7 @@ const RESULT: VoiceHistorySuggestions = {
     {
       category: 'project',
       terms: [
-        { term: 'cc-haha', sessions: 34, doubtful: false, inVocabulary: false },
+        { term: 'orion', sessions: 34, doubtful: false, inVocabulary: false },
         { term: 'Harness', sessions: 12, doubtful: false, inVocabulary: true },
       ],
     },
@@ -142,7 +142,7 @@ describe('VoiceHistoryVocabularyDialog', () => {
     // Fixed category order, whatever order the model answered in.
     expect(within(results).getAllByRole('heading', { level: 3 }).map(heading => heading.textContent))
       .toEqual(['Projects and products', 'Code, commands and tools', 'Other'])
-    expect(checkbox('cc-haha')).toBeChecked()
+    expect(checkbox('orion')).toBeChecked()
     expect(checkbox('worktree')).toBeChecked()
     expect(checkbox('e.g')).not.toBeChecked()
     expect(checkbox('Harness')).toBeDisabled()
@@ -154,7 +154,7 @@ describe('VoiceHistoryVocabularyDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add 1' }))
 
     await waitFor(() => expect(api.addVocabulary).toHaveBeenCalledWith(
-      [{ term: 'cc-haha' }],
+      [{ term: 'orion' }],
       { source: 'history', dismiss: ['worktree', 'e.g'] },
     ))
     await waitFor(() => expect(onClose).toHaveBeenCalled())

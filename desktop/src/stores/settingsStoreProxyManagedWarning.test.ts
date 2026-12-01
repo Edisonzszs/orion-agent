@@ -83,7 +83,7 @@ describe('proxy-managed user settings warning', () => {
       statusLine: { command: '~/.claude/ccline/ccline', padding: 0, type: 'command' },
       effort: 'xhigh',
       language: 'chinese',
-      ccHahaFallbackKeys: ['language', 'effort'],
+      productFallbackKeys: ['language', 'effort'],
       leanModeEnabled: false,
       autoUpdateEnabled: true,
       agentTeamsEnabled: true,
@@ -96,7 +96,7 @@ describe('proxy-managed user settings warning', () => {
         ANTHROPIC_API_KEY: 'PROXY_MANAGED',
       },
       language: 'chinese',
-      ccHahaFallbackKeys: ['language'],
+      productFallbackKeys: ['language'],
       alwaysThinkingEnabled: false,
     })).toBe(false)
   })

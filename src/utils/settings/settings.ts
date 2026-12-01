@@ -560,7 +560,7 @@ export function updateSettingsForSource(
     )
 
     if (managedGeneralSync) {
-      syncCcHahaUserGeneralSettings(managedGeneralSync)
+      syncProductUserGeneralSettings(managedGeneralSync)
     }
 
     // Invalidate the session cache since settings have been updated
@@ -787,14 +787,14 @@ function normalizeUserSettingsGeneralPatch(
   }
 }
 
-function syncCcHahaUserGeneralSettings(sync: {
+function syncProductUserGeneralSettings(sync: {
   defaultEffort?: ModelReasoningEffort | null
   language?: string | null
 }): void {
   const onlyClearing =
     (sync.defaultEffort === undefined || sync.defaultEffort === null) &&
     (sync.language === undefined || sync.language === null)
-  const managedPath = join(getClaudeConfigHomeDir(), 'cc-haha', 'settings.json')
+  const managedPath = join(getClaudeConfigHomeDir(), 'orion', 'settings.json')
 
   let content: string | null = null
   try {
@@ -877,7 +877,7 @@ function syncCcHahaUserGeneralSettings(sync: {
   }
 }
 
-function loadCcHahaUserGeneralFallback(
+function loadProductUserGeneralFallback(
   userMerged: SettingsJson,
 ): Record<string, unknown> | null {
   if (getUserSettingsFilePath() !== 'settings.json') {
@@ -893,7 +893,7 @@ function loadCcHahaUserGeneralFallback(
   }
 
   try {
-    const managedPath = join(getClaudeConfigHomeDir(), 'cc-haha', 'settings.json')
+    const managedPath = join(getClaudeConfigHomeDir(), 'orion', 'settings.json')
     const content = readFileSync(managedPath)
     if (content.trim() === '') return null
     const parsed = safeParseJSON(content, false)
@@ -943,7 +943,7 @@ export function getUserLanguageSettingWithFallback(
   ) {
     return rawUserSettings.language
   }
-  const fallback = loadCcHahaUserGeneralFallback(rawUserSettings ?? {})
+  const fallback = loadProductUserGeneralFallback(rawUserSettings ?? {})
   return typeof fallback?.language === 'string' ? fallback.language : undefined
 }
 
@@ -1096,11 +1096,11 @@ function loadSettingsFromDisk(): SettingsWithErrors {
       }
 
       if (source === 'userSettings') {
-        const ccHahaFallback = loadCcHahaUserGeneralFallback(mergedSettings)
-        if (ccHahaFallback) {
+        const productFallback = loadProductUserGeneralFallback(mergedSettings)
+        if (productFallback) {
           mergedSettings = mergeSettingsLayerWithEffortPrecedence(
             mergedSettings,
-            ccHahaFallback,
+            productFallback,
           )
         }
       }

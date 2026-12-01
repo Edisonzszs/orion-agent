@@ -32,9 +32,9 @@ const checkpoint = (index: number, count: number, startedAt?: number): Checkpoin
 describe('navigation subtitle', () => {
   test('uses the repository root for worktrees and appends the branch only when known', () => {
     const worktree = session({ projectRoot: '/Users/me/code/cc-haha', workDir: '/tmp/worktrees/feat-x' })
-    expect(projectName(worktree)).toBe('cc-haha')
+    expect(projectName(worktree)).toBe('orion')
     expect(sessionSubtitle(worktree, 'main')).toBe('cc-haha · main')
-    expect(sessionSubtitle(worktree, null)).toBe('cc-haha')
+    expect(sessionSubtitle(worktree, null)).toBe('orion')
     expect(sessionSubtitle(session({ projectRoot: null, workDir: 'C:\\code\\app\\' }), '  ')).toBe('app')
     expect(sessionSubtitle(null, 'main')).toBe('main')
     expect(

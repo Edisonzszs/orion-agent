@@ -49,7 +49,7 @@ export function resolveClaudeConfigDir(
 export function getBrowserUseConfigPath(
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  return join(resolveClaudeConfigDir(env), 'cc-haha', CONFIG_FILENAME)
+  return join(resolveClaudeConfigDir(env), 'orion', CONFIG_FILENAME)
 }
 
 export function getManagedChromeProfileDir(

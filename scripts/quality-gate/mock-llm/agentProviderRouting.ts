@@ -100,8 +100,8 @@ export async function runAgentProviderRoutingScenario(rootDir: string, artifactD
     const result: (typeof results)[number] = { id: testCase.id, status: 'failed', agentRequests }
 
     try {
-      mkdirSync(join(sandbox.configDir, 'cc-haha'), { recursive: true })
-      writeFileSync(join(sandbox.configDir, 'cc-haha', 'providers.json'), JSON.stringify({
+      mkdirSync(join(sandbox.configDir, 'orion'), { recursive: true })
+      writeFileSync(join(sandbox.configDir, 'orion', 'providers.json'), JSON.stringify({
         schemaVersion: 4,
         activeId: null,
         providers: [{

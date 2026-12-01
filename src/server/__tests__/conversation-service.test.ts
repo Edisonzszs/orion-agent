@@ -2140,10 +2140,10 @@ describe('ConversationService', () => {
   })
 
   test('buildChildEnv disables Claude fast mode for non-Anthropic and experimental-betas-disabled providers', async () => {
-    const ccHahaDir = path.join(tmpDir, 'cc-haha')
-    await fs.mkdir(ccHahaDir, { recursive: true })
+    const productDataDir = path.join(tmpDir, 'orion')
+    await fs.mkdir(productDataDir, { recursive: true })
     await fs.writeFile(
-      path.join(ccHahaDir, 'providers.json'),
+      path.join(productDataDir, 'providers.json'),
       JSON.stringify({
         activeId: 'proxy-no-betas',
         providers: [

@@ -15,6 +15,7 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { areStorageWritesFrozen } from './storageMaintenance'
+import { PRODUCT_DATA_DIR_NAME } from './appIdentity'
 
 export const USAGE_WIDGET_CARD_WIDTH = 356
 export const USAGE_WIDGET_CARD_HEIGHT = 480
@@ -69,7 +70,7 @@ export function usageWidgetStatePath(
   const configRoot = configuredRoot
     ? path.resolve(resolveHomePath(configuredRoot, normalizedHome))
     : path.join(normalizedHome, '.claude')
-  return path.join(configRoot, 'cc-haha', USAGE_WIDGET_STATE_FILE)
+  return path.join(configRoot, PRODUCT_DATA_DIR_NAME, USAGE_WIDGET_STATE_FILE)
 }
 
 export function readUsageWidgetWindowState(

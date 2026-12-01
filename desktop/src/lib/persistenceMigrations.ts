@@ -479,7 +479,7 @@ export function runDesktopPersistenceMigrations(storage: StorageLike | null = ge
   runMigrationStep(report, ANTIGRAVITY_ENABLED_STORAGE_KEY, () =>
     normalizeEnumKey(storage, ANTIGRAVITY_ENABLED_STORAGE_KEY, ['0', '1'], report))
   runMigrationStep(report, ANTIGRAVITY_LAST_ENGINE_STORAGE_KEY, () =>
-    normalizeEnumKey(storage, ANTIGRAVITY_LAST_ENGINE_STORAGE_KEY, ['cc-haha', 'antigravity'], report))
+    normalizeEnumKey(storage, ANTIGRAVITY_LAST_ENGINE_STORAGE_KEY, ['orion', 'antigravity'], report))
   runMigrationStep(report, ANTIGRAVITY_LAST_SELECTION_STORAGE_KEY, () => {
     const raw = storage.getItem(ANTIGRAVITY_LAST_SELECTION_STORAGE_KEY)
     if (raw === null) return

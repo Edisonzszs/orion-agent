@@ -378,7 +378,7 @@ export function EmptySession({ initialWorkDir = '', visible = true, draftRevisio
       ? 'antigravity'
       : readLastComposerEngine(),
   )
-  const engine: ComposerEngine = antigravityAvailable ? selectedEngine : 'cc-haha'
+  const engine: ComposerEngine = antigravityAvailable ? selectedEngine : 'orion'
   const isAntigravity = engine === 'antigravity'
   const draftPermissionMode = pickedPermissionMode ?? defaultPermissionMode
   const lastStandardSelectionRef = useRef<RuntimeSelection | null>(
@@ -1610,7 +1610,7 @@ export function EmptySession({ initialWorkDir = '', visible = true, draftRevisio
         value={engine}
         onChange={handleEngineChange}
         items={[
-          { value: 'cc-haha', label: 'cc-haha', disabled: isSubmitting },
+          { value: 'orion', label: 'orion', disabled: isSubmitting },
           {
             value: 'antigravity',
             label: t('settings.providers.antigravity.name'),

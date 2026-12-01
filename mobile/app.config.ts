@@ -78,7 +78,7 @@ export function withH5Build(
   return {
     ...config,
     experiments: { ...config.experiments, baseUrl: H5_BASE_PATH },
-    web: { ...config.web, lang: 'zh-CN', name: 'cc-haha', themeColor: '#FFFFFF' },
+    web: { ...config.web, lang: 'zh-CN', name: 'Orion Agent', themeColor: '#FFFFFF' },
   }
 }
 

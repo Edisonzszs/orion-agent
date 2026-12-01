@@ -693,6 +693,7 @@ export const zh: Record<TranslationKey, string> = {
   "mobileApp.intro": "先在手机安装或打开 cc-haha App，也可以选择浏览器；再到下方准备桌面连接。",
   "mobileApp.android": "Android App",
   "mobileApp.androidAvailable": "正式签名的 APK 随桌面端一起发布在 GitHub Releases，下载后在手机上安装。",
+  "mobileApp.androidPending": "此版本不提供 Android App，请使用下方的手机浏览器连接。",
   "mobileApp.ios": "iPhone / iPad App",
   "mobileApp.iosPending": "TestFlight 内测邀请尚未开放，开放后会在这里提供安装入口。",
   "mobileApp.iosAvailable": "先在 App Store 安装 TestFlight，再通过公开链接加入测试。",

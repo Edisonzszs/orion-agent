@@ -28,8 +28,8 @@ let savedEnv: Array<string | undefined>
 let configDir: string
 
 function writeProviders(providers: unknown[]) {
-  mkdirSync(join(configDir, 'cc-haha'), { recursive: true })
-  writeFileSync(join(configDir, 'cc-haha', 'providers.json'), JSON.stringify({
+  mkdirSync(join(configDir, 'orion'), { recursive: true })
+  writeFileSync(join(configDir, 'orion', 'providers.json'), JSON.stringify({
     schemaVersion: 4, activeId: null, providers,
   }))
 }

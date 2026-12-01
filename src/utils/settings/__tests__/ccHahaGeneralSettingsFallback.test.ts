@@ -55,7 +55,7 @@ describe('cc-haha managed General settings fallback for CLI runtime', () => {
     const caseRoot = mkdtempSync(join(sandboxHome, 'case-'))
     configDir = join(caseRoot, '.claude')
     projectDir = join(caseRoot, 'project')
-    mkdirSync(join(configDir, 'cc-haha'), { recursive: true })
+    mkdirSync(join(configDir, 'orion'), { recursive: true })
     mkdirSync(join(projectDir, '.claude'), { recursive: true })
     process.env.CLAUDE_CONFIG_DIR = configDir
     setOriginalCwd(projectDir)
@@ -64,7 +64,7 @@ describe('cc-haha managed General settings fallback for CLI runtime', () => {
 
   test('restores response language and xhigh effort in CLI prompts and runtime after CC Switch overwrites settings.json', async () => {
     writeFileSync(
-      join(configDir, 'cc-haha', 'settings.json'),
+      join(configDir, 'orion', 'settings.json'),
       JSON.stringify({ defaultEffort: 'xhigh', language: 'chinese' }),
       'utf-8',
     )
@@ -96,7 +96,7 @@ describe('cc-haha managed General settings fallback for CLI runtime', () => {
 
   test('lets explicit user reset or higher-priority project settings override the cc-haha fallback', () => {
     writeFileSync(
-      join(configDir, 'cc-haha', 'settings.json'),
+      join(configDir, 'orion', 'settings.json'),
       JSON.stringify({ defaultEffort: 'xhigh', language: 'chinese' }),
       'utf-8',
     )
@@ -141,23 +141,23 @@ describe('cc-haha managed General settings fallback for CLI runtime', () => {
 
     // Standard high effort in cc-haha/settings.json populates effortLevel fallback; empty/array files are ignored safely.
     writeFileSync(join(configDir, 'settings.json'), JSON.stringify({}), 'utf-8')
-    writeFileSync(join(configDir, 'cc-haha', 'settings.json'), JSON.stringify({ defaultEffort: 'high' }), 'utf-8')
+    writeFileSync(join(configDir, 'orion', 'settings.json'), JSON.stringify({ defaultEffort: 'high' }), 'utf-8')
     resetSettingsCache()
     expect(getInitialSettings().effortLevel).toBe('high')
     expect(getInitialEffortSetting()).toBe('high')
 
-    writeFileSync(join(configDir, 'cc-haha', 'settings.json'), '', 'utf-8')
+    writeFileSync(join(configDir, 'orion', 'settings.json'), '', 'utf-8')
     resetSettingsCache()
     expect(getInitialEffortSetting()).toBeUndefined()
 
-    writeFileSync(join(configDir, 'cc-haha', 'settings.json'), '[]', 'utf-8')
+    writeFileSync(join(configDir, 'orion', 'settings.json'), '[]', 'utf-8')
     resetSettingsCache()
     expect(getInitialEffortSetting()).toBeUndefined()
   })
 
   test('syncs CLI /effort and language updates/resets with cc-haha/settings.json without resurrecting cleared values', () => {
     const userPath = join(configDir, 'settings.json')
-    const managedPath = join(configDir, 'cc-haha', 'settings.json')
+    const managedPath = join(configDir, 'orion', 'settings.json')
     rmSync(managedPath, { force: true })
 
     // Clearing when cc-haha/settings.json does not exist yet must not create it.

@@ -13,7 +13,7 @@ import {
 
 export const ANTIGRAVITY_PROVIDER_ID = 'antigravity-acp'
 export const ANTIGRAVITY_DEFAULT_MODEL = 'agent-default'
-export const ANTIGRAVITY_CLIENT_INFO = { name: 'cc-haha', version: '0.8.0' } as const
+export const ANTIGRAVITY_CLIENT_INFO = { name: 'orion-agent', version: '0.8.0' } as const
 export const ANTIGRAVITY_CLI_MANIFEST_BASE_URL =
   'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests'
 export const ANTIGRAVITY_CLI_CHANGELOG_URL = 'https://antigravity.google/docs/changelog'
@@ -131,7 +131,7 @@ export type AntigravityMcpServerConfig =
     }
 
 export type AntigravityAcpMode = 'default' | 'accept-edits' | 'auto' | 'plan'
-export type AntigravityCcHahaPermissionMode = 'default' | 'acceptEdits' | 'auto' | 'plan' | 'bypassPermissions'
+export type AntigravityProductPermissionMode = 'default' | 'acceptEdits' | 'auto' | 'plan' | 'bypassPermissions'
 
 export type OpenAntigravityAcpOptions = {
   nativeSessionId?: string
@@ -143,7 +143,7 @@ export type OpenAntigravityAcpOptions = {
   systemPromptAppend?: string
 }
 
-export function ccHahaPermissionModeToAcpMode(mode: string | undefined): AntigravityAcpMode | undefined {
+export function productPermissionModeToAcpMode(mode: string | undefined): AntigravityAcpMode | undefined {
   switch (mode) {
     case 'default':
       return 'default'
@@ -158,7 +158,7 @@ export function ccHahaPermissionModeToAcpMode(mode: string | undefined): Antigra
   }
 }
 
-export function acpModeToCcHahaPermissionMode(mode: string | undefined): 'default' | 'acceptEdits' | 'auto' | 'plan' | undefined {
+export function acpModeToProductPermissionMode(mode: string | undefined): 'default' | 'acceptEdits' | 'auto' | 'plan' | undefined {
   switch (mode) {
     case 'default':
       return 'default'
@@ -173,7 +173,7 @@ export function acpModeToCcHahaPermissionMode(mode: string | undefined): 'defaul
   }
 }
 
-export function isAntigravitySupportedPermissionMode(mode: string | undefined): mode is AntigravityCcHahaPermissionMode {
+export function isAntigravitySupportedPermissionMode(mode: string | undefined): mode is AntigravityProductPermissionMode {
   return mode === 'default' || mode === 'acceptEdits' || mode === 'auto' || mode === 'plan' || mode === 'bypassPermissions'
 }
 
@@ -514,7 +514,7 @@ type AntigravityAcpInitState = {
   sessionId: string
   modelId: string | undefined
   effortLevel: string | undefined
-  permissionMode: AntigravityCcHahaPermissionMode
+  permissionMode: AntigravityProductPermissionMode
   launchedWithBypassPermissions: boolean
   supportsImages: boolean
   supportsSessionClose: boolean
@@ -534,7 +534,7 @@ type AntigravityAcpInitState = {
 export class AntigravityAcp {
   modelId: string | undefined
   effortLevel: string | undefined
-  permissionMode: AntigravityCcHahaPermissionMode
+  permissionMode: AntigravityProductPermissionMode
   readonly sessionId: string
   readonly launchedWithBypassPermissions: boolean
   readonly supportsImages: boolean
@@ -637,7 +637,7 @@ export class AntigravityAcp {
     const modeChoices = selectOptionEntries(mode?.options).map(o => o.id)
     if (modeChoices.length > 0) this.availableModes = modeChoices
     if (!this.launchedWithBypassPermissions && typeof mode?.currentValue === 'string') {
-      const mapped = acpModeToCcHahaPermissionMode(mode.currentValue)
+      const mapped = acpModeToProductPermissionMode(mode.currentValue)
       if (mapped) this.permissionMode = mapped
     }
   }
@@ -729,7 +729,7 @@ export class AntigravityAcp {
       }
       throw new Error(BYPASS_CAPABILITY_UNAVAILABLE)
     }
-    const acpMode = ccHahaPermissionModeToAcpMode(mode)
+    const acpMode = productPermissionModeToAcpMode(mode)
     if (!acpMode) {
       throw new AntigravityError('ANTIGRAVITY_UNSUPPORTED', `Permission mode "${mode}" is not supported by Antigravity.`)
     }
@@ -756,7 +756,7 @@ export class AntigravityAcp {
       throw connectionError(`Antigravity did not confirm permission mode "${mode}".`)
     }
     this.syncConfigOptionsFromResponse(selection)
-    this.permissionMode = mode as AntigravityCcHahaPermissionMode
+    this.permissionMode = mode as AntigravityProductPermissionMode
   }
 }
 
@@ -933,9 +933,9 @@ export async function openAntigravityAcp(
     }
 
     const currentAcpMode = typeof modeOpt?.currentValue === 'string' ? modeOpt.currentValue : undefined
-    const initialMode: AntigravityCcHahaPermissionMode = launchedWithBypassPermissions
+    const initialMode: AntigravityProductPermissionMode = launchedWithBypassPermissions
       ? 'bypassPermissions'
-      : acpModeToCcHahaPermissionMode(currentAcpMode) ?? 'default'
+      : acpModeToProductPermissionMode(currentAcpMode) ?? 'default'
 
     acp = new AntigravityAcp(rpc, {
       sessionId: nativeId,
@@ -967,12 +967,12 @@ export async function openAntigravityAcp(
       }
     }
     if (!launchedWithBypassPermissions) {
-      const targetAcpMode = ccHahaPermissionModeToAcpMode(permissionMode) ?? 'default'
+      const targetAcpMode = productPermissionModeToAcpMode(permissionMode) ?? 'default'
       if (typeof modeOpt?.id === 'string') {
         if (currentAcpMode !== targetAcpMode) {
           await acp.setPermissionMode(permissionMode)
         } else {
-          acp.permissionMode = permissionMode as AntigravityCcHahaPermissionMode
+          acp.permissionMode = permissionMode as AntigravityProductPermissionMode
         }
       } else if (targetAcpMode !== 'default') {
         throw new AntigravityError(

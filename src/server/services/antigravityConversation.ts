@@ -7,7 +7,7 @@ import {
   ASK_USER_QUESTION_CLARIFY_WITH_QUESTIONS_PREFIX,
 } from '../../constants/messages.js'
 import {
-  acpModeToCcHahaPermissionMode,
+  acpModeToProductPermissionMode,
   acpObject,
   ANTIGRAVITY_DEFAULT_MODEL,
   AntigravityError,
@@ -3071,7 +3071,7 @@ export class AntigravityConversation {
     }
     if (update.sessionUpdate === 'current_mode_update') {
       const modeId = typeof update.currentModeId === 'string' ? update.currentModeId : undefined
-      const mapped = acpModeToCcHahaPermissionMode(modeId)
+      const mapped = acpModeToProductPermissionMode(modeId)
       if (mapped && !this.acp.launchedWithBypassPermissions) {
         this.acp.permissionMode = mapped
         this.emit({ type: 'system', subtype: 'status', status: null, permissionMode: mapped })
@@ -3084,7 +3084,7 @@ export class AntigravityConversation {
       const prevPermissionMode = this.acp.permissionMode
       this.acp.syncConfigOptionsFromResponse(update)
       const modeOpt = configOption(update, 'mode')
-      const mapped = acpModeToCcHahaPermissionMode(typeof modeOpt?.currentValue === 'string' ? modeOpt.currentValue : undefined)
+      const mapped = acpModeToProductPermissionMode(typeof modeOpt?.currentValue === 'string' ? modeOpt.currentValue : undefined)
       if (mapped && !this.acp.launchedWithBypassPermissions) {
         this.acp.permissionMode = mapped
         this.emit({ type: 'system', subtype: 'status', status: null, permissionMode: mapped })

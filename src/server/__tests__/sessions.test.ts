@@ -1372,8 +1372,8 @@ describe('SessionService', () => {
         [firstConfigDir, '24300000-bbbb-cccc-dddd-eeeeeeeeeeee'],
         [secondConfigDir, '24300001-bbbb-cccc-dddd-eeeeeeeeeeee'],
       ] as const) {
-        await fs.mkdir(path.join(configDir, 'cc-haha'), { recursive: true })
-        await fs.writeFile(path.join(configDir, 'cc-haha', 'session-archives.json'), JSON.stringify({
+        await fs.mkdir(path.join(configDir, 'orion'), { recursive: true })
+        await fs.writeFile(path.join(configDir, 'orion', 'session-archives.json'), JSON.stringify({
           schemaVersion: 1, sessions: { [id]: { archived: true } },
         }))
       }

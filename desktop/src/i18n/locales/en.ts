@@ -693,6 +693,7 @@ export const en = {
   "mobileApp.intro": "Install or open cc-haha on your phone, or choose the browser option. Then set up the desktop connection below.",
   "mobileApp.android": "Android app",
   "mobileApp.androidAvailable": "The signed APK ships with every desktop release on GitHub Releases. Download it and install it on your phone.",
+  "mobileApp.androidPending": "The Android app is not distributed with this build. Use the phone browser connection below.",
   "mobileApp.ios": "iPhone / iPad app",
   "mobileApp.iosPending": "TestFlight invitations are not open yet. The installation entry will appear here when available.",
   "mobileApp.iosAvailable": "Install TestFlight from the App Store, then join the beta with the public link.",

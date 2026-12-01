@@ -104,7 +104,7 @@ describe('PUT /api/voice/preferences', () => {
     const second = await call('PUT', '/api/voice/preferences', { language: 'zh' })
     expect(await second.json()).toEqual({ preferences: { ...DEFAULT_VOICE_PREFERENCES, language: 'zh' } })
 
-    const file = JSON.parse(await fs.readFile(path.join(tmpDir, 'cc-haha', 'desktop-ui.json'), 'utf-8'))
+    const file = JSON.parse(await fs.readFile(path.join(tmpDir, 'orion', 'desktop-ui.json'), 'utf-8'))
     expect(file.voiceInput).toEqual({ ...DEFAULT_VOICE_PREFERENCES, language: 'zh' })
     expect(file.futureField).toEqual({ keep: true })
     expect(file.pet.enabled).toBe(true)

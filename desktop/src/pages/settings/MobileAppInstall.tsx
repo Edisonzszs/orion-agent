@@ -20,8 +20,15 @@ export function MobileAppInstall({ connectionMethodsId, onUseBrowser }: MobileAp
   return (
     <SettingsSection title={t('mobileApp.title')} description={t('mobileApp.intro')}>
       <SettingsGroup>
-        <SettingsRow title={t('mobileApp.android')} description={t('mobileApp.androidAvailable')}>
-          <Button size="base" variant="secondary" onClick={() => openExternal(mobileAppLinks.android)}>{t('mobileApp.downloadAndroid')}</Button>
+        <SettingsRow title={t('mobileApp.android')} description={t(mobileAppLinks.android ? 'mobileApp.androidAvailable' : 'mobileApp.androidPending')}>
+          {mobileAppLinks.android
+            ? <Button size="base" variant="secondary" onClick={() => openExternal(mobileAppLinks.android)}>{t('mobileApp.downloadAndroid')}</Button>
+            : (
+              <>
+                <Badge tone="neutral" size="sm" pill={false}>{t('mobileApp.invitePending')}</Badge>
+                <Button size="base" variant="secondary" disabled>{t('mobileApp.downloadAndroid')}</Button>
+              </>
+            )}
         </SettingsRow>
         <SettingsRow title={t('mobileApp.ios')} description={t(testFlight ? 'mobileApp.iosAvailable' : 'mobileApp.iosPending')}>
           {testFlight

@@ -77,16 +77,16 @@ describe('provider settings isolation', () => {
     const draft = { ...await service.getManagedSettings(), skipWebFetchPreflight: false }
     if (destination === 'official') await service.activateOfficial()
     else await service.activateProvider(other.id)
-    const settingsBefore = await fs.readFile(path.join(tmpDir, 'cc-haha', 'settings.json'), 'utf-8')
-    const providersBefore = await fs.readFile(path.join(tmpDir, 'cc-haha', 'providers.json'), 'utf-8')
+    const settingsBefore = await fs.readFile(path.join(tmpDir, 'orion', 'settings.json'), 'utf-8')
+    const providersBefore = await fs.readFile(path.join(tmpDir, 'orion', 'providers.json'), 'utf-8')
     const originalBefore = await fs.readFile(path.join(tmpDir, 'settings.json'), 'utf-8').catch(() => null)
 
     const response = await saveSettings(draft, provider.id)
 
     expect(response.status).toBe(409)
     expect(await response.json()).toMatchObject({ error: 'PROVIDER_SETTINGS_OWNER_CHANGED' })
-    expect(await fs.readFile(path.join(tmpDir, 'cc-haha', 'settings.json'), 'utf-8')).toBe(settingsBefore)
-    expect(await fs.readFile(path.join(tmpDir, 'cc-haha', 'providers.json'), 'utf-8')).toBe(providersBefore)
+    expect(await fs.readFile(path.join(tmpDir, 'orion', 'settings.json'), 'utf-8')).toBe(settingsBefore)
+    expect(await fs.readFile(path.join(tmpDir, 'orion', 'providers.json'), 'utf-8')).toBe(providersBefore)
     expect(await fs.readFile(path.join(tmpDir, 'settings.json'), 'utf-8').catch(() => null)).toBe(originalBefore)
   })
 
@@ -106,7 +106,7 @@ describe('provider settings isolation', () => {
     await locked
     let changed!: () => void
     const changedIndex = new Promise<void>((resolve) => { changed = resolve })
-    const indexPath = path.join(tmpDir, 'cc-haha', 'providers.json')
+    const indexPath = path.join(tmpDir, 'orion', 'providers.json')
     const rename = fs.rename
     const indexWrite = spyOn(fs, 'rename').mockImplementation(async (from, to) => {
       await rename(from, to)
@@ -139,11 +139,11 @@ describe('provider settings isolation', () => {
     const response = await saveSettings({ skipWebFetchPreflight: false }, provider.id)
 
     expect(response.status).toBe(200)
-    expect(await readCcHahaSettings()).toEqual({
+    expect(await readProductSettings()).toEqual({
       providerEnvOwner: provider.id,
       futureSetting: { keep: true }, env: { CUSTOM_ENV: 'keep' }, skipWebFetchPreflight: false,
     })
-    const index = JSON.parse(await fs.readFile(path.join(tmpDir, 'cc-haha', 'providers.json'), 'utf-8'))
+    const index = JSON.parse(await fs.readFile(path.join(tmpDir, 'orion', 'providers.json'), 'utf-8'))
     expect(index).not.toHaveProperty('expectedActiveProviderId')
     expect(index.providers[0]).not.toHaveProperty('expectedActiveProviderId')
   })
@@ -152,7 +152,7 @@ describe('provider settings isolation', () => {
     await service.updateManagedSettings({ futureSetting: true })
     const response = await saveSettings({ futureSetting: false }, ' ')
     expect(response.status).toBe(400)
-    expect(await readCcHahaSettings()).toEqual({ futureSetting: true })
+    expect(await readProductSettings()).toEqual({ futureSetting: true })
   })
 
   test('activating a provider writes only cc-haha/settings.json', async () => {

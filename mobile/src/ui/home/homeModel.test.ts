@@ -80,7 +80,7 @@ test('projects group worktree sessions under their repository and keep recency o
   expect(projectOf(rows[3]!.session)).toBeNull()
   expect(projectsOf(rows).map((p) => [p.name, p.count])).toEqual([
     ['porthole', 1],
-    ['cc-haha', 2],
+    ['orion', 2],
   ])
   expect(inProject(rows[1]!, '/Users/me/cc-haha')).toBe(true)
   expect(inProject(rows[0]!, '/Users/me/cc-haha')).toBe(false)
@@ -149,7 +149,7 @@ test('settled rows separate completion, failure, stop, review and unknown histor
     settledOutcome({ id: 'x', activityState: 'idle', terminalOutcome: 'stopped' })
   ).toBe('stopped')
   expect(settledOutcome({ id: 'x', activityState: 'review' })).toBe('review')
-  expect(outcomeLine('done', 'cc-haha')).toBe('cc-haha · 已完成')
+  expect(outcomeLine('done', 'orion')).toBe('cc-haha · 已完成')
   expect(outcomeLine('failed', 'desktop')).toBe('出错停下 · desktop')
   expect(outcomeLine('stopped', 'porthole')).toBe('你停止了 · porthole')
   expect(outcomeLine('review', 'porthole')).toBe('porthole · 已完成 · 未查看')
