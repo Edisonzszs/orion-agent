@@ -1,0 +1,40 @@
+# Quality policy and required-check topology are maintainer-owned.
+/.github/workflows/ @Edisonzszs
+/.github/CODEOWNERS @Edisonzszs
+/.github/copilot-instructions.md @Edisonzszs
+/.github/pull_request_template.md @Edisonzszs
+/AGENTS.md @Edisonzszs
+**/AGENTS.md @Edisonzszs
+/CONTRIBUTING.md @Edisonzszs
+/docs/en/internals/contributing.md @Edisonzszs
+/docs/internals/contributing.md @Edisonzszs
+/scripts/pr/ @Edisonzszs
+/scripts/quality-gate/ @Edisonzszs
+
+# Cross-process and provider boundaries carry a wider blast radius.
+/desktop/electron/ @Edisonzszs
+/desktop/scripts/ @Edisonzszs
+/desktop/src/api/providers* @Edisonzszs
+/desktop/src/api/websocket* @Edisonzszs
+/desktop/src/lib/providerSettingsJson* @Edisonzszs
+/desktop/src/pages/ActiveSession* @Edisonzszs
+/desktop/src/pages/EmptySession* @Edisonzszs
+/desktop/src/stores/chatStore* @Edisonzszs
+/desktop/src/stores/providerStore* @Edisonzszs
+/desktop/src/stores/sessionRuntimeStore* @Edisonzszs
+/desktop/src/lib/persistenceMigrations* @Edisonzszs
+/src/server/api/providers* @Edisonzszs
+/src/server/config/provider* @Edisonzszs
+/src/server/proxy/ @Edisonzszs
+/src/server/services/conversationService* @Edisonzszs
+/src/server/services/persistentStorageMigrations* @Edisonzszs
+/src/server/services/openaiOfficialProvider* @Edisonzszs
+/src/server/services/provider* @Edisonzszs
+/src/server/types/provider* @Edisonzszs
+/src/server/ws/ @Edisonzszs
+/src/services/api/client* @Edisonzszs
+/src/services/compact/autoCompact* @Edisonzszs
+/src/services/openaiAuth/ @Edisonzszs
+/src/utils/managedEnv* @Edisonzszs
+/src/utils/model/ @Edisonzszs
+/src/utils/providerManagedEnvCompat* @Edisonzszs
