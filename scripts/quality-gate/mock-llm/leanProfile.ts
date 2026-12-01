@@ -408,7 +408,7 @@ async function runLeanCapabilitiesScenario(rootDir: string, artifactDir: string)
     ], {
       cwd: workDir, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe',
       env: {
-        ...sandbox.env, CALLER_DIR: workDir, CC_HAHA_SKIP_DOTENV: '1', CLAUDE_CODE_ENABLE_TASKS: '1',
+        ...sandbox.env, CALLER_DIR: workDir, ORION_SKIP_DOTENV: '1', CLAUDE_CODE_ENABLE_TASKS: '1',
         TEST_ENABLE_SESSION_PERSISTENCE: '1', NODE_ENV: 'production',
         ANTHROPIC_BASE_URL: upstream.url, ANTHROPIC_API_KEY: 'mock-api-key',
         ANTHROPIC_DEFAULT_HAIKU_MODEL: 'mock-model', ANTHROPIC_DEFAULT_SONNET_MODEL: 'mock-model',

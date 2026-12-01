@@ -142,7 +142,7 @@ it.each(['dark', 'white'] as const)('changes browser appearance to %s without wr
   fireEvent.change(screen.getByLabelText('Appearance'), { target: { value: theme } })
   expect(useUIStore.getState().theme).toBe(theme)
   expect(useUIStore.getState().followSystemTheme).toBe(false)
-  expect(window.localStorage.getItem('cc-haha-theme')).toBe(theme)
+  expect(window.localStorage.getItem('orion-theme')).toBe(theme)
   expect(document.documentElement.style.colorScheme).toBe(theme === 'dark' ? 'dark' : 'light')
   expect(update).not.toHaveBeenCalled()
 })

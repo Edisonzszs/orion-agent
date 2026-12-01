@@ -3090,9 +3090,9 @@ describe('EmptySession', () => {
     }
 
     beforeEach(() => {
-      window.localStorage.removeItem('cc-haha-composer-engine')
-      window.localStorage.removeItem('cc-haha-antigravity-last-selection')
-      window.localStorage.removeItem('cc-haha-antigravity-enabled')
+      window.localStorage.removeItem('orion-composer-engine')
+      window.localStorage.removeItem('orion-antigravity-last-selection')
+      window.localStorage.removeItem('orion-antigravity-enabled')
     })
 
     it('hides the engine switcher when Antigravity is not installed or disabled', () => {
@@ -3132,7 +3132,7 @@ describe('EmptySession', () => {
       const switcher = screen.getByRole('radiogroup', { name: 'Agent engine' })
       fireEvent.click(within(switcher).getByRole('radio', { name: 'Antigravity' }))
 
-      expect(window.localStorage.getItem('cc-haha-composer-engine')).toBe('antigravity')
+      expect(window.localStorage.getItem('orion-composer-engine')).toBe('antigravity')
       expect(screen.getByTestId('model-selector')).toHaveAttribute('data-locked-provider-id', 'antigravity-acp')
       expect(screen.getByTestId('permission-mode-selector')).toHaveAttribute('data-allowed-modes', 'default,acceptEdits,auto,plan,bypassPermissions')
 

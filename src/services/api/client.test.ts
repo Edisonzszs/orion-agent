@@ -536,14 +536,14 @@ describe('getAnthropicClient', () => {
     const { withAgentProviderRoute } = await import('../../utils/model/providerEnvScope.js')
     const keys = [
       'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS',
-      'CC_HAHA_LOCAL_ACCESS_TOKEN', 'CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST', 'CLAUDE_CODE_SIMPLE',
+      'ORION_LOCAL_ACCESS_TOKEN', 'CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST', 'CLAUDE_CODE_SIMPLE',
     ] as const
     const previous = keys.map(key => process.env[key])
     Object.assign(process.env, {
       ANTHROPIC_API_KEY: 'fake-session-key',
       ANTHROPIC_BASE_URL: 'https://session.example/anthropic',
       ANTHROPIC_CUSTOM_HEADERS: 'X-Session-Only: session',
-      CC_HAHA_LOCAL_ACCESS_TOKEN: 'desktop-local-secret',
+      ORION_LOCAL_ACCESS_TOKEN: 'desktop-local-secret',
       CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '1',
       CLAUDE_CODE_SIMPLE: '1',
     })

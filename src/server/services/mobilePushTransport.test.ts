@@ -22,7 +22,7 @@ test('APNs HTTP/2 transport signs ES256 and uses the dedicated Live Activity top
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const address = server.address() as { port: number }
   const origins: string[] = []
-  const transport = new DirectMobilePushTransport({ CC_HAHA_APNS_KEY_PATH: keyPath, CC_HAHA_APNS_KEY_ID: 'FIXTUREKEY', CC_HAHA_APNS_TEAM_ID: 'FIXTURETEAM', CC_HAHA_APNS_TOPIC: 'app.fixture.mobile', CC_HAHA_APNS_SANDBOX: 'true' }, { connect: origin => { origins.push(origin); return connect(`http://127.0.0.1:${address.port}`) } })
+  const transport = new DirectMobilePushTransport({ ORION_APNS_KEY_PATH: keyPath, ORION_APNS_KEY_ID: 'FIXTUREKEY', ORION_APNS_TEAM_ID: 'FIXTURETEAM', ORION_APNS_TOPIC: 'app.fixture.mobile', ORION_APNS_SANDBOX: 'true' }, { connect: origin => { origins.push(origin); return connect(`http://127.0.0.1:${address.port}`) } })
   try {
     expect(await transport.send({ platform: 'ios', kind: 'liveActivity', token: 'a'.repeat(64), payload: { aps: { event: 'update', 'content-state': { name: 'CCHahaTaskActivity', props: '{}' } } } })).toBe('sent')
     expect(origins).toEqual(['https://api.sandbox.push.apple.com'])

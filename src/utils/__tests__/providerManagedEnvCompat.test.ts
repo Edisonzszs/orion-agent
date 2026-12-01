@@ -51,7 +51,7 @@ describe('provider managed env compatibility', () => {
   })
 
   test('protects the host Grok catalog snapshot from settings env overrides', () => {
-    expect(isProviderManagedEnvVar('CC_HAHA_GROK_MODEL_CATALOG')).toBe(true)
+    expect(isProviderManagedEnvVar('ORION_GROK_MODEL_CATALOG')).toBe(true)
     expect(isProviderManagedEnvVar('cc_haha_grok_model_catalog')).toBe(true)
   })
 })

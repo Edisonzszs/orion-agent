@@ -2147,7 +2147,7 @@ describe('controlled runtime pickers outside the composer', () => {
   })
 
   it('does not overwrite persisted Antigravity last selection when switching model or effort inside a side chat', async () => {
-    localStorage.setItem('cc-haha-antigravity-last-selection', JSON.stringify({ modelId: 'gemini-4-neon', effortLevel: 'high' }))
+    localStorage.setItem('orion-antigravity-last-selection', JSON.stringify({ modelId: 'gemini-4-neon', effortLevel: 'high' }))
     try {
       useSettingsStore.setState({ locale: 'en', effortLevel: 'high' })
       useProviderStore.setState({
@@ -2200,12 +2200,12 @@ describe('controlled runtime pickers outside the composer', () => {
       })
 
       // Global persisted Antigravity default must remain untouched
-      expect(JSON.parse(localStorage.getItem('cc-haha-antigravity-last-selection') ?? '{}')).toEqual({
+      expect(JSON.parse(localStorage.getItem('orion-antigravity-last-selection') ?? '{}')).toEqual({
         modelId: 'gemini-4-neon',
         effortLevel: 'high',
       })
     } finally {
-      localStorage.removeItem('cc-haha-antigravity-last-selection')
+      localStorage.removeItem('orion-antigravity-last-selection')
     }
   })
 

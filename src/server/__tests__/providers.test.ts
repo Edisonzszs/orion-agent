@@ -859,11 +859,11 @@ describe('ProviderService', () => {
         try {
           const svc = new ProviderService()
           await svc.updateManagedSettings({ env: {
-            CC_HAHA_GROK_MODEL_CATALOG: 'stale-catalog', USER_CUSTOM_ENV: 'preserved',
+            ORION_GROK_MODEL_CATALOG: 'stale-catalog', USER_CUSTOM_ENV: 'preserved',
           } })
           await svc.activateProvider('grok-official')
           const persistedEnv = (await readSettings()).env as Record<string, string>
-          expect(persistedEnv.CC_HAHA_GROK_MODEL_CATALOG).toBeUndefined()
+          expect(persistedEnv.ORION_GROK_MODEL_CATALOG).toBeUndefined()
           expect(persistedEnv.USER_CUSTOM_ENV).toBe('preserved')
           // Account-specific live catalog windows stay in launch env, never persisted to settings.json.
           const persistedWindows = JSON.parse(persistedEnv[MODEL_CONTEXT_WINDOWS_ENV_KEY]!) as Record<string, number>
@@ -871,16 +871,16 @@ describe('ProviderService', () => {
           expect(persistedWindows['grok-4.7']).toBe(500_000)
 
           const runtimeEnv = await svc.getProviderRuntimeEnv('grok-official')
-          expect(JSON.parse(runtimeEnv.CC_HAHA_GROK_MODEL_CATALOG!)).toEqual(catalog)
+          expect(JSON.parse(runtimeEnv.ORION_GROK_MODEL_CATALOG!)).toEqual(catalog)
           expect(JSON.parse(runtimeEnv[MODEL_CONTEXT_WINDOWS_ENV_KEY]!)['grok-future-release']).toBe(750_000)
 
           await hahaGrokOAuthService.deleteTokens()
           const afterLogout = readActiveProviderManagedEnv(tmpDir)
           expect(JSON.parse(afterLogout![MODEL_CONTEXT_WINDOWS_ENV_KEY]!)['grok-future-release']).toBeUndefined()
 
-          await svc.updateManagedSettings({ env: { ...persistedEnv, CC_HAHA_GROK_MODEL_CATALOG: 'stale-catalog' } })
+          await svc.updateManagedSettings({ env: { ...persistedEnv, ORION_GROK_MODEL_CATALOG: 'stale-catalog' } })
           await svc.activateOfficial()
-          expect(((await readSettings()).env as Record<string, string>).CC_HAHA_GROK_MODEL_CATALOG).toBeUndefined()
+          expect(((await readSettings()).env as Record<string, string>).ORION_GROK_MODEL_CATALOG).toBeUndefined()
         } finally {
           clearGrokModelCatalogCache()
         }
@@ -4935,7 +4935,7 @@ describe('OpenCode Go preset request contract', () => {
       for (const model of ['deepseek-v4.1-flash[1m]', 'gpt-fixture', 'minimax-fixture', 'gemini-4-argon[1m]']) {
         const response = await proxy(provider.id, { model, max_tokens: 16, messages: [{ role: 'user', content: 'hello' }] })
         expect(response.status).toBe(401)
-        expect(response.headers.get('x-cc-haha-invalid-provider-key')).toBe('true')
+        expect(response.headers.get('x-orion-invalid-provider-key')).toBe('true')
         expect(response.headers.get('x-should-retry')).toBe('false')
         expect(await response.text()).toContain('Invalid credential')
       }
@@ -4946,7 +4946,7 @@ describe('OpenCode Go preset request contract', () => {
       const tokenProvider = (await createProvider({ authStrategy: 'auth_token' })).provider
       for (const model of ['minimax-fixture', 'gemini-4-argon[1m]']) {
         const response = await proxy(tokenProvider.id, { model, max_tokens: 16, messages: [{ role: 'user', content: 'hello' }] })
-        expect(response.headers.get('x-cc-haha-invalid-provider-key')).toBeNull()
+        expect(response.headers.get('x-orion-invalid-provider-key')).toBeNull()
         expect(response.headers.get('x-should-retry')).toBeNull()
       }
     } finally {
@@ -4973,14 +4973,14 @@ describe('OpenCode Go preset request contract', () => {
           const response = await proxy(provider.id, { model: 'fixture-model', max_tokens: 16, messages: [{ role: 'user', content: 'hello' }] })
           const body = await response.json() as { error: { message: string } }
           expect(response.status).toBe(sample.status)
-          expect(response.headers.get('x-cc-haha-invalid-provider-key')).toBe(sample.final ? 'true' : null)
+          expect(response.headers.get('x-orion-invalid-provider-key')).toBe(sample.final ? 'true' : null)
           expect(response.headers.get('x-should-retry')).toBe(sample.final ? 'false' : null)
           expect(body.error.message).toContain(JSON.stringify(sample.body))
         }
         const tokenProvider = (await createProvider({ presetId: 'custom', apiFormat, authStrategy: 'auth_token' })).provider
         globalThis.fetch = (async () => Response.json({ error: { type: 'authentication_error', message: 'Invalid credential' } }, { status: 401 })) as typeof fetch
         const tokenResponse = await proxy(tokenProvider.id, { model: 'fixture-model', max_tokens: 16, messages: [{ role: 'user', content: 'hello' }] })
-        expect(tokenResponse.headers.get('x-cc-haha-invalid-provider-key')).toBeNull()
+        expect(tokenResponse.headers.get('x-orion-invalid-provider-key')).toBeNull()
         expect(tokenResponse.headers.get('x-should-retry')).toBeNull()
       } finally {
         globalThis.fetch = originalFetch

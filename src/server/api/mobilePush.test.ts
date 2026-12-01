@@ -33,12 +33,12 @@ test('registration endpoints never list tokens, reject client ownership and prot
 
 test('public listener derives push owner from the authenticated pairing rather than headers or body', async () => {
   const { push, directory } = service()
-  const old = process.env.CC_HAHA_LOCAL_ACCESS_TOKEN
-  process.env.CC_HAHA_LOCAL_ACCESS_TOKEN = 'fixture-only'
+  const old = process.env.ORION_LOCAL_ACCESS_TOKEN
+  process.env.ORION_LOCAL_ACCESS_TOKEN = 'fixture-only'
   let seen: ApiRequestContext | undefined
   const remote = new PublicAccessServer({ storePath: path.join(directory, 'devices.json'), serverPort: () => 3456, websocket: { message() {} }, handleStatic: async () => null, handleApiRequest: async (req, url, context) => { seen = context; return handleMobilePushApi(req, url.pathname.split('/').filter(Boolean), context!, push) } })
   remote.enable('https://push.example.test')
-  cleanups.push(() => { remote.disable(); if (old === undefined) delete process.env.CC_HAHA_LOCAL_ACCESS_TOKEN; else process.env.CC_HAHA_LOCAL_ACCESS_TOKEN = old })
+  cleanups.push(() => { remote.disable(); if (old === undefined) delete process.env.ORION_LOCAL_ACCESS_TOKEN; else process.env.ORION_LOCAL_ACCESS_TOKEN = old })
   const control = (route: string, data: unknown = {}) => remote.control(new Request(`http://localhost/api/public-access/${route}`, { method: 'POST', headers: { Authorization: 'Bearer fixture-only' }, body: JSON.stringify(data) }))
   const base = `http://127.0.0.1:${remote.status().port}`
   const send = (route: string, data: unknown) => fetch(base + route, { method: 'POST', headers: { Origin: 'https://push.example.test' }, body: JSON.stringify(data) })

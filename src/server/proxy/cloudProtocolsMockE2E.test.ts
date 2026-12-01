@@ -160,7 +160,7 @@ describe('Official-spec mock cloud servers E2E (Vertex AI, AWS Bedrock, Azure Op
 
   beforeAll(async () => {
     previousConfigDir = process.env.CLAUDE_CONFIG_DIR
-    tempConfigDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-haha-cloud-e2e-'))
+    tempConfigDir = await fs.mkdtemp(path.join(os.tmpdir(), 'orion-cloud-e2e-'))
     process.env.CLAUDE_CONFIG_DIR = tempConfigDir
     providerService = new ProviderService()
   })

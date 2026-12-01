@@ -420,14 +420,14 @@ test('Claude Official session stays on Claude transport when ChatGPT Official is
     applySafeConfigEnvironmentVariables()
     applyConfigEnvironmentVariables()
     console.log(JSON.stringify({
-      openAiFlag: process.env.CC_HAHA_OPENAI_OAUTH_PROVIDER ?? null,
+      openAiFlag: process.env.ORION_OPENAI_OAUTH_PROVIDER ?? null,
       anthropicModel: process.env.ANTHROPIC_MODEL ?? null,
       opusModel: process.env.ANTHROPIC_DEFAULT_OPUS_MODEL ?? null,
       isOpenAIModel: isOpenAIResponsesModel('claude-opus-5-5'),
       usingOpenAICodex: shouldUseOpenAICodexTransport({
         hasOpenAIAuth: true,
         isClaudeSubscriber: true,
-        forceOpenAICodex: isEnvTruthy(process.env.CC_HAHA_OPENAI_OAUTH_PROVIDER),
+        forceOpenAICodex: isEnvTruthy(process.env.ORION_OPENAI_OAUTH_PROVIDER),
         isOpenAIModel: isOpenAIResponsesModel('claude-opus-5-5'),
         hasAnthropicAuthToken: !!process.env.ANTHROPIC_AUTH_TOKEN,
         hasExplicitApiKey: false,

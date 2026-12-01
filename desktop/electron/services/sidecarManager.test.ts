@@ -397,7 +397,7 @@ describe('Electron sidecar manager', () => {
   })
 
   it('redacts JSON and escaped multiline adapter credentials before writing the host log', () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'cc-haha-feishu-host-'))
+    const dir = mkdtempSync(path.join(tmpdir(), 'orion-feishu-host-'))
     const logPath = path.join(dir, 'electron-host.log')
     const credentials = {
       app_id: 'fixture-app-id', AppSecret: 'fixture-app-secret',

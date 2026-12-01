@@ -539,10 +539,10 @@ describe('tabStore', () => {
 
   it('retains the snapshot when every saved session is unavailable', async () => {
     const saved = JSON.stringify({ openTabs: [{ sessionId: 'missing-all', title: 'Saved' }], activeTabId: 'missing-all' })
-    localStorage.setItem('cc-haha-open-tabs', saved)
+    localStorage.setItem('orion-open-tabs', saved)
     await useTabStore.getState().restoreTabs()
     expect(useTabStore.getState().tabs).toEqual([])
-    expect(localStorage.getItem('cc-haha-open-tabs')).toBe(saved)
+    expect(localStorage.getItem('orion-open-tabs')).toBe(saved)
     expect(useUIStore.getState().toasts[0]).toMatchObject({ type: 'error', action: { onClick: expect.any(Function) } })
     vi.mocked(sessionsApi.getSummary).mockResolvedValueOnce(historicalSummary('missing-all'))
     await useTabStore.getState().restoreTabs()
@@ -550,32 +550,32 @@ describe('tabStore', () => {
   })
 
   it.each(['{broken', '{"openTabs":null}', '{"openTabs":[null]}'])('reports malformed saved data without deleting it: %s', async (saved) => {
-    localStorage.setItem('cc-haha-open-tabs', saved)
+    localStorage.setItem('orion-open-tabs', saved)
     await useTabStore.getState().restoreTabs()
-    expect(localStorage.getItem('cc-haha-open-tabs')).toBe(saved)
+    expect(localStorage.getItem('orion-open-tabs')).toBe(saved)
     expect(useUIStore.getState().toasts[0]?.type).toBe('error')
   })
 
   it('keeps saved tabs and offers retry when the recent session list is offline', async () => {
     const saved = JSON.stringify({ openTabs: [{ sessionId: 'list-offline', title: 'Saved' }], activeTabId: 'list-offline' })
-    localStorage.setItem('cc-haha-open-tabs', saved)
+    localStorage.setItem('orion-open-tabs', saved)
     vi.mocked(sessionsApi.list).mockRejectedValueOnce(new ApiError(503, 'offline'))
     await useTabStore.getState().restoreTabs()
-    expect(localStorage.getItem('cc-haha-open-tabs')).toBe(saved)
+    expect(localStorage.getItem('orion-open-tabs')).toBe(saved)
     expect(useUIStore.getState().toasts[0]).toMatchObject({ type: 'error', action: { onClick: expect.any(Function) } })
   })
 
   it('reports storage write failures and offers to retry saving current tabs', async () => {
     useTabStore.getState().openTab('save-before', 'Before')
-    const saved = localStorage.getItem('cc-haha-open-tabs')
+    const saved = localStorage.getItem('orion-open-tabs')
     const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota exceeded') })
     useTabStore.getState().openTab('save-after', 'After')
-    expect(localStorage.getItem('cc-haha-open-tabs')).toBe(saved)
+    expect(localStorage.getItem('orion-open-tabs')).toBe(saved)
     expect(useTabStore.getState().activeTabId).toBe('save-after')
     expect(useUIStore.getState().toasts[0]?.type).toBe('error')
     write.mockRestore()
     useUIStore.getState().toasts[0]!.action!.onClick()
-    expect(JSON.parse(localStorage.getItem('cc-haha-open-tabs')!).activeTabId).toBe('save-after')
+    expect(JSON.parse(localStorage.getItem('orion-open-tabs')!).activeTabId).toBe('save-after')
   })
 
   it('does not activate or hydrate restored history after a user opens a tab during its lookup', async () => {

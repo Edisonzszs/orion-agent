@@ -95,15 +95,15 @@ export async function installUsageMenuBarTray({
     icon = icon.resize({ width: 16, height: 16 })
   }
   const tray = new Tray(icon)
-  const defaultTooltip = `${app.name || 'Claude Code Haha'} — Usage`
+  const defaultTooltip = `${app.name || 'Orion Agent'} — Usage`
   tray.setToolTip(defaultTooltip)
   tray.on('click', toggleUsageWidget)
   tray.on('right-click', () => {
     tray.popUpContextMenu(Menu.buildFromTemplate([
       { label: 'Toggle Usage Widget', click: toggleUsageWidget },
-      { label: 'Show Claude Code Haha', click: showMain },
+      { label: 'Show Orion Agent', click: showMain },
       { type: 'separator' },
-      { label: 'Quit Claude Code Haha', click: quit },
+      { label: 'Quit Orion Agent', click: quit },
     ]))
   })
 

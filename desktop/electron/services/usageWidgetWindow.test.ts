@@ -58,7 +58,7 @@ describe('UsageWidgetWindowController', () => {
   })
 
   it('persists and reloads window position and compact/alwaysOnTop preferences', () => {
-    const tmp = mkdtempSync(path.join(os.tmpdir(), 'cc-haha-usage-widget-'))
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'orion-usage-widget-'))
     try {
       const env = { CLAUDE_CONFIG_DIR: tmp }
       writeUsageWidgetWindowState({ x: 320, y: 40, compact: true, alwaysOnTop: true, snappedTop: true }, env, tmp)

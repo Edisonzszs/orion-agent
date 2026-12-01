@@ -344,7 +344,7 @@ export class ElectronServerRuntime {
   }
 
   restartAdaptersSidecars(target?: 'wechat'): Promise<void> {
-    if (this.migrationActive || this.baseEnv.CC_HAHA_MIGRATION_VALIDATION === '1') return Promise.reject(new Error('Data migration is in progress'))
+    if (this.migrationActive || this.baseEnv.ORION_MIGRATION_VALIDATION === '1') return Promise.reject(new Error('Data migration is in progress'))
     if (this.adapterRestartPromise) {
       return this.adapterRestartTarget === target ? this.adapterRestartPromise
         : this.adapterRestartPromise.then(() => this.restartAdaptersSidecars(target))
@@ -635,13 +635,13 @@ export class ElectronServerRuntime {
   ): NodeJS.ProcessEnv {
     const next: NodeJS.ProcessEnv = {
       ...this.withLocalAccessToken(env),
-      CC_HAHA_PET_ACCESS_TOKEN: this.petAccessToken,
-      CC_HAHA_USAGE_WIDGET_ACCESS_TOKEN: this.usageWidgetAccessToken,
-      CC_HAHA_P2P_ENDPOINT_TOKEN: this.p2pEndpointToken,
+      ORION_PET_ACCESS_TOKEN: this.petAccessToken,
+      ORION_USAGE_WIDGET_ACCESS_TOKEN: this.usageWidgetAccessToken,
+      ORION_P2P_ENDPOINT_TOKEN: this.p2pEndpointToken,
     }
     if (browserBridgeUrl) {
-      next.CC_HAHA_BROWSER_BRIDGE_URL = browserBridgeUrl
-      next.CC_HAHA_BROWSER_BRIDGE_TOKEN = this.browserBridgeToken
+      next.ORION_BROWSER_BRIDGE_URL = browserBridgeUrl
+      next.ORION_BROWSER_BRIDGE_TOKEN = this.browserBridgeToken
     }
     return next
   }

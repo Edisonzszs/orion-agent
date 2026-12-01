@@ -30,9 +30,9 @@ export type WebLocalStorageLike = {
   setItem(key: string, value: string): void
 }
 
-export const preferencesKey = 'cc-haha.mobile.preferences'
-export const desktopThemeKey = 'cc-haha-theme'
-export const desktopFollowSystemKey = 'cc-haha-follow-system-theme'
+export const preferencesKey = 'orion.mobile.preferences'
+export const desktopThemeKey = 'orion-theme'
+export const desktopFollowSystemKey = 'orion-follow-system-theme'
 
 function normalizeAppearance(input: unknown): Appearance {
   if (input === 'light' || input === 'dark' || input === 'system') return input
@@ -65,8 +65,8 @@ function getBrowserLocalStorage(): WebLocalStorageLike | null {
 
 /**
  * 在同源 Web / H5 环境下，当移动端偏好尚未落盘时，读取桌面端的主题配置作为初始外观：
- * `cc-haha-follow-system-theme === '1'` → `'system'`；
- * `'0'`（或仅存在旧版 `cc-haha-theme`）→ 暗色值映射为 `'dark'`，其余为 `'light'`。
+ * `orion-follow-system-theme === '1'` → `'system'`；
+ * `'0'`（或仅存在旧版 `orion-theme`）→ 暗色值映射为 `'dark'`，其余为 `'light'`。
  */
 export function readDesktopWebAppearance(
   webStorage?: WebLocalStorageLike | null

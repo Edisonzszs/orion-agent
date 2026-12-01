@@ -23,11 +23,11 @@ let directory: string
 let context: ToolUseContext
 let saved: Record<string, string | undefined>
 const keys = [
-  'HOME', 'CLAUDE_CONFIG_DIR', 'CC_HAHA_TEAM_REVIEW_REQUIRED', 'CC_HAHA_TEAM_LEADER_RUNTIME', 'CLAUDE_CODE_SUBAGENT_MODEL',
+  'HOME', 'CLAUDE_CONFIG_DIR', 'ORION_TEAM_REVIEW_REQUIRED', 'ORION_TEAM_LEADER_RUNTIME', 'CLAUDE_CODE_SUBAGENT_MODEL',
   'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL',
   'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL',
   'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_AZURE_OPENAI',
-  'CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS', 'CC_HAHA_AGENT_TEAMS_ENABLED',
+  'CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS', 'ORION_AGENT_TEAMS_ENABLED',
 ]
 
 beforeEach(async () => {
@@ -35,10 +35,10 @@ beforeEach(async () => {
   saved = Object.fromEntries(keys.map(key => [key, process.env[key]]))
   process.env.HOME = directory
   process.env.CLAUDE_CONFIG_DIR = directory
-  process.env.CC_HAHA_TEAM_REVIEW_REQUIRED = '1'
+  process.env.ORION_TEAM_REVIEW_REQUIRED = '1'
   process.env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = '1'
-  process.env.CC_HAHA_AGENT_TEAMS_ENABLED = '1'
-  process.env.CC_HAHA_TEAM_LEADER_RUNTIME = JSON.stringify({ providerId: 'fake-provider', modelId: 'fake-model' })
+  process.env.ORION_AGENT_TEAMS_ENABLED = '1'
+  process.env.ORION_TEAM_LEADER_RUNTIME = JSON.stringify({ providerId: 'fake-provider', modelId: 'fake-model' })
   delete process.env.CLAUDE_CODE_SUBAGENT_MODEL
   let state = { ...getDefaultAppState(), mainLoopModel: 'fake-model', inbox: { messages: [] } } as ReturnType<ToolUseContext['getAppState']>
   context = {
@@ -259,7 +259,7 @@ describe('whole-team planning tools', () => {
       // A Claude Official lead: its tier suggestions are concrete choices, not
       // something normalized away, yet the user's pin still wins.
       for (const key of ['ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL']) delete process.env[key]
-      process.env.CC_HAHA_TEAM_LEADER_RUNTIME = JSON.stringify({ providerId: 'claude-official', modelId: 'claude-opus-4-7' })
+      process.env.ORION_TEAM_LEADER_RUNTIME = JSON.stringify({ providerId: 'claude-official', modelId: 'claude-opus-4-7' })
       context.options.mainLoopModel = 'claude-opus-4-7'
 
       const member = resolveProposedTeamPlan(proposal('sonnet', 'claude-official', 'pinned-reviewer'), context).members[0]!

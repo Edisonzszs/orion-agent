@@ -29,7 +29,7 @@ describe('browserUse/config', () => {
   let tempRoot: string
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(join(tmpdir(), 'cc-haha-browser-config-'))
+    tempRoot = mkdtempSync(join(tmpdir(), 'orion-browser-config-'))
     invalidateBrowserUseConfigCache()
   })
 

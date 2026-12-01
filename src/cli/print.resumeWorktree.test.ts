@@ -31,7 +31,7 @@ async function resumeAfterEnterWorktree(options: { worktreeExists: boolean }) {
     return new Response(completion(), { headers: { 'content-type': 'text/event-stream' } })
   } })
   const env = createSandboxedTestEnvironment(home, {
-    NODE_ENV: 'production', CI: '1', CC_HAHA_SKIP_DOTENV: '1', CALLER_DIR: repo,
+    NODE_ENV: 'production', CI: '1', ORION_SKIP_DOTENV: '1', CALLER_DIR: repo,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1',
     ANTHROPIC_API_KEY: 'fixture-key', ANTHROPIC_BASE_URL: server.url.origin,

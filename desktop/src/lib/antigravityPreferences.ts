@@ -16,10 +16,10 @@ export type AntigravityCachedCatalog = {
   version?: string
 }
 
-export const ANTIGRAVITY_ENABLED_STORAGE_KEY = 'cc-haha-antigravity-enabled'
-export const ANTIGRAVITY_LAST_ENGINE_STORAGE_KEY = 'cc-haha-composer-engine'
-export const ANTIGRAVITY_LAST_SELECTION_STORAGE_KEY = 'cc-haha-antigravity-last-selection'
-export const ANTIGRAVITY_CACHED_CATALOG_STORAGE_KEY = 'cc-haha-antigravity-cached-catalog'
+export const ANTIGRAVITY_ENABLED_STORAGE_KEY = 'orion-antigravity-enabled'
+export const ANTIGRAVITY_LAST_ENGINE_STORAGE_KEY = 'orion-composer-engine'
+export const ANTIGRAVITY_LAST_SELECTION_STORAGE_KEY = 'orion-antigravity-last-selection'
+export const ANTIGRAVITY_CACHED_CATALOG_STORAGE_KEY = 'orion-antigravity-cached-catalog'
 
 function isValidAntigravityEffort(value: unknown): value is ReasoningEffortLevel {
   return typeof value === 'string' && (ANTIGRAVITY_ACP_DEFAULT_EFFORTS as readonly string[]).includes(value)

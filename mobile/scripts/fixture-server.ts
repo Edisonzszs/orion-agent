@@ -24,7 +24,7 @@ import type {
 } from '../src/core/operations'
 
 export const FIXTURE_TOKEN = 'mobile-fixture'
-const FIXTURE_ROOT = '/fixture/cc-haha-demo'
+const FIXTURE_ROOT = '/fixture/orion-demo'
 const MODES = [
   'default',
   'acceptEdits',
@@ -1413,7 +1413,7 @@ export function startFixtureServer({
       if (path === '/api/filesystem/browse' && method === 'GET') {
         const currentPath = url.searchParams.get('path') || '/fixture'
         const tree: Record<string, string[]> = {
-          '/fixture': ['cc-haha-demo', '中文项目', 'empty'],
+          '/fixture': ['orion-demo', '中文项目', 'empty'],
           [FIXTURE_ROOT]: ['src', 'mobile'],
           [`${FIXTURE_ROOT}/src`]: [],
           [`${FIXTURE_ROOT}/mobile`]: [],
@@ -1556,7 +1556,7 @@ export function startFixtureServer({
       if (path === '/api/providers/auth-status')
         return json({
           hasAuth: true,
-          source: 'cc-haha-provider',
+          source: 'orion-provider',
           activeProvider: 'Fixture API',
         })
       if (path === '/api/providers/presets')
@@ -1802,9 +1802,9 @@ export function startFixtureServer({
             {
               projectPath: FIXTURE_ROOT,
               realPath: FIXTURE_ROOT,
-              projectName: 'cc-haha-demo · Fixture',
+              projectName: 'orion-demo · Fixture',
               isGit: true,
-              repoName: 'cc-haha-demo',
+              repoName: 'orion-demo',
               branch: 'main',
               modifiedAt: new Date().toISOString(),
               sessionCount: sessions.size,
@@ -2193,7 +2193,7 @@ export function startFixtureServer({
           return json({
             state: 'ok',
             workDir: FIXTURE_ROOT,
-            repoName: 'cc-haha-demo',
+            repoName: 'orion-demo',
             branch: 'main',
             isGitRepo: true,
             changedFiles: [

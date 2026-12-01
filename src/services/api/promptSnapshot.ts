@@ -97,14 +97,14 @@ let resolveSnapshotPath: () => string = getPromptSnapshotPath
 
 function isDesktopEntrypoint(): boolean {
   const entrypoint =
-    process.env.CC_HAHA_TRANSCRIPT_ENTRYPOINT?.trim() ||
+    process.env.ORION_TRANSCRIPT_ENTRYPOINT?.trim() ||
     process.env.CLAUDE_CODE_ENTRYPOINT?.trim()
   return entrypoint !== undefined && DESKTOP_ENTRYPOINTS.has(entrypoint)
 }
 
 function isEnabled(): boolean {
   if (!isDesktopEntrypoint()) return false
-  const flag = process.env.CC_HAHA_PROMPT_SNAPSHOT
+  const flag = process.env.ORION_PROMPT_SNAPSHOT
   if (flag !== undefined && FALSY_FLAG_VALUES.has(flag.trim().toLowerCase())) {
     return false
   }

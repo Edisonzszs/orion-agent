@@ -11,7 +11,7 @@ const originalFetch = globalThis.fetch
 
 describe('analyzeContextUsage', () => {
   beforeAll(async () => {
-    configDir = await mkdtemp(join(tmpdir(), 'cc-haha-analyze-context-'))
+    configDir = await mkdtemp(join(tmpdir(), 'orion-analyze-context-'))
     const fixtureEnv = createSandboxedTestEnvironment(configDir, {
       ANTHROPIC_BASE_URL: 'http://127.0.0.1:9',
       ANTHROPIC_API_KEY: 'sk-ant-test-fake',

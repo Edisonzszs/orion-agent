@@ -22,7 +22,7 @@ import type { AntigravityMcpServerConfig } from './antigravityAcp.js'
 import { createAntigravityMcpHttpHost } from './antigravityMcpHttpHost.js'
 import type { BrowserUseService } from './browserUseService.js'
 
-export const ANTIGRAVITY_BROWSER_USE_SERVER_NAME = 'cc-haha-browser-use'
+export const ANTIGRAVITY_BROWSER_USE_SERVER_NAME = 'orion-browser-use'
 
 export type AntigravityBrowserUseServiceLike = Pick<
   BrowserUseService,
@@ -63,7 +63,7 @@ const BROWSER_MCP_TOOL_PREFIX_RE = /^mcp_{1,2}cc[-_]haha[-_]browser[-_]use_{1,2}
 
 /**
  * Resolve an ACP tool name emitted by `agy acp` for our injected Browser Use MCP
- * server (e.g. `mcp_cc-haha-browser-use_BrowserSnapshot`) back to cc-haha's
+ * server (e.g. `mcp_orion-browser-use_BrowserSnapshot`) back to cc-haha's
  * canonical `Browser*` tool name. Returns `undefined` for any unrelated tool.
  */
 export function resolveAntigravityBrowserUseToolName(

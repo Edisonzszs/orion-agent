@@ -6,7 +6,7 @@ import { createSandboxedTestEnvironment } from '../../../../scripts/pr/test-envi
 import { setAgentProfile } from '../../agentProfile.js'
 
 const originalEnv = { ...process.env }
-const sandboxHome = mkdtempSync(join(tmpdir(), 'cc-haha-general-fallback-'))
+const sandboxHome = mkdtempSync(join(tmpdir(), 'orion-general-fallback-'))
 for (const key of Object.keys(process.env)) delete process.env[key]
 Object.assign(
   process.env,

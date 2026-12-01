@@ -149,7 +149,7 @@ for (const origin of ['https://workstation-fixture.trycloudflare.com', 'https://
     const restored = await repository.load()
     expect(restored.hosts).toEqual([{ id: 'b', name: 'Office', url: origin, auth: 'remote' }])
     expect(await repository.credential('b')).toBe('native_fake')
-    const raw = metadata.get('cc-haha.hosts')!
+    const raw = metadata.get('orion.hosts')!
     expect(raw).not.toContain('fake-secret')
     expect(raw).not.toContain('native_fake')
     expect(raw).not.toContain('/remote')

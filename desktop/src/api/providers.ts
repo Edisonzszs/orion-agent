@@ -42,7 +42,7 @@ type OfficialProviderModelsResponse = {
 }
 type AuthStatusResponse = {
   hasAuth: boolean
-  source: 'cc-haha-provider' | 'claude-oauth' | 'openai-oauth' | 'grok-oauth' | 'deepseek-oauth' | 'antigravity-acp' | 'original-settings' | 'env' | 'none'
+  source: 'orion-provider' | 'claude-oauth' | 'openai-oauth' | 'grok-oauth' | 'deepseek-oauth' | 'antigravity-acp' | 'original-settings' | 'env' | 'none'
   activeProvider?: string
   antigravityStatus?: AntigravityStatusState
   localAgentStatus?: AntigravityStatusState

@@ -6186,7 +6186,7 @@ export const useChatStore = create<ChatStore>((setState, get) => {
           dedupeKey: `computer-use-permission:${msg.requestId}`,
           cooldownScope: 'permission-prompt',
           requestAttention: true,
-          title: 'Claude Code Haha 需要你的确认',
+          title: 'Orion Agent 需要你的确认',
           body: msg.request.reason || '操作电脑正在等待允许。',
           target: { type: 'session', sessionId },
         })

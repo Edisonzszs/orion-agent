@@ -675,10 +675,10 @@ describe('providerStore Antigravity ACP status', () => {
     const { useProviderStore } = await import('./providerStore')
     useProviderStore.getState().setAntigravityEnabled(false)
     expect(useProviderStore.getState().antigravityEnabled).toBe(false)
-    expect(window.localStorage.getItem('cc-haha-antigravity-enabled')).toBe('0')
+    expect(window.localStorage.getItem('orion-antigravity-enabled')).toBe('0')
 
     useProviderStore.getState().setAntigravityEnabled(true)
     expect(useProviderStore.getState().antigravityEnabled).toBe(true)
-    expect(window.localStorage.getItem('cc-haha-antigravity-enabled')).toBe('1')
+    expect(window.localStorage.getItem('orion-antigravity-enabled')).toBe('1')
   })
 })

@@ -270,7 +270,7 @@ export function resolveDesktopUpdateProxyFetchOptions(
 
 function defaultCacheDir(): string {
   const uid = typeof process.getuid === 'function' ? String(process.getuid()) : 'user'
-  return path.join(os.tmpdir(), `cc-haha-mobile-updates-${uid}`)
+  return path.join(os.tmpdir(), `orion-mobile-updates-${uid}`)
 }
 
 type CachedManifestEntry = {

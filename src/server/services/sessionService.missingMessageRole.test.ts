@@ -13,7 +13,7 @@ import { SessionService } from './sessionService.js'
 import { projectTrajectoryRows, type ProjectionEntry } from './trajectoryProjection.js'
 
 const sessionId = '2a044b6e-30cf-48cd-869a-86550731887a'
-const environmentKeys = ['CLAUDE_CONFIG_DIR', 'CC_HAHA_LOCAL_INDEX', 'HOME', 'USERPROFILE'] as const
+const environmentKeys = ['CLAUDE_CONFIG_DIR', 'ORION_LOCAL_INDEX', 'HOME', 'USERPROFILE'] as const
 
 let directory: string
 let transcriptPath: string
@@ -24,7 +24,7 @@ beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'session-missing-role-1993-'))
   previous = Object.fromEntries(environmentKeys.map(key => [key, process.env[key]]))
   process.env.CLAUDE_CONFIG_DIR = directory
-  process.env.CC_HAHA_LOCAL_INDEX = 'off'
+  process.env.ORION_LOCAL_INDEX = 'off'
   process.env.HOME = directory
   process.env.USERPROFILE = directory
   const projectDir = join(directory, 'projects', 'fixture-project')

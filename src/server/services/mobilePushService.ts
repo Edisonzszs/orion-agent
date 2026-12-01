@@ -30,7 +30,7 @@ const deliveryKeys = ['channels', 'timeSensitive', 'liveActivity', 'showCommand'
 const validDelivery = (value: unknown) => record(value) && Object.keys(value).every(key => deliveryKeys.includes(key)) &&
   (value.channels === undefined || value.channels === 'split') && (value.timeSensitive === undefined || typeof value.timeSensitive === 'boolean') &&
   (value.liveActivity === undefined || value.liveActivity === 'running' || value.liveActivity === 'decisions') && (value.showCommand === undefined || typeof value.showCommand === 'boolean')
-const androidChannel = (delivery: PushDeliveryOptions | undefined, event: 'decision' | 'completed' | 'error') => delivery?.channels === 'split' ? event === 'decision' ? 'cc-haha-decisions' : event === 'completed' ? 'cc-haha-completed' : 'cc-haha-errors' : 'cc-haha'
+const androidChannel = (delivery: PushDeliveryOptions | undefined, event: 'decision' | 'completed' | 'error') => delivery?.channels === 'split' ? event === 'decision' ? 'orion-decisions' : event === 'completed' ? 'orion-completed' : 'orion-errors' : 'cc-haha'
 const time = (value: unknown) => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
 type Alert = { title: string; body: string; category: 'cchahaTool' | 'cchahaDecision' | 'cchahaResult'; channel: string; timeSensitive: boolean; data: Record<string, string> }
 /** One alert, in the wire format of the registration's provider. */

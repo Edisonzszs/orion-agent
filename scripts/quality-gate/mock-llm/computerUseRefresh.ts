@@ -147,7 +147,7 @@ export async function runComputerUseRefreshScenario(rootDir: string, artifactDir
       env: {
         ...sandbox.env,
         CALLER_DIR: workDir,
-        CC_HAHA_SKIP_DOTENV: '1',
+        ORION_SKIP_DOTENV: '1',
         ANTHROPIC_BASE_URL: upstream.url,
         ANTHROPIC_API_KEY: 'mock-api-key',
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',

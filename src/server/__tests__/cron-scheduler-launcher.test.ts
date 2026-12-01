@@ -449,7 +449,7 @@ describe('cron scheduler launcher resolution', () => {
     expect(env.ORION_LOCAL_ACCESS_TOKEN).toBe('desktop-local-secret')
     expect(env.CLAUDE_CODE_ATTRIBUTION_HEADER).toBe('0')
     expect(env.CLAUDE_CODE_ENTRYPOINT).toBe('sdk-cli')
-    expect(env.CC_HAHA_TRANSCRIPT_ENTRYPOINT).toBe('claude-desktop')
+    expect(env.ORION_TRANSCRIPT_ENTRYPOINT).toBe('claude-desktop')
   })
 
   unixOnly('executeTask applies direct, system, and manual network settings to the sidecar', async () => {
@@ -864,7 +864,7 @@ for await (const line of input) {
 }
 `)
     const env = createSandboxedTestEnvironment(root, {
-      CLAUDE_CONFIG_DIR: path.join(root, 'config'), CLAUDE_CLI_PATH: cliPath, CC_HAHA_TASK_TIMEOUT_MS: '5000',
+      CLAUDE_CONFIG_DIR: path.join(root, 'config'), CLAUDE_CLI_PATH: cliPath, ORION_TASK_TIMEOUT_MS: '5000',
       DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', DISABLE_AUTOUPDATER: '1',
     })
     for (const key of Object.keys(process.env)) delete process.env[key]

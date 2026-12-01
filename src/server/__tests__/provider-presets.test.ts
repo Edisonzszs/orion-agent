@@ -261,7 +261,7 @@ describe('provider presets API', () => {
     expect(deepseek?.defaultModels.haiku).toBe('deepseek-flash[1m]')
     expect(deepseek?.defaultModels.sonnet).toBe('deepseek-flash[1m]')
     expect(deepseek?.defaultModels.opus).toBe('deepseek-flash[1m]')
-    expect(deepseek?.defaultEnv?.CC_HAHA_SEND_DISABLED_THINKING).toBeUndefined()
+    expect(deepseek?.defaultEnv?.ORION_SEND_DISABLED_THINKING).toBeUndefined()
     expect(deepseek?.defaultEnv).toEqual({})
     expect(zhipu?.baseUrl).toBe('https://open.bigmodel.cn/api/anthropic')
     expect(zhipu?.regionalEndpoints).toEqual([

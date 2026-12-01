@@ -248,7 +248,7 @@ export function resolveOpenAIReasoningEffortWithPriority(
 export function isOpenAIResponsesModel(model: string): boolean {
   // The official runtime selects the transport even for newly published IDs
   // and Claude tier aliases, so capability checks must follow that same route.
-  return isEnvTruthy(readProviderEnv('CC_HAHA_OPENAI_OAUTH_PROVIDER')) ||
+  return isEnvTruthy(readProviderEnv('ORION_OPENAI_OAUTH_PROVIDER')) ||
     isOpenAIReasoningModel(model)
 }
 

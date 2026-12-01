@@ -25,10 +25,10 @@ let tmpDir: string
 const saved: Record<string, string | undefined> = {}
 const ENV_KEYS = [
   'CLAUDE_CONFIG_DIR',
-  'CC_HAHA_LOCAL_INDEX',
-  'CC_HAHA_TRACE_API_CALLS',
+  'ORION_LOCAL_INDEX',
+  'ORION_TRACE_API_CALLS',
   'CLAUDE_CODE_ENTRYPOINT',
-  'CC_HAHA_TRANSCRIPT_ENTRYPOINT',
+  'ORION_TRANSCRIPT_ENTRYPOINT',
 ] as const
 
 beforeEach(async () => {
@@ -145,7 +145,7 @@ describe('GET /api/sessions/:id/trace/near', () => {
       { id: 'call-sub', querySource: 'agent:builtin', agentId: 'explore42' },
     ])
 
-    process.env.CC_HAHA_LOCAL_INDEX = 'off'
+    process.env.ORION_LOCAL_INDEX = 'off'
     clearTraceCaptureStateForTests()
     const scanned = await near('near-scopes', at(0), at(2))
     expect(scanned.calls.map(call => ({ id: call.id, querySource: call.querySource, agentId: call.agentId }))).toEqual([
@@ -220,22 +220,22 @@ describe('GET /api/sessions/:id/trace/near', () => {
     }
   })
 
-  test('shouldCaptureApiTrace honors CC_HAHA_TRANSCRIPT_ENTRYPOINT for custom providers and team workers, and respects falsy CC_HAHA_TRACE_API_CALLS', async () => {
-    delete process.env.CC_HAHA_TRACE_API_CALLS
+  test('shouldCaptureApiTrace honors ORION_TRANSCRIPT_ENTRYPOINT for custom providers and team workers, and respects falsy ORION_TRACE_API_CALLS', async () => {
+    delete process.env.ORION_TRACE_API_CALLS
     await updateTraceCaptureSettings({ enabled: true })
 
     process.env.CLAUDE_CODE_ENTRYPOINT = 'sdk-cli'
-    delete process.env.CC_HAHA_TRANSCRIPT_ENTRYPOINT
+    delete process.env.ORION_TRANSCRIPT_ENTRYPOINT
     expect(shouldCaptureApiTrace()).toBe(false)
 
-    process.env.CC_HAHA_TRANSCRIPT_ENTRYPOINT = 'claude-desktop'
+    process.env.ORION_TRANSCRIPT_ENTRYPOINT = 'claude-desktop'
     expect(shouldCaptureApiTrace()).toBe(true)
 
-    process.env.CC_HAHA_TRANSCRIPT_ENTRYPOINT = 'claude-desktop-team-worker'
+    process.env.ORION_TRANSCRIPT_ENTRYPOINT = 'claude-desktop-team-worker'
     expect(shouldCaptureApiTrace()).toBe(true)
 
     // Side-chat safeguard: explicit 0 disables capture even with desktop transcript entrypoint.
-    process.env.CC_HAHA_TRACE_API_CALLS = '0'
+    process.env.ORION_TRACE_API_CALLS = '0'
     expect(shouldCaptureApiTrace()).toBe(false)
   })
 
@@ -271,10 +271,10 @@ describe('GET /api/sessions/:id/trace/near', () => {
 
     expect(seen).toHaveLength(2)
     expect(seen[0]!.headers.get('x-claude-code-session-id')).toBe('sess-proxy-headers')
-    expect(seen[0]!.headers.get('x-cc-haha-trace-agent-id')).toBe('explore42')
-    expect(seen[0]!.headers.get('x-cc-haha-trace-query-source')).toBe('agent:builtin')
+    expect(seen[0]!.headers.get('x-orion-trace-agent-id')).toBe('explore42')
+    expect(seen[0]!.headers.get('x-orion-trace-query-source')).toBe('agent:builtin')
 
-    expect(seen[1]!.headers.get('x-cc-haha-trace-agent-id')).toBeNull()
-    expect(seen[1]!.headers.get('x-cc-haha-trace-query-source')).toBeNull()
+    expect(seen[1]!.headers.get('x-orion-trace-agent-id')).toBeNull()
+    expect(seen[1]!.headers.get('x-orion-trace-query-source')).toBeNull()
   })
 })

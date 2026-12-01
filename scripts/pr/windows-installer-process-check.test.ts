@@ -125,16 +125,16 @@ SectionEnd
   })
 
   test.skipIf(process.platform !== 'win32')('drops an inherited foreign PSModulePath before PowerShell children start in native NSIS', () => {
-    const compiler = process.env.CC_HAHA_TEST_MAKENSIS ?? path.join(
+    const compiler = process.env.ORION_TEST_MAKENSIS ?? path.join(
       process.env.LOCALAPPDATA ?? '', 'electron-builder', 'Cache', 'nsis',
       'nsis-3.0.4.1-nsis-3.0.4.1', 'Bin', 'makensis.exe',
     )
-    const templates = process.env.CC_HAHA_TEST_NSIS_TEMPLATES
+    const templates = process.env.ORION_TEST_NSIS_TEMPLATES
       ?? path.resolve('desktop/node_modules/app-builder-lib/templates/nsis')
     if (!existsSync(compiler) || !existsSync(path.join(templates, 'include/allowOnlyOneInstallerInstance.nsh'))) {
-      throw new Error('Native NSIS regression requires electron-builder dependencies and its cached compiler, or CC_HAHA_TEST_MAKENSIS/CC_HAHA_TEST_NSIS_TEMPLATES')
+      throw new Error('Native NSIS regression requires electron-builder dependencies and its cached compiler, or ORION_TEST_MAKENSIS/ORION_TEST_NSIS_TEMPLATES')
     }
-    const root = mkdtempSync(path.join(tmpdir(), 'cc-haha-nsis-psmodulepath-'))
+    const root = mkdtempSync(path.join(tmpdir(), 'orion-nsis-psmodulepath-'))
     // Stands in for PowerShell 7's Microsoft.PowerShell.Security: listed ahead
     // of the Windows PowerShell modules, it shadows Get-ExecutionPolicy and
     // fails to load in 5.1, as the real PowerShell 7 module does.
@@ -184,8 +184,8 @@ SilentInstall silent
 Name "Isolated PowerShell module path regression"
 OutFile "${executable}"
 !addincludedir "${templates}\include"
-!define APP_GUID "cc-haha-nsis-test-no-user-state"
-!define UNINSTALL_APP_KEY "cc-haha-nsis-test-no-user-state"
+!define APP_GUID "orion-nsis-test-no-user-state"
+!define UNINSTALL_APP_KEY "orion-nsis-test-no-user-state"
 !define APP_FILENAME "isolated-test"
 !define PRODUCT_FILENAME "isolated-test"
 !define BUILD_RESOURCES_DIR "${path.resolve('desktop/build')}"
@@ -240,7 +240,7 @@ SectionEnd
     // block forever and froze setup and the silent uninstaller.
     expect(installerHook).not.toContain('USERNAME eq')
     expect(installerHook).toContain(
-      'nsExec::Exec /TIMEOUT=30000 \'"$CmdPath" /D /C tasklist /FO CSV /NH > "$PLUGINSDIR\\cc-haha-processes.csv"\'',
+      'nsExec::Exec /TIMEOUT=30000 \'"$CmdPath" /D /C tasklist /FO CSV /NH > "$PLUGINSDIR\\orion-processes.csv"\'',
     )
     expect(installerHook).toContain('nsExec::Exec /TIMEOUT=30000 \'"$SYSDIR\\findstr.exe" /I /L')
     expect(installerHook).toContain('tasklist process enumeration failed')

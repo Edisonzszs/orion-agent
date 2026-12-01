@@ -11,11 +11,11 @@ afterEach(() => {
 })
 const config = {
   name: 'cc-haha',
-  slug: 'cc-haha-mobile',
+  slug: 'orion-mobile',
   android: { package: 'app.cchaha.mobile', permissions: ['CAMERA'] },
 }
 function fixture(value: unknown) {
-  const directory = mkdtempSync(join(tmpdir(), 'cc-haha-fcm-config-'))
+  const directory = mkdtempSync(join(tmpdir(), 'orion-fcm-config-'))
   directories.push(directory)
   const file = join(directory, 'google-services.json')
   writeFileSync(file, JSON.stringify(value))

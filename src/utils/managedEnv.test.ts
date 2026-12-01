@@ -19,15 +19,15 @@ const originalEnv = {
   ANTHROPIC_AUTH_TOKEN: process.env.ANTHROPIC_AUTH_TOKEN,
   ANTHROPIC_MODEL: process.env.ANTHROPIC_MODEL,
   ANTHROPIC_DEFAULT_OPUS_MODEL: process.env.ANTHROPIC_DEFAULT_OPUS_MODEL,
-  CC_HAHA_OPENAI_OAUTH_PROVIDER: process.env.CC_HAHA_OPENAI_OAUTH_PROVIDER,
+  ORION_OPENAI_OAUTH_PROVIDER: process.env.ORION_OPENAI_OAUTH_PROVIDER,
   OPENAI_CODEX_OAUTH_FILE: process.env.OPENAI_CODEX_OAUTH_FILE,
-  CC_HAHA_GROK_OAUTH_PROVIDER: process.env.CC_HAHA_GROK_OAUTH_PROVIDER,
-  CC_HAHA_DEEPSEEK_OAUTH_PROVIDER: process.env.CC_HAHA_DEEPSEEK_OAUTH_PROVIDER,
+  ORION_GROK_OAUTH_PROVIDER: process.env.ORION_GROK_OAUTH_PROVIDER,
+  ORION_DEEPSEEK_OAUTH_PROVIDER: process.env.ORION_DEEPSEEK_OAUTH_PROVIDER,
   CLAUDE_CODE_SUBAGENT_MODEL: process.env.CLAUDE_CODE_SUBAGENT_MODEL,
-  CC_HAHA_IMAGE_PROVIDER_KIND: process.env.CC_HAHA_IMAGE_PROVIDER_KIND,
-  CC_HAHA_IMAGE_PROVIDER_ID: process.env.CC_HAHA_IMAGE_PROVIDER_ID,
-  CC_HAHA_IMAGE_MODEL: process.env.CC_HAHA_IMAGE_MODEL,
-  CC_HAHA_IMAGE_PROTOCOL: process.env.CC_HAHA_IMAGE_PROTOCOL,
+  ORION_IMAGE_PROVIDER_KIND: process.env.ORION_IMAGE_PROVIDER_KIND,
+  ORION_IMAGE_PROVIDER_ID: process.env.ORION_IMAGE_PROVIDER_ID,
+  ORION_IMAGE_MODEL: process.env.ORION_IMAGE_MODEL,
+  ORION_IMAGE_PROTOCOL: process.env.ORION_IMAGE_PROTOCOL,
   CLAUDE_CODE_PROVIDER_MAX_OUTPUT_TOKENS: process.env.CLAUDE_CODE_PROVIDER_MAX_OUTPUT_TOKENS,
 }
 
@@ -60,15 +60,15 @@ describe('managedEnv', () => {
     delete process.env.ANTHROPIC_AUTH_TOKEN
     delete process.env.ANTHROPIC_MODEL
     delete process.env.ANTHROPIC_DEFAULT_OPUS_MODEL
-    delete process.env.CC_HAHA_OPENAI_OAUTH_PROVIDER
+    delete process.env.ORION_OPENAI_OAUTH_PROVIDER
     delete process.env.OPENAI_CODEX_OAUTH_FILE
-    delete process.env.CC_HAHA_GROK_OAUTH_PROVIDER
-    delete process.env.CC_HAHA_DEEPSEEK_OAUTH_PROVIDER
+    delete process.env.ORION_GROK_OAUTH_PROVIDER
+    delete process.env.ORION_DEEPSEEK_OAUTH_PROVIDER
     delete process.env.CLAUDE_CODE_SUBAGENT_MODEL
-    delete process.env.CC_HAHA_IMAGE_PROVIDER_KIND
-    delete process.env.CC_HAHA_IMAGE_PROVIDER_ID
-    delete process.env.CC_HAHA_IMAGE_MODEL
-    delete process.env.CC_HAHA_IMAGE_PROTOCOL
+    delete process.env.ORION_IMAGE_PROVIDER_KIND
+    delete process.env.ORION_IMAGE_PROVIDER_ID
+    delete process.env.ORION_IMAGE_MODEL
+    delete process.env.ORION_IMAGE_PROTOCOL
     delete process.env.CLAUDE_CODE_PROVIDER_MAX_OUTPUT_TOKENS
   })
 
@@ -89,15 +89,15 @@ describe('managedEnv', () => {
     restoreEnv('ANTHROPIC_AUTH_TOKEN')
     restoreEnv('ANTHROPIC_MODEL')
     restoreEnv('ANTHROPIC_DEFAULT_OPUS_MODEL')
-    restoreEnv('CC_HAHA_OPENAI_OAUTH_PROVIDER')
+    restoreEnv('ORION_OPENAI_OAUTH_PROVIDER')
     restoreEnv('OPENAI_CODEX_OAUTH_FILE')
-    restoreEnv('CC_HAHA_GROK_OAUTH_PROVIDER')
-    restoreEnv('CC_HAHA_DEEPSEEK_OAUTH_PROVIDER')
+    restoreEnv('ORION_GROK_OAUTH_PROVIDER')
+    restoreEnv('ORION_DEEPSEEK_OAUTH_PROVIDER')
     restoreEnv('CLAUDE_CODE_SUBAGENT_MODEL')
-    restoreEnv('CC_HAHA_IMAGE_PROVIDER_KIND')
-    restoreEnv('CC_HAHA_IMAGE_PROVIDER_ID')
-    restoreEnv('CC_HAHA_IMAGE_MODEL')
-    restoreEnv('CC_HAHA_IMAGE_PROTOCOL')
+    restoreEnv('ORION_IMAGE_PROVIDER_KIND')
+    restoreEnv('ORION_IMAGE_PROVIDER_ID')
+    restoreEnv('ORION_IMAGE_MODEL')
+    restoreEnv('ORION_IMAGE_PROTOCOL')
     restoreEnv('CLAUDE_CODE_PROVIDER_MAX_OUTPUT_TOKENS')
   })
 
@@ -226,7 +226,7 @@ describe('managedEnv', () => {
       providerEnvOwner: 'openai-official',
       model: 'gpt-6.2-astra',
       env: {
-        CC_HAHA_OPENAI_OAUTH_PROVIDER: '1',
+        ORION_OPENAI_OAUTH_PROVIDER: '1',
         OPENAI_CODEX_OAUTH_FILE: path.join(tmpDir, 'cc-haha', 'openai-oauth.json'),
         ANTHROPIC_MODEL: 'gpt-6.2-astra',
         ANTHROPIC_DEFAULT_OPUS_MODEL: 'gpt-6.2-sol',
@@ -235,14 +235,14 @@ describe('managedEnv', () => {
     process.env.CLAUDE_CODE_ENTRYPOINT = 'claude-desktop'
 
     applySafeConfigEnvironmentVariables()
-    expect(process.env.CC_HAHA_OPENAI_OAUTH_PROVIDER).toBeUndefined()
+    expect(process.env.ORION_OPENAI_OAUTH_PROVIDER).toBeUndefined()
     expect(process.env.OPENAI_CODEX_OAUTH_FILE).toBeUndefined()
     expect(process.env.ANTHROPIC_MODEL).toBeUndefined()
     expect(process.env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBeUndefined()
     expect(process.env.CLAUDE_CODE_SUBAGENT_MODEL).toBe('official-user-subagent')
 
     applyConfigEnvironmentVariables()
-    expect(process.env.CC_HAHA_OPENAI_OAUTH_PROVIDER).toBeUndefined()
+    expect(process.env.ORION_OPENAI_OAUTH_PROVIDER).toBeUndefined()
     expect(process.env.OPENAI_CODEX_OAUTH_FILE).toBeUndefined()
     expect(process.env.ANTHROPIC_MODEL).toBeUndefined()
     expect(process.env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBeUndefined()
@@ -283,8 +283,8 @@ describe('managedEnv', () => {
   })
 
   test.each([
-    { activeId: 'grok-official', flag: 'CC_HAHA_GROK_OAUTH_PROVIDER' },
-    { activeId: 'deepseek-account', flag: 'CC_HAHA_DEEPSEEK_OAUTH_PROVIDER' },
+    { activeId: 'grok-official', flag: 'ORION_GROK_OAUTH_PROVIDER' },
+    { activeId: 'deepseek-account', flag: 'ORION_DEEPSEEK_OAUTH_PROVIDER' },
   ] as const)('does not leak active $activeId env into Claude Official desktop sessions (#2054)', async ({ activeId, flag }) => {
     await writeJson(path.join(tmpDir, 'cc-haha', 'providers.json'), {
       schemaVersion: 10,

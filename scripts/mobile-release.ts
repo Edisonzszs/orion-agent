@@ -135,7 +135,7 @@ export async function carryForwardApk(previous: Delivery, effects: { download: (
 }
 
 export function buildMessage(platform: Platform, fingerprint: string) {
-  return `cc-haha-release:${platform}:${fingerprint}`
+  return `orion-release:${platform}:${fingerprint}`
 }
 
 export function selectReusableBuild(builds: Build[], input: { platform: Platform, commit: string, fingerprint: string, version: string }) {
@@ -281,7 +281,7 @@ async function main() {
         if (!response.ok) throw new Error(`APK download failed: ${response.status}`)
         const bytes = new Uint8Array(await response.arrayBuffer())
         if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error('EAS artifact is not an APK archive')
-        const asset = `cc-haha-mobile-${version}-${finished.id}.apk`
+        const asset = `orion-mobile-${version}-${finished.id}.apk`
         const path = resolve(outputDir, asset)
         writeFileSync(path, bytes)
         const entries = (await command(['unzip', '-Z1', path], root)).split('\n')

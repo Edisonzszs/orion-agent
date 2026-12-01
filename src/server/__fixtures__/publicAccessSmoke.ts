@@ -31,7 +31,7 @@ try {
   const denied = await fetch(`${base}/api/public-access`)
   if (denied.status !== 403) throw new Error('Control plane accepted unauthenticated loopback')
   let enabled = await (await control('/enable', { publicUrl: origin })).json()
-  const nativeClient = process.env.CC_HAHA_PUBLIC_ACCESS_TEST_CLIENT === 'native'
+  const nativeClient = process.env.ORION_PUBLIC_ACCESS_TEST_CLIENT === 'native'
   // Reuse a port allocated by this isolated process to exercise a custom
   // tunnel's stable upstream without competing for a hard-coded machine port.
   const fixedPort = nativeClient ? enabled.port : undefined

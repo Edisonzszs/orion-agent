@@ -106,7 +106,7 @@ describe('SherpaRecognizer', () => {
     await recognizerWithSpy.transcribe(wav, 'zh', signal())
     expect(seen.ORION_VOICE_WORKER_TOKEN).toMatch(/^[a-f0-9]{64}$/)
     expect(Object.keys(seen)).not.toContain('HTTP_PROXY')
-    expect(JSON.parse(seen.CC_HAHA_VOICE_WORKER_CONFIG!).model).toEqual({ engine: 'sensevoice', model: join(dir, 'model.onnx'), tokens: join(dir, 'tokens.txt') })
+    expect(JSON.parse(seen.ORION_VOICE_WORKER_CONFIG!).model).toEqual({ engine: 'sensevoice', model: join(dir, 'model.onnx'), tokens: join(dir, 'tokens.txt') })
   })
 
   it('stops an idle worker and starts a fresh one for the next request', async () => {

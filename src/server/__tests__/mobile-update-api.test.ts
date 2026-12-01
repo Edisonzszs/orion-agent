@@ -26,7 +26,7 @@ afterEach(() => {
 })
 
 function makeTempDir() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-haha-mobile-update-test-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orion-mobile-update-test-'))
   tempDirs.push(dir)
   return dir
 }
@@ -49,7 +49,7 @@ function makeManifest(sha256: string, overrides: Partial<AndroidReleaseManifest>
     buildId: '12345678-1234-1234-1234-123456789abc',
     deliveredAt: '2026-11-25T10:00:00Z',
     destination: 'github-release',
-    asset: 'cc-haha-mobile-0.1.7-12345678-1234-1234-1234-123456789abc.apk',
+    asset: 'orion-mobile-0.1.7-12345678-1234-1234-1234-123456789abc.apk',
     sha256,
     ...overrides,
   }
@@ -312,11 +312,11 @@ describe('mobile-update API & service', () => {
   })
 
   test('resolves proxy precedence: updateProxy.manual > network.proxy.manual > system bridge', () => {
-    const prevBridge = process.env.CC_HAHA_SYSTEM_PROXY_URL
-    const prevError = process.env.CC_HAHA_SYSTEM_PROXY_ERROR
+    const prevBridge = process.env.ORION_SYSTEM_PROXY_URL
+    const prevError = process.env.ORION_SYSTEM_PROXY_ERROR
     try {
-      process.env.CC_HAHA_SYSTEM_PROXY_URL = 'http://127.0.0.1:19999'
-      delete process.env.CC_HAHA_SYSTEM_PROXY_ERROR
+      process.env.ORION_SYSTEM_PROXY_URL = 'http://127.0.0.1:19999'
+      delete process.env.ORION_SYSTEM_PROXY_ERROR
 
       const fromUpdateProxy = resolveDesktopUpdateProxyFetchOptions(
         {
@@ -346,16 +346,16 @@ describe('mobile-update API & service', () => {
       expect(fromSystemBridge.proxy).toBe('http://127.0.0.1:19999')
 
       // System bridge error surfaces clean PROXY_UNAVAILABLE without leaking internals.
-      delete process.env.CC_HAHA_SYSTEM_PROXY_URL
-      process.env.CC_HAHA_SYSTEM_PROXY_ERROR = 'secret-proxy-token-leak'
+      delete process.env.ORION_SYSTEM_PROXY_URL
+      process.env.ORION_SYSTEM_PROXY_ERROR = 'secret-proxy-token-leak'
       expect(() =>
         resolveDesktopUpdateProxyFetchOptions({}, 'https://github.com/NanmiCoder/cc-haha/releases/latest'),
       ).toThrow('Desktop proxy is unavailable')
     } finally {
-      if (prevBridge === undefined) delete process.env.CC_HAHA_SYSTEM_PROXY_URL
-      else process.env.CC_HAHA_SYSTEM_PROXY_URL = prevBridge
-      if (prevError === undefined) delete process.env.CC_HAHA_SYSTEM_PROXY_ERROR
-      else process.env.CC_HAHA_SYSTEM_PROXY_ERROR = prevError
+      if (prevBridge === undefined) delete process.env.ORION_SYSTEM_PROXY_URL
+      else process.env.ORION_SYSTEM_PROXY_URL = prevBridge
+      if (prevError === undefined) delete process.env.ORION_SYSTEM_PROXY_ERROR
+      else process.env.ORION_SYSTEM_PROXY_ERROR = prevError
     }
   })
 

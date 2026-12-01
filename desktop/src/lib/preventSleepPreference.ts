@@ -1,4 +1,4 @@
-export const PREVENT_SLEEP_STORAGE_KEY = 'cc-haha-prevent-sleep-while-running'
+export const PREVENT_SLEEP_STORAGE_KEY = 'orion-prevent-sleep-while-running'
 
 export function readPreventSleepPreference(): boolean {
   try {

@@ -1923,7 +1923,7 @@ describe('settingsStore theme persistence', () => {
 
     await useSettingsStore.getState().setTheme('white')
 
-    expect(window.localStorage.getItem('cc-haha-theme')).toBe('white')
+    expect(window.localStorage.getItem('orion-theme')).toBe('white')
     expect(updateUser).not.toHaveBeenCalled()
     teardownTheme()
   })

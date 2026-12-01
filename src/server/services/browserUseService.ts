@@ -81,8 +81,8 @@ type BridgePushListener = (event: string, params: Record<string, unknown>) => vo
 export function resolveElectronBridgeConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): ElectronBridgeConfig | null {
-  const rawUrl = env.CC_HAHA_BROWSER_BRIDGE_URL?.trim()
-  const token = env.CC_HAHA_BROWSER_BRIDGE_TOKEN?.trim()
+  const rawUrl = env.ORION_BROWSER_BRIDGE_URL?.trim()
+  const token = env.ORION_BROWSER_BRIDGE_TOKEN?.trim()
   if (!rawUrl || !token) return null
 
   let parsed: URL
@@ -686,9 +686,9 @@ export class BrowserUseService {
     if (this.bridgeClient?.config.port) ports.add(this.bridgeClient.config.port)
 
     const envUrlKeys = [
-      'CC_HAHA_BROWSER_BRIDGE_URL',
-      'CC_HAHA_DESKTOP_SERVER_URL',
-      'CC_HAHA_SYSTEM_PROXY_URL',
+      'ORION_BROWSER_BRIDGE_URL',
+      'ORION_DESKTOP_SERVER_URL',
+      'ORION_SYSTEM_PROXY_URL',
       'HTTP_PROXY',
       'HTTPS_PROXY',
     ]

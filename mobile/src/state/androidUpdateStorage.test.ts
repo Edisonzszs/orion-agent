@@ -85,7 +85,7 @@ describe('androidUpdateStorage & support gate', () => {
       downloaded: {
         version: '0.1.7',
         tag: 'v0.8.1',
-        asset: 'cc-haha-mobile-0.1.7-abc.apk',
+        asset: 'orion-mobile-0.1.7-abc.apk',
         sha256: sha,
         sizeBytes: 70_000_000,
         releaseUrl: 'https://github.com/NanmiCoder/cc-haha/releases/tag/v0.8.1',

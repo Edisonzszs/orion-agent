@@ -5,7 +5,7 @@ import { isComposerReferenceVisible, isComposerSlashCommandVisible } from '@/lib
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useDismissable } from '@/hooks/useDismissable'
 import { ArrowUp, Cpu, Feather, Plus, ShieldCheck } from 'lucide-react'
-import { BrandSeal } from '@/components/composite/BrandSeal'
+import { OrionMark } from '@/components/composite/OrionMark'
 import { ModelBrandIcon } from '@/components/composite/ModelBrandIcon'
 import { NewSessionStarter } from '@/components/layout/NewSessionStarter'
 import { projectTitle } from '@/components/layout/sidebarTaskGroups'
@@ -1639,7 +1639,7 @@ export function EmptySession({ initialWorkDir = '', visible = true, draftRevisio
       data-testid="empty-session-hero"
       className={`flex flex-col items-center gap-2.5 text-center ${isMobileComposer ? 'max-w-[300px]' : 'mb-7 max-w-[600px]'}`}
     >
-      <BrandSeal size={isMobileComposer ? 'md' : 'lg'} />
+      <OrionMark size={isMobileComposer ? 'md' : 'lg'} />
       <h1
         className={`mt-2 font-semibold leading-[1.3] tracking-tight text-[var(--color-text-primary)] ${
           isMobileComposer ? 'text-[22px]' : 'text-[26px]'

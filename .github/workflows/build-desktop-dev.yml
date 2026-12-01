@@ -121,8 +121,8 @@ jobs:
             exit 1
           fi
           set -euo pipefail
-          certificate_path="${RUNNER_TEMP}/cc-haha-signing.p12"
-          keychain_path="${RUNNER_TEMP}/cc-haha-signing.keychain-db"
+          certificate_path="${RUNNER_TEMP}/orion-agent-signing.p12"
+          keychain_path="${RUNNER_TEMP}/orion-agent-signing.keychain-db"
           keychain_password="$(uuidgen)"
           printf '%s' "$CSC_LINK" | base64 --decode > "$certificate_path"
           security create-keychain -p "$keychain_password" "$keychain_path"
@@ -150,9 +150,9 @@ jobs:
             echo "::error::Imported certificate does not contain a Developer ID Application identity."
             exit 1
           fi
-          echo "CC_HAHA_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
-          echo "CC_HAHA_CI_KEYCHAIN=$keychain_path" >> "$GITHUB_ENV"
-          echo "CC_HAHA_CI_CERTIFICATE=$certificate_path" >> "$GITHUB_ENV"
+          echo "ORION_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "ORION_CI_KEYCHAIN=$keychain_path" >> "$GITHUB_ENV"
+          echo "ORION_CI_CERTIFICATE=$certificate_path" >> "$GITHUB_ENV"
           echo "Imported native-runtime signing identity: $identity"
 
       - name: Prepare bundled ripgrep
@@ -208,7 +208,7 @@ jobs:
         # Reuse the native-runtime keychain so the app is signed by the same
         # Developer ID as the sidecar and helper.
         run: |
-          export CSC_KEYCHAIN="${CC_HAHA_CI_KEYCHAIN:?macOS signing keychain was not prepared}"
+          export CSC_KEYCHAIN="${ORION_CI_KEYCHAIN:?macOS signing keychain was not prepared}"
           node ./node_modules/electron-builder/out/cli/cli.js ${{ matrix.builder_args }} --publish never -c.mac.notarize=false
 
       - name: Build Electron app
@@ -231,11 +231,11 @@ jobs:
         if: always() && matrix.smoke_platform == 'macos'
         shell: bash
         run: |
-          if [ -n "${CC_HAHA_CI_KEYCHAIN:-}" ]; then
-            security delete-keychain "$CC_HAHA_CI_KEYCHAIN" 2>/dev/null || true
+          if [ -n "${ORION_CI_KEYCHAIN:-}" ]; then
+            security delete-keychain "$ORION_CI_KEYCHAIN" 2>/dev/null || true
           fi
-          if [ -n "${CC_HAHA_CI_CERTIFICATE:-}" ]; then
-            rm -f "$CC_HAHA_CI_CERTIFICATE"
+          if [ -n "${ORION_CI_CERTIFICATE:-}" ]; then
+            rm -f "$ORION_CI_CERTIFICATE"
           fi
 
       - name: Collect artifacts

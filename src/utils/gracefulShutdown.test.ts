@@ -138,7 +138,7 @@ test('subprocess shutdown exits only after pending stdout is flushed', async () 
 }, 15_000)
 
 test('extended native cleanup preserves the full SessionEnd hook budget', async () => {
-  tempDir = await mkdtemp(join(tmpdir(), 'cc-haha-native-hook-budget-'))
+  tempDir = await mkdtemp(join(tmpdir(), 'orion-native-hook-budget-'))
   const markerPath = join(tempDir, 'events')
   const root = process.cwd()
   const code = `
@@ -163,7 +163,7 @@ test('extended native cleanup preserves the full SessionEnd hook budget', async 
   const child = Bun.spawn([process.execPath, '--no-env-file', '--preload', resolve('preload.ts'), '-e', code], {
     cwd: root,
     env: createSandboxedTestEnvironment(tempDir, {
-      NODE_ENV: 'production', CI: '1', CC_HAHA_SKIP_DOTENV: '1',
+      NODE_ENV: 'production', CI: '1', ORION_SKIP_DOTENV: '1',
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', DISABLE_AUTOUPDATER: '1',
     }),
     stdout: 'ignore', stderr: 'pipe',

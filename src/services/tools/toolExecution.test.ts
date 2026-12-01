@@ -144,7 +144,7 @@ for (const scenario of ['provider', 'history', 'deny-content-blocks']) {
       const child = Bun.spawn([process.execPath, '--no-env-file', 'test', fileURLToPath(import.meta.url)], {
         cwd: root,
         env: createSandboxedTestEnvironment(root, {
-          CC_HAHA_TOOL_INPUT_GUARD_SCENARIO: scenario,
+          ORION_TOOL_INPUT_GUARD_SCENARIO: scenario,
           NODE_ENV: 'production',
           CLAUDE_CODE_SIMPLE: '1',
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',

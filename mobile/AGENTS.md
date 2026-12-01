@@ -56,6 +56,6 @@ Mobile and the Expo Web H5 bundle (`/m`) share the Desktop PR #2049 **Codex Pure
   - `src/ui/contrast.test.ts` enforces WCAG 2.1 AA (`>= 4.5:1`) across both light and dark token pairs.
   - `src/ui/designSystem.test.ts` statically scans `mobile/src/` and `mobile/public/index.html` for legacy warm tokens/shadows.
 - **H5 Theme Sync & Zero-Flash Pre-Paint (`src/state/preferences.ts`, `public/index.html`)**:
-  - On web, when `cc-haha.mobile.preferences` is absent, `PreferencesRepository` inherits Desktop's same-origin `cc-haha-follow-system-theme` and `cc-haha-theme` keys.
-  - Persisting preferences on web mirrors `cc-haha-follow-system-theme` (`'1'` for `'system'`, `'0'` otherwise) and `cc-haha-theme` (`'dark'` / `'white'`) back to `window.localStorage` (wrapped in `try/catch` for restricted WebViews) so `/` and `/m/` stay synchronized.
+  - On web, when `orion.mobile.preferences` is absent, `PreferencesRepository` inherits Desktop's same-origin `orion-follow-system-theme` and `orion-theme` keys.
+  - Persisting preferences on web mirrors `orion-follow-system-theme` (`'1'` for `'system'`, `'0'` otherwise) and `orion-theme` (`'dark'` / `'white'`) back to `window.localStorage` (wrapped in `try/catch` for restricted WebViews) so `/` and `/m/` stay synchronized.
   - `public/index.html` runs a synchronous pre-paint `<script>` in `<head>` using the same precedence to set `data-theme`, `backgroundColor`, `colorScheme`, and `<meta name="theme-color">` (`#FFFFFF` / `#181818`) before first paint.

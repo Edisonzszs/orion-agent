@@ -373,9 +373,9 @@ describe('ElectronServerRuntime', () => {
     expect(endpointToken.length).toBeGreaterThanOrEqual(32)
     expect(endpointToken).not.toBe(runtime.getLocalAccessToken())
     expect(endpointToken).not.toBe(runtime.getPetAccessToken())
-    expect(sidecarMocks.serverPlans[0]!.env.CC_HAHA_P2P_ENDPOINT_TOKEN).toBe(endpointToken)
+    expect(sidecarMocks.serverPlans[0]!.env.ORION_P2P_ENDPOINT_TOKEN).toBe(endpointToken)
     const adapters = sidecarMocks.spawnSidecar.mock.calls.map(([plan]) => plan).filter(plan => plan.args[0] === 'adapters')
-    for (const adapter of adapters) expect(adapter.env.CC_HAHA_P2P_ENDPOINT_TOKEN).toBeUndefined()
+    for (const adapter of adapters) expect(adapter.env.ORION_P2P_ENDPOINT_TOKEN).toBeUndefined()
     expect(createRuntime().getP2PEndpointToken()).not.toBe(endpointToken)
   })
 
@@ -954,7 +954,7 @@ describe('ElectronServerRuntime', () => {
     })
     try {
       await runtime.startServer()
-      const bridge = new URL(sidecarMocks.serverPlans.at(-1)!.env.CC_HAHA_SYSTEM_PROXY_URL!)
+      const bridge = new URL(sidecarMocks.serverPlans.at(-1)!.env.ORION_SYSTEM_PROXY_URL!)
       const status = await new Promise<number | undefined>((resolve, reject) => {
         const request = http.request({ hostname: bridge.hostname, port: Number(bridge.port), method: 'CONNECT', path: 'region1.v2.argotunnel.com:7844' })
         request.once('connect', (response, socket) => { socket.destroy(); resolve(response.statusCode) })
@@ -970,11 +970,11 @@ describe('ElectronServerRuntime', () => {
     } finally { runtime.stopAll() }
   })
 
-  it('passes CC_HAHA_BROWSER_BRIDGE_URL and CC_HAHA_BROWSER_BRIDGE_TOKEN only to the server sidecar and never to adapters', async () => {
+  it('passes ORION_BROWSER_BRIDGE_URL and ORION_BROWSER_BRIDGE_TOKEN only to the server sidecar and never to adapters', async () => {
     const runtime = createRuntime({
       env: {
-        CC_HAHA_BROWSER_BRIDGE_URL: 'http://127.0.0.1:9999',
-        CC_HAHA_BROWSER_BRIDGE_TOKEN: 'leaked-parent-env-token',
+        ORION_BROWSER_BRIDGE_URL: 'http://127.0.0.1:9999',
+        ORION_BROWSER_BRIDGE_TOKEN: 'leaked-parent-env-token',
       },
       resolveBrowserBridgeUrl: async () => 'http://127.0.0.1:54321',
     })
@@ -987,16 +987,16 @@ describe('ElectronServerRuntime', () => {
       expect(bridgeToken).not.toBe(runtime.getP2PEndpointToken())
 
       const serverPlan = sidecarMocks.serverPlans.at(-1)!
-      expect(serverPlan.env.CC_HAHA_BROWSER_BRIDGE_URL).toBe('http://127.0.0.1:54321')
-      expect(serverPlan.env.CC_HAHA_BROWSER_BRIDGE_TOKEN).toBe(bridgeToken)
+      expect(serverPlan.env.ORION_BROWSER_BRIDGE_URL).toBe('http://127.0.0.1:54321')
+      expect(serverPlan.env.ORION_BROWSER_BRIDGE_TOKEN).toBe(bridgeToken)
 
       const adapterPlans = sidecarMocks.spawnSidecar.mock.calls
         .map(call => call[0] as SidecarPlan)
         .filter(plan => plan.args[0] !== 'server')
       expect(adapterPlans).toHaveLength(ADAPTER_COUNT)
       for (const adapterPlan of adapterPlans) {
-        expect(adapterPlan.env.CC_HAHA_BROWSER_BRIDGE_URL).toBeUndefined()
-        expect(adapterPlan.env.CC_HAHA_BROWSER_BRIDGE_TOKEN).toBeUndefined()
+        expect(adapterPlan.env.ORION_BROWSER_BRIDGE_URL).toBeUndefined()
+        expect(adapterPlan.env.ORION_BROWSER_BRIDGE_TOKEN).toBeUndefined()
       }
     } finally {
       runtime.stopAll()

@@ -124,7 +124,7 @@ describe('uiStore theme handling', () => {
     const first = await import('./uiStore')
     first.useUIStore.getState().setFollowSystemTheme(false)
     first.useUIStore.getState().setTheme('dark')
-    expect(window.localStorage.getItem('cc-haha-theme')).toBe('dark')
+    expect(window.localStorage.getItem('orion-theme')).toBe('dark')
     first.teardownTheme()
 
     vi.resetModules()
@@ -277,7 +277,7 @@ describe('uiStore following the system appearance', () => {
 
     expect(useUIStore.getState().theme).toBe('dark')
     expect(useUIStore.getState().lightTheme).toBe('white')
-    expect(window.localStorage.getItem('cc-haha-light-theme')).toBe('white')
+    expect(window.localStorage.getItem('orion-light-theme')).toBe('white')
     teardownTheme()
   })
 
@@ -291,7 +291,7 @@ describe('uiStore following the system appearance', () => {
 
     expect(useUIStore.getState().theme).toBe('white')
     expect(useUIStore.getState().darkTheme).toBe('dark')
-    expect(window.localStorage.getItem('cc-haha-dark-theme')).toBe('dark')
+    expect(window.localStorage.getItem('orion-dark-theme')).toBe('dark')
     teardownTheme()
   })
 
@@ -315,7 +315,7 @@ describe('uiStore following the system appearance', () => {
     first.useUIStore.getState().setTheme('white')
     first.useUIStore.getState().setTheme('dark')
     expect(first.useUIStore.getState().theme).toBe('white')
-    expect(window.localStorage.getItem('cc-haha-dark-theme')).toBe('dark')
+    expect(window.localStorage.getItem('orion-dark-theme')).toBe('dark')
 
     media.emit(true)
     expect(first.useUIStore.getState().theme).toBe('dark')
@@ -402,8 +402,8 @@ describe('uiStore following the system appearance', () => {
     initializeTheme()
     expect(useUIStore.getState().theme).toBe('dark')
 
-    window.localStorage.setItem('cc-haha-light-theme', 'white')
-    window.localStorage.setItem('cc-haha-dark-theme', 'dark')
+    window.localStorage.setItem('orion-light-theme', 'white')
+    window.localStorage.setItem('orion-dark-theme', 'dark')
 
     media.emit(false)
     expect(useUIStore.getState().theme).toBe('white')
@@ -422,9 +422,9 @@ describe('uiStore following the system appearance', () => {
     initializeTheme()
     expect(useUIStore.getState().theme).toBe('white')
 
-    window.localStorage.setItem('cc-haha-follow-system-theme', '0')
-    window.localStorage.setItem('cc-haha-theme', 'dark')
-    window.dispatchEvent(new StorageEvent('storage', { key: 'cc-haha-theme' }))
+    window.localStorage.setItem('orion-follow-system-theme', '0')
+    window.localStorage.setItem('orion-theme', 'dark')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'orion-theme' }))
 
     expect(useUIStore.getState().theme).toBe('dark')
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
@@ -438,8 +438,8 @@ describe('uiStore following the system appearance', () => {
     const { initializeTheme, useUIStore, teardownTheme } = await import('./uiStore')
     initializeTheme()
 
-    window.localStorage.setItem('cc-haha-theme', 'dark')
-    window.dispatchEvent(new StorageEvent('storage', { key: 'cc-haha-open-tabs' }))
+    window.localStorage.setItem('orion-theme', 'dark')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'orion-open-tabs' }))
 
     expect(useUIStore.getState().theme).toBe('white')
     teardownTheme()

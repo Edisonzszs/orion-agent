@@ -4184,7 +4184,7 @@ function canUseMaxTokensCap(model: string): boolean {
   return getAPIProvider() !== 'azureOpenAI'
     && !isOpenAIResponsesModel(model)
     && !isLocalProtocolProxy(readProviderEnvForModel(model, 'ANTHROPIC_BASE_URL'))
-    && !['CC_HAHA_OPENAI_OAUTH_PROVIDER', 'CC_HAHA_GROK_OAUTH_PROVIDER', 'CC_HAHA_DEEPSEEK_OAUTH_PROVIDER']
+    && !['ORION_OPENAI_OAUTH_PROVIDER', 'ORION_GROK_OAUTH_PROVIDER', 'ORION_DEEPSEEK_OAUTH_PROVIDER']
       .some(key => isEnvTruthy(readProviderEnvForModel(model, key)))
     && !process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS
     && getConfiguredProviderOutputBudget(undefined, model) === undefined

@@ -947,9 +947,9 @@ export class ConversationService {
     }
     if (side) {
       delete childEnv.CLAUDE_CODE_RESUME_INTERRUPTED_TURN
-      childEnv.CC_HAHA_TRACE_API_CALLS = '0'
+      childEnv.ORION_TRACE_API_CALLS = '0'
       delete childEnv.CLAUDE_CODE_DIAGNOSTICS_FILE
-      childEnv.CC_HAHA_PROMPT_SNAPSHOT = '0'
+      childEnv.ORION_PROMPT_SNAPSHOT = '0'
     }
     if (side?.closed) throw new ConversationStartupError('This temporary side chat has expired. Open a new side chat.', 'SESSION_DELETED')
     // A delete can land during any await above (transcript reset, workspace,
@@ -3282,7 +3282,7 @@ export class ConversationService {
       OPENAI_OAUTH_PROVIDER_ENV_KEY,
       OPENAI_CODEX_OAUTH_FILE_ENV_KEY,
       OPENAI_CODEX_REASONING_EFFORT_ENV_KEY,
-      'CC_HAHA_OPENAI_FAST_MODE',
+      'ORION_OPENAI_FAST_MODE',
       'CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK',
       GROK_OAUTH_PROVIDER_ENV_KEY,
       GROK_OAUTH_FILE_ENV_KEY,
@@ -3305,10 +3305,10 @@ export class ConversationService {
       networkRuntimeMetadata.toolInputDurationDerived =
         !cleanEnv.CLAUDE_STREAM_TOOL_INPUT_MAX_DURATION_MS
     }
-    delete cleanEnv.CC_HAHA_SESSION_COLLABORATION_TOKEN
-    delete cleanEnv.CC_HAHA_BROWSER_BRIDGE_TOKEN
-    delete cleanEnv.CC_HAHA_BROWSER_BRIDGE_URL
-    delete cleanEnv.CC_HAHA_SESSION_ID
+    delete cleanEnv.ORION_SESSION_COLLABORATION_TOKEN
+    delete cleanEnv.ORION_BROWSER_BRIDGE_TOKEN
+    delete cleanEnv.ORION_BROWSER_BRIDGE_URL
+    delete cleanEnv.ORION_SESSION_ID
     delete cleanEnv.CLAUDE_CODE_OAUTH_TOKEN
     delete cleanEnv.CLAUDE_CODE_ACCOUNT_UUID
     delete cleanEnv.ORION_OPENAI_FAST_MODE

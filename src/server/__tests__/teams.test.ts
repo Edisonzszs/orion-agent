@@ -5190,8 +5190,8 @@ describe('Teams API', () => {
       'utf8',
     )
 
-    const prevAppData = process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR
-    process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR = agyAppData
+    const prevAppData = process.env.ORION_ANTIGRAVITY_APP_DATA_DIR
+    process.env.ORION_ANTIGRAVITY_APP_DATA_DIR = agyAppData
     const launchSpy = spyOn(sessionService, 'getSessionLaunchInfo').mockImplementation(async (id) => {
       if (id !== ccSessionId) return null
       return {
@@ -5320,8 +5320,8 @@ describe('Teams API', () => {
       startSessionSpy.mockRestore()
       launchSpy.mockRestore()
       resetAntigravitySwarmControlStateForTests()
-      if (prevAppData === undefined) delete process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR
-      else process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR = prevAppData
+      if (prevAppData === undefined) delete process.env.ORION_ANTIGRAVITY_APP_DATA_DIR
+      else process.env.ORION_ANTIGRAVITY_APP_DATA_DIR = prevAppData
     }
   })
 })

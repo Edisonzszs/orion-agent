@@ -338,7 +338,7 @@ describe('transcript context after switching providers', () => {
   it('restores inactive Antigravity session context and cumulative usage from native transcript with 1M Gemini 4 window', async () => {
     const nativeSessionId = 'native-agy-ctx-test-1'
     const appDataDir = join(configDir, 'antigravity-cli')
-    process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR = appDataDir
+    process.env.ORION_ANTIGRAVITY_APP_DATA_DIR = appDataDir
     const nativeLogsDir = join(appDataDir, 'brain', nativeSessionId, '.system_generated', 'logs')
     await mkdir(nativeLogsDir, { recursive: true })
     await writeFile(
@@ -445,7 +445,7 @@ describe('transcript context after switching providers', () => {
   it('uses the Gemini 4 1M window even when Antigravity native transcript is absent or runtimeModelId is agent-default', async () => {
     const nativeSessionId = 'native-agy-default-model'
     const appDataDir = join(configDir, 'antigravity-cli-default')
-    process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR = appDataDir
+    process.env.ORION_ANTIGRAVITY_APP_DATA_DIR = appDataDir
 
     // Case A: native transcript absent, runtimeModelId is gemini-4-neon -> still uses 1M window
     await writeFile(

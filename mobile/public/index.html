@@ -17,8 +17,8 @@
     <title>%WEB_TITLE%</title>
     <script>
       /*
-        首次绘制前同步解析外观：优先读 cc-haha.mobile.preferences，未设置时
-        回退到同源桌面端 cc-haha-follow-system-theme / cc-haha-theme 与系统
+        首次绘制前同步解析外观：优先读 orion.mobile.preferences，未设置时
+        回退到同源桌面端 orion-follow-system-theme / orion-theme 与系统
         prefers-color-scheme，立即写入底色、colorScheme 与 theme-color，避免
         /m 在深色或固定浅色模式下白屏/黑屏闪烁。
       */
@@ -39,7 +39,7 @@
             return null
           }
           var appearance = null
-          var rawPrefs = read('cc-haha.mobile.preferences')
+          var rawPrefs = read('orion.mobile.preferences')
           if (rawPrefs) {
             try {
               var parsed = JSON.parse(rawPrefs)
@@ -51,8 +51,8 @@
             }
           }
           if (!appearance) {
-            var follow = read('cc-haha-follow-system-theme')
-            var desktopTheme = read('cc-haha-theme')
+            var follow = read('orion-follow-system-theme')
+            var desktopTheme = read('orion-theme')
             if (follow === '1') {
               appearance = 'system'
             } else if (follow === '0') {

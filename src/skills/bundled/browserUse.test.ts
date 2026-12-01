@@ -18,7 +18,7 @@ const originalConfigDir = process.env.CLAUDE_CONFIG_DIR
 let tempConfigDir: string | null = null
 
 beforeEach(() => {
-  tempConfigDir = mkdtempSync(join(tmpdir(), 'cc-haha-browser-use-skill-'))
+  tempConfigDir = mkdtempSync(join(tmpdir(), 'orion-browser-use-skill-'))
   process.env.CLAUDE_CONFIG_DIR = tempConfigDir
   invalidateBrowserUseConfigCache()
 })

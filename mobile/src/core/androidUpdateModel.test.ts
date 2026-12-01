@@ -21,7 +21,7 @@ const validManifest: AndroidReleaseManifest = {
   buildId: '12345678-1234-1234-1234-123456789abc',
   deliveredAt: '2026-11-25T10:00:00Z',
   destination: 'github-release',
-  asset: 'cc-haha-mobile-0.1.7-12345678-1234-1234-1234-123456789abc.apk',
+  asset: 'orion-mobile-0.1.7-12345678-1234-1234-1234-123456789abc.apk',
   sha256: 'c'.repeat(64),
 }
 

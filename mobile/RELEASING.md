@@ -27,7 +27,7 @@
 
 `eas.json` 固定 EAS CLI 版本，使用 `production` 环境、远程签名凭据、自动递增构建号，Android 产物明确设为 APK。不要使用本地默认 debug keystore 作为公开分发签名。
 
-Android FCM 如果需要启用，在 EAS production 环境设置文件变量 `CC_HAHA_GOOGLE_SERVICES_FILE`，内容是匹配 `app.cchaha.mobile` 的 Firebase Android 客户端 JSON。服务账户私钥不能放进应用。可选：Android 默认走手机拉取，不需要 FCM。详见 [推送说明](PUSH_NOTIFICATIONS.md)。
+Android FCM 如果需要启用，在 EAS production 环境设置文件变量 `ORION_GOOGLE_SERVICES_FILE`，内容是匹配 `app.cchaha.mobile` 的 Firebase Android 客户端 JSON。服务账户私钥不能放进应用。可选：Android 默认走手机拉取，不需要 FCM。详见 [推送说明](PUSH_NOTIFICATIONS.md)。
 
 ## 日常发版
 

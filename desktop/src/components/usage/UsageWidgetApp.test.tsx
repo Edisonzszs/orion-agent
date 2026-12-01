@@ -605,21 +605,21 @@ describe('usageFormatting, usageSummaryStore, and browserHost', () => {
   it('does not overwrite shared localStorage theme keys when opened in a non-Electron browser', async () => {
     const previousUrl = window.location.href
     window.history.replaceState({}, '', '/?usageWidgetWindow=1')
-    window.localStorage.setItem('cc-haha-follow-system-theme', '1')
-    window.localStorage.removeItem('cc-haha-theme')
+    window.localStorage.setItem('orion-follow-system-theme', '1')
+    window.localStorage.removeItem('orion-theme')
     hostState.isDesktop = false
     try {
       render(<UsageWidgetApp />)
       await waitFor(() => {
         expect(document.documentElement.getAttribute('data-theme')).toBe('white')
       })
-      expect(window.localStorage.getItem('cc-haha-follow-system-theme')).toBe('1')
-      expect(window.localStorage.getItem('cc-haha-theme')).toBeNull()
+      expect(window.localStorage.getItem('orion-follow-system-theme')).toBe('1')
+      expect(window.localStorage.getItem('orion-theme')).toBeNull()
     } finally {
       hostState.isDesktop = true
       window.history.replaceState({}, '', previousUrl)
-      window.localStorage.removeItem('cc-haha-follow-system-theme')
-      window.localStorage.removeItem('cc-haha-theme')
+      window.localStorage.removeItem('orion-follow-system-theme')
+      window.localStorage.removeItem('orion-theme')
     }
   })
 })

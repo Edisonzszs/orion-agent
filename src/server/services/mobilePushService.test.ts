@@ -69,13 +69,13 @@ test('a computer without APNs / FCM keys still delivers through Expo and the pho
   const pulled = await f.service.pull(pullToken, undefined, {}, new AbortController().signal)
   const pulledId = pulled?.[0]?.id
   expect(typeof pulledId).toBe('string')
-  expect(pulled).toEqual([{ id: pulledId!, title: 'fixture session', body: 'rm -rf build', data: { hostId: 'local-phone-host-a', sessionId: 's', requestId: 'q1', eventType: 'decision' }, category: 'cchahaTool', channelId: 'cc-haha-decisions' }])
+  expect(pulled).toEqual([{ id: pulledId!, title: 'fixture session', body: 'rm -rf build', data: { hostId: 'local-phone-host-a', sessionId: 's', requestId: 'q1', eventType: 'decision' }, category: 'cchahaTool', channelId: 'orion-decisions' }])
   // An acknowledged alert is never handed out twice.
   expect(await f.service.pull(pullToken, pulledId, {}, new AbortController().signal)).toEqual([])
   f.state([completed()]); await f.service.tick()
   expect(f.sent[1]?.payload).toMatchObject({ body: '任务已完成', categoryId: 'cchahaResult' })
   expect(f.sent[1]?.payload.interruptionLevel).toBeUndefined()
-  expect(await f.service.pull(pullToken, undefined, {}, new AbortController().signal)).toMatchObject([{ body: '任务已完成', channelId: 'cc-haha-completed' }])
+  expect(await f.service.pull(pullToken, undefined, {}, new AbortController().signal)).toMatchObject([{ body: '任务已完成', channelId: 'orion-completed' }])
 })
 
 test('only the registered owner of a pull token may read its alerts', async () => {
@@ -99,7 +99,7 @@ test('the phone test reaches a pull registration and Expo reports removed device
   expect(await f.service.sendTest(pullToken, undefined, {})).toEqual({ status: 'sent' })
   // The test must be able to show a banner: the phone creates "completed" at default
   // importance (no heads-up), so the test rides the high-importance decisions channel.
-  expect(await f.service.pull(pullToken, undefined, {}, new AbortController().signal)).toMatchObject([{ title: '测试通知 · cc-haha', category: 'cchahaResult', channelId: 'cc-haha-decisions', data: { hostId: 'local-phone-host-a', eventType: 'test' } }])
+  expect(await f.service.pull(pullToken, undefined, {}, new AbortController().signal)).toMatchObject([{ title: '测试通知 · cc-haha', category: 'cchahaResult', channelId: 'orion-decisions', data: { hostId: 'local-phone-host-a', eventType: 'test' } }])
   f.service.register(input({ provider: 'expo', token: expoToken }), {})
   expect(await f.service.sendTest(expoToken, undefined, {})).toEqual({ status: 'sent' })
   expect(f.sent[0]?.payload).toMatchObject({ title: '测试通知 · cc-haha', categoryId: 'cchahaResult', data: { eventType: 'test' } })
@@ -584,13 +584,13 @@ test('Android split channels route decisions, completions and errors; default ke
     f.state([{ id: 's', activityState: 'running' }]); await f.service.tick()
     f.state([completed()]); await f.service.tick()
     expect(f.sent.map(row => (row.payload.data as { eventType: string }).eventType)).toEqual(['decision', 'error', 'completed'])
-    expect(f.sent.map(channelOf)).toEqual(split ? ['cc-haha-decisions', 'cc-haha-errors', 'cc-haha-completed'] : ['cc-haha', 'cc-haha', 'cc-haha'])
+    expect(f.sent.map(channelOf)).toEqual(split ? ['orion-decisions', 'orion-errors', 'orion-completed'] : ['cc-haha', 'cc-haha', 'cc-haha'])
   }
   const failed = fixture()
   failed.service.register(android({ delivery: { channels: 'split' } }), {})
   failed.state([{ id: 's', activityState: 'running' }]); await failed.service.tick()
   failed.state([{ id: 's', activityState: 'failed' }]); await failed.service.tick()
-  expect(channelOf(failed.sent[0]!)).toBe('cc-haha-errors')
+  expect(channelOf(failed.sent[0]!)).toBe('orion-errors')
 })
 
 test('iOS time-sensitive interruption applies only to decision pushes', async () => {
@@ -670,7 +670,7 @@ test('explicit push test bypasses preferences and quiet hours, honours ownership
   expect(await f.service.sendTest(input().token, 'local-phone-host-a', { remoteDeviceId: 'device-a' })).toEqual({ status: 'sent' })
   expect(f.sent[0]!.payload).toEqual({ aps: { alert: { title: '测试通知 · cc-haha', body: '电脑推送正常：这条是电脑发给你手机的。' }, sound: 'default', category: 'cchahaResult' }, hostId: 'local-phone-host-a', eventType: 'test' })
   expect(await f.service.sendTest(androidToken, undefined, { remoteDeviceId: 'device-a' })).toEqual({ status: 'sent' })
-  expect(f.sent[1]!.payload).toMatchObject({ notification: { title: '测试通知 · cc-haha' }, android: { notification: { channel_id: 'cc-haha-decisions' } } })
+  expect(f.sent[1]!.payload).toMatchObject({ notification: { title: '测试通知 · cc-haha' }, android: { notification: { channel_id: 'orion-decisions' } } })
   const lan = fixture()
   lan.service.register(input(), {})
   expect(await lan.service.sendTest(input().token, undefined, {})).toEqual({ status: 'sent' })

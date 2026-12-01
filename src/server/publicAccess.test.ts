@@ -1197,7 +1197,7 @@ describe('a changed public address reaches paired phones', () => {
     const located = await fetch(`${lan}/api/public-access/locate?id=${id}&nonce=${nonce}`)
     expect(located.status).toBe(200)
     const body = await located.json() as { url: string, mac: string }
-    expect(body).toEqual({ url: 'https://fixture.trycloudflare.com', mac: macFor(claim.token, `cc-haha-locate\n${nonce}\nhttps://fixture.trycloudflare.com`) })
+    expect(body).toEqual({ url: 'https://fixture.trycloudflare.com', mac: macFor(claim.token, `orion-locate\n${nonce}\nhttps://fixture.trycloudflare.com`) })
     expect((await fetch(`${lan}/api/public-access/locate?id=${'0'.repeat(64)}&nonce=${nonce}`)).status).toBe(404)
     expect((await fetch(`${lan}/api/public-access/locate?id=${id}&nonce=short`)).status).toBe(400)
     // The credential opens nothing else from the LAN.
@@ -1220,7 +1220,7 @@ describe('a changed public address reaches paired phones', () => {
     await remote.control('origin', { publicUrl: 'https://second-name.trycloudflare.com' }, 'PUT')
     await remote.control('origin', { publicUrl: 'https://second-name.trycloudflare.com' }, 'PUT')
     expect(changes.map(({ url, previous }) => ({ url, previous }))).toEqual([{ url: 'https://second-name.trycloudflare.com', previous: 'https://first-name.trycloudflare.com' }])
-    expect(changes[0]!.sign(claim.deviceId)).toBe(macFor(claim.token, 'cc-haha-host-url\nhttps://second-name.trycloudflare.com'))
+    expect(changes[0]!.sign(claim.deviceId)).toBe(macFor(claim.token, 'orion-host-url\nhttps://second-name.trycloudflare.com'))
     expect(changes[0]!.sign('not-a-device')).toBeUndefined()
 
     const restarted = bareServer(remote.storePath, change => { changes.push(change) })

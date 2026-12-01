@@ -165,23 +165,23 @@ describe('stored appearance preferences', () => {
 
   it('forward-migrates legacy persisted themes to white or dark', () => {
     for (const legacyLight of ['light', 'paper', 'warm-classic', 'celadon']) {
-      window.localStorage.setItem('cc-haha-theme', legacyLight)
+      window.localStorage.setItem('orion-theme', legacyLight)
       expect(readStoredTheme(window.localStorage), legacyLight).toBe('white')
       expect(readStoredLightTheme(window.localStorage), legacyLight).toBe('white')
     }
 
     for (const legacyDark of ['ink-blue', 'neutral-dark']) {
-      window.localStorage.setItem('cc-haha-theme', legacyDark)
+      window.localStorage.setItem('orion-theme', legacyDark)
       expect(readStoredTheme(window.localStorage), legacyDark).toBe('dark')
       expect(readStoredDarkTheme(window.localStorage), legacyDark).toBe('dark')
     }
   })
 
   it('falls back to the defaults when the manual theme is on the other ground', () => {
-    window.localStorage.setItem('cc-haha-theme', 'dark')
+    window.localStorage.setItem('orion-theme', 'dark')
     expect(readStoredLightTheme(window.localStorage)).toBe('white')
 
-    window.localStorage.setItem('cc-haha-theme', 'white')
+    window.localStorage.setItem('orion-theme', 'white')
     expect(readStoredDarkTheme(window.localStorage)).toBe('dark')
   })
 
@@ -208,9 +208,9 @@ describe('stored appearance preferences', () => {
   })
 
   it('migrates legacy neutral dark into dark while keeping follow-system off', () => {
-    window.localStorage.setItem('cc-haha-theme', 'neutral-dark')
-    window.localStorage.setItem('cc-haha-light-theme', 'neutral-dark')
-    window.localStorage.setItem('cc-haha-dark-theme', 'neutral-dark')
+    window.localStorage.setItem('orion-theme', 'neutral-dark')
+    window.localStorage.setItem('orion-light-theme', 'neutral-dark')
+    window.localStorage.setItem('orion-dark-theme', 'neutral-dark')
     expect(readStoredTheme(window.localStorage)).toBe('dark')
     expect(readStoredLightTheme(window.localStorage)).toBe('white')
     expect(readStoredDarkTheme(window.localStorage)).toBe('dark')

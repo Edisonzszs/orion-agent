@@ -3619,7 +3619,7 @@ export class SessionService {
         'CLAUDE_CODE_MAX_CONTEXT_TOKENS', 'USER_TYPE', 'ANTHROPIC_BASE_URL',
         'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX',
         'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_AZURE_OPENAI',
-        'CC_HAHA_ANTIGRAVITY_APP_DATA_DIR',
+        'ORION_ANTIGRAVITY_APP_DATA_DIR',
       ].map(name => process.env[name] ?? null),
     })).digest('hex')
     const key = `${found.filePath}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${contextRevision}`

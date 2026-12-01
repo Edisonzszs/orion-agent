@@ -10,7 +10,7 @@
 #   CU_HELPER_ARCH       (default: current machine arch; arm64 or x86_64)
 #   CU_HELPER_TIMESTAMP_MODE
 #                        (default: auto; secure for Developer ID, none for local development)
-#   CC_HAHA_LOCAL_UNSIGNED_BUILD=1
+#   ORION_LOCAL_UNSIGNED_BUILD=1
 #                        Local desktop packaging only: permits the explicit
 #                        build-wide identity '-' (Computer Use is unavailable).
 #
@@ -189,7 +189,7 @@ resolve_identity() {
   if [ -n "${ORION_SIGN_IDENTITY:-}" ]; then
     SIGN_IDENTITY="$ORION_SIGN_IDENTITY"
     if [ "$SIGN_IDENTITY" = "-" ]; then
-      if [ "${CC_HAHA_LOCAL_UNSIGNED_BUILD:-}" != "1" ] \
+      if [ "${ORION_LOCAL_UNSIGNED_BUILD:-}" != "1" ] \
         || [ "${CI:-}" = "true" ] || [ "${GITHUB_ACTIONS:-}" = "true" ]; then
         die "Ad-hoc signing requires explicit local unsigned packaging; CI must use a stable signing identity."
       fi

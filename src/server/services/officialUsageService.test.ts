@@ -545,7 +545,7 @@ describe('OfficialUsageService', () => {
 
 describe('aggregateRollingLocalTokens', () => {
   it('sums only assistant usage inside the rolling 5-hour window and deduplicates chunks', async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-haha-rolling-tokens-'))
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'orion-rolling-tokens-'))
     tempDirs.push(dir)
     const projectDir = path.join(dir, 'demo-project')
     await fs.mkdir(projectDir, { recursive: true })
@@ -610,7 +610,7 @@ describe('aggregateRollingLocalTokens', () => {
   })
 
   it('reads the tail of oversized transcripts instead of skipping them', async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-haha-rolling-large-'))
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'orion-rolling-large-'))
     tempDirs.push(dir)
     const projectDir = path.join(dir, 'large-project')
     await fs.mkdir(projectDir, { recursive: true })
@@ -736,7 +736,7 @@ describe('usageWidgetAccessPolicy', () => {
     }
   })
 
-  it('authorizes requests matching CC_HAHA_USAGE_WIDGET_ACCESS_TOKEN only', () => {
+  it('authorizes requests matching ORION_USAGE_WIDGET_ACCESS_TOKEN only', () => {
     const previous = process.env[USAGE_WIDGET_ACCESS_TOKEN_ENV]
     try {
       delete process.env[USAGE_WIDGET_ACCESS_TOKEN_ENV]

@@ -44,9 +44,9 @@ import {
 
 const ENV_KEYS = [
   'CLAUDE_CONFIG_DIR',
-  'CC_HAHA_DESKTOP_SERVER_URL',
-  'CC_HAHA_SESSION_COLLABORATION_TOKEN',
-  'CC_HAHA_SESSION_ID',
+  'ORION_DESKTOP_SERVER_URL',
+  'ORION_SESSION_COLLABORATION_TOKEN',
+  'ORION_SESSION_ID',
 ] as const
 
 const savedEnv = new Map<string, string | undefined>()
@@ -58,7 +58,7 @@ beforeEach(() => {
   for (const key of ENV_KEYS) {
     savedEnv.set(key, process.env[key])
   }
-  tempConfigDir = mkdtempSync(join(tmpdir(), 'cc-haha-browser-use-tool-'))
+  tempConfigDir = mkdtempSync(join(tmpdir(), 'orion-browser-use-tool-'))
   process.env.CLAUDE_CONFIG_DIR = tempConfigDir
   setAgentProfile('standard')
   invalidateBrowserUseConfigCache()
@@ -176,9 +176,9 @@ describe('BrowserUseTool definitions and schemas', () => {
 describe('BrowserUseTool desktop bridge execution and turn pause', () => {
   test('posts to /api/browser-use/:action with X-Session-Id + Bearer token and formats screenshots as image blocks', async () => {
     saveBrowserUseConfig({ enabled: true })
-    process.env.CC_HAHA_DESKTOP_SERVER_URL = 'http://127.0.0.1:43210'
-    process.env.CC_HAHA_SESSION_COLLABORATION_TOKEN = 'sdk-session-token'
-    process.env.CC_HAHA_SESSION_ID = 'sess-browser-1'
+    process.env.ORION_DESKTOP_SERVER_URL = 'http://127.0.0.1:43210'
+    process.env.ORION_SESSION_COLLABORATION_TOKEN = 'sdk-session-token'
+    process.env.ORION_SESSION_ID = 'sess-browser-1'
 
     const calls: Array<{ url: string; headers: Record<string, string>; body: unknown }> = []
     globalThis.fetch = (async (url, init) => {
@@ -238,9 +238,9 @@ describe('BrowserUseTool desktop bridge execution and turn pause', () => {
 
   test('BrowserTakeover pauses the turn via requestUserDecisionTurnPause and preserves pause during turn-end cleanup', async () => {
     saveBrowserUseConfig({ enabled: true })
-    process.env.CC_HAHA_DESKTOP_SERVER_URL = 'http://127.0.0.1:43210'
-    process.env.CC_HAHA_SESSION_COLLABORATION_TOKEN = 'sdk-session-token'
-    process.env.CC_HAHA_SESSION_ID = 'sess-takeover'
+    process.env.ORION_DESKTOP_SERVER_URL = 'http://127.0.0.1:43210'
+    process.env.ORION_SESSION_COLLABORATION_TOKEN = 'sdk-session-token'
+    process.env.ORION_SESSION_ID = 'sess-takeover'
 
     const actionsCalled: string[] = []
     globalThis.fetch = (async (url) => {
@@ -271,9 +271,9 @@ describe('BrowserUseTool desktop bridge execution and turn pause', () => {
   })
 
   test('turn-end cleanup is a zero-fetch fast path on non-browser turns', async () => {
-    process.env.CC_HAHA_DESKTOP_SERVER_URL = 'http://127.0.0.1:43210'
-    process.env.CC_HAHA_SESSION_COLLABORATION_TOKEN = 'sdk-session-token'
-    process.env.CC_HAHA_SESSION_ID = 'sess-non-browser'
+    process.env.ORION_DESKTOP_SERVER_URL = 'http://127.0.0.1:43210'
+    process.env.ORION_SESSION_COLLABORATION_TOKEN = 'sdk-session-token'
+    process.env.ORION_SESSION_ID = 'sess-non-browser'
 
     let fetchCount = 0
     globalThis.fetch = (async () => {
@@ -287,9 +287,9 @@ describe('BrowserUseTool desktop bridge execution and turn pause', () => {
 
   test('covers all 6 tool metadata/call paths, sensitive-gate pause, and desktop bridge error branches', async () => {
     saveBrowserUseConfig({ enabled: true })
-    process.env.CC_HAHA_DESKTOP_SERVER_URL = 'http://127.0.0.1:43210'
-    process.env.CC_HAHA_SESSION_COLLABORATION_TOKEN = 'sdk-session-token'
-    process.env.CC_HAHA_SESSION_ID = 'sess-all-tools'
+    process.env.ORION_DESKTOP_SERVER_URL = 'http://127.0.0.1:43210'
+    process.env.ORION_SESSION_COLLABORATION_TOKEN = 'sdk-session-token'
+    process.env.ORION_SESSION_ID = 'sess-all-tools'
     expect(isBrowserUseBridgeDesktopMode()).toBe(true)
 
     for (const tool of browserUseTools) {
@@ -551,9 +551,9 @@ function createMockStandaloneChromeManager(options: {
 
 describe('BrowserUseTool standalone CLI fallback & useMergedTools', () => {
   test('fails fast on awaiting_approval without launching managed Chrome', async () => {
-    delete process.env.CC_HAHA_DESKTOP_SERVER_URL
-    delete process.env.CC_HAHA_SESSION_COLLABORATION_TOKEN
-    delete process.env.CC_HAHA_SESSION_ID
+    delete process.env.ORION_DESKTOP_SERVER_URL
+    delete process.env.ORION_SESSION_COLLABORATION_TOKEN
+    delete process.env.ORION_SESSION_ID
     expect(isBrowserUseBridgeDesktopMode()).toBe(false)
 
     const { manager } = createMockStandaloneChromeManager({
@@ -567,9 +567,9 @@ describe('BrowserUseTool standalone CLI fallback & useMergedTools', () => {
   })
 
   test('handles standalone Chrome unavailable error cleanly', async () => {
-    delete process.env.CC_HAHA_DESKTOP_SERVER_URL
-    delete process.env.CC_HAHA_SESSION_COLLABORATION_TOKEN
-    delete process.env.CC_HAHA_SESSION_ID
+    delete process.env.ORION_DESKTOP_SERVER_URL
+    delete process.env.ORION_SESSION_COLLABORATION_TOKEN
+    delete process.env.ORION_SESSION_ID
 
     const { manager } = createMockStandaloneChromeManager({ mode: 'failed' })
     setStandaloneChromeManagerFactoryForTests(() => manager)
@@ -580,9 +580,9 @@ describe('BrowserUseTool standalone CLI fallback & useMergedTools', () => {
   })
 
   test('executes all 6 actions in standalone Live Attach mode with pinned tabs, plus cleanup and shutdown', async () => {
-    delete process.env.CC_HAHA_DESKTOP_SERVER_URL
-    delete process.env.CC_HAHA_SESSION_COLLABORATION_TOKEN
-    delete process.env.CC_HAHA_SESSION_ID
+    delete process.env.ORION_DESKTOP_SERVER_URL
+    delete process.env.ORION_SESSION_COLLABORATION_TOKEN
+    delete process.env.ORION_SESSION_ID
     saveBrowserUseConfig({ enabled: true })
 
     const mock = createMockStandaloneChromeManager({ mode: 'live_attach' })
@@ -658,9 +658,9 @@ describe('BrowserUseTool standalone CLI fallback & useMergedTools', () => {
   })
 
   test('falls back to Managed Chrome in standalone mode and reuses existing tab when not Live Attach', async () => {
-    delete process.env.CC_HAHA_DESKTOP_SERVER_URL
-    delete process.env.CC_HAHA_SESSION_COLLABORATION_TOKEN
-    delete process.env.CC_HAHA_SESSION_ID
+    delete process.env.ORION_DESKTOP_SERVER_URL
+    delete process.env.ORION_SESSION_COLLABORATION_TOKEN
+    delete process.env.ORION_SESSION_ID
 
     const mock = createMockStandaloneChromeManager({ mode: 'managed' })
     setStandaloneChromeManagerFactoryForTests(() => mock.manager)

@@ -164,12 +164,12 @@ if [[ "${SIGN_BUILD_EFFECTIVE}" == "0" || -z "${RESOLVED_SIGN_IDENTITY}" ]]; the
   fi
   # Pin the same explicit ad-hoc mode for both native runtimes. Otherwise the
   # sidecar may auto-select a stale certificate and the helper refuses to build.
-  export CC_HAHA_SIGN_IDENTITY="-"
-  export CC_HAHA_LOCAL_UNSIGNED_BUILD=1
+  export ORION_SIGN_IDENTITY="-"
+  export ORION_LOCAL_UNSIGNED_BUILD=1
   unset CSC_NAME
 else
   SIGN_BUILD_EFFECTIVE=1
-  unset CC_HAHA_LOCAL_UNSIGNED_BUILD
+  unset ORION_LOCAL_UNSIGNED_BUILD
   # Every signing step reads one of these: build-sidecars.ts and
   # native/cu-helper/build.sh read ORION_SIGN_IDENTITY, electron-builder reads
   # CSC_NAME. Pinning CSC_NAME rather than leaving auto-discovery on is what

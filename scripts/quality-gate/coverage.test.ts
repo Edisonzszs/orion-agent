@@ -22,7 +22,7 @@ import {
 
 describe('coverage gate helpers', () => {
   test('collects isolated root coverage with the transcript classifier and an explicit target-root preload', () => {
-    const root = join(tmpdir(), 'cc-haha-coverage-command-fixture')
+    const root = join(tmpdir(), 'orion-coverage-command-fixture')
     expect(buildRootCoverageCommand('/tmp/coverage', ['src/example.test.ts'], root)).toEqual([
       'bun',
       '--no-env-file',
@@ -534,7 +534,7 @@ describe('coverage gate helpers', () => {
 
 describe('coverage subprocess output', () => {
   test.each(['root', 'adapters'])('isolates %s globals and module caches while retaining coverage from every test file', async suite => {
-    const root = mkdtempSync(join(tmpdir(), 'cc-haha-coverage-isolation-'))
+    const root = mkdtempSync(join(tmpdir(), 'orion-coverage-isolation-'))
     const outputDir = join(root, 'coverage')
     try {
       mkdirSync(join(root, 'src'))
@@ -603,7 +603,7 @@ describe('coverage subprocess output', () => {
   })
 
   test('initializes macros in the real coverage subprocess when bunfig only configures run preloads', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'cc-haha-coverage-preload-'))
+    const root = mkdtempSync(join(tmpdir(), 'orion-coverage-preload-'))
     const outputDir = join(root, 'coverage')
     try {
       mkdirSync(join(root, 'src'))
@@ -618,7 +618,7 @@ describe('coverage subprocess output', () => {
         import { version } from './version'
         test('coverage macro startup contract', () => {
           expect(version()).toBe('coverage-fixture')
-          expect(process.env.HOME).toContain('cc-haha-coverage-test-')
+          expect(process.env.HOME).toContain('orion-coverage-test-')
           expect(process.env.CLAUDE_CONFIG_DIR).toBe(join(process.env.HOME!, '.claude'))
         })
       `)

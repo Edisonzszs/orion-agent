@@ -37,7 +37,7 @@ object CloudflareEdge {
       Socket().use { it.connect(InetSocketAddress(address, 443), timeoutMillis) }
     },
     executor = Executors.newCachedThreadPool { task ->
-      Thread(task, "cc-haha-edge-probe").apply { isDaemon = true }
+      Thread(task, "orion-edge-probe").apply { isDaemon = true }
     },
     onRaced = { hostname, winner, elapsedMillis ->
       Log.i(TAG, "$hostname -> ${winner?.hostAddress ?: "no edge connected"} in ${elapsedMillis}ms")

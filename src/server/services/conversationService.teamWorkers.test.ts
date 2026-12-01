@@ -113,22 +113,22 @@ test('independent configured providers produce disjoint child credentials and ro
 })
 
 test('never leaks browser bridge credentials into spawned CLI child environments', async () => {
-  const originalToken = process.env.CC_HAHA_BROWSER_BRIDGE_TOKEN
-  const originalUrl = process.env.CC_HAHA_BROWSER_BRIDGE_URL
-  process.env.CC_HAHA_BROWSER_BRIDGE_TOKEN = 'super-secret-browser-bridge-token'
-  process.env.CC_HAHA_BROWSER_BRIDGE_URL = 'http://127.0.0.1:49999'
+  const originalToken = process.env.ORION_BROWSER_BRIDGE_TOKEN
+  const originalUrl = process.env.ORION_BROWSER_BRIDGE_URL
+  process.env.ORION_BROWSER_BRIDGE_TOKEN = 'super-secret-browser-bridge-token'
+  process.env.ORION_BROWSER_BRIDGE_URL = 'http://127.0.0.1:49999'
   try {
     const service = new ConversationService() as any
     const childEnv = await service.buildChildEnv(home, 'ws://127.0.0.1/sdk/browser-child?token=sdk-tok')
-    expect(childEnv.CC_HAHA_BROWSER_BRIDGE_TOKEN).toBeUndefined()
-    expect(childEnv.CC_HAHA_BROWSER_BRIDGE_URL).toBeUndefined()
-    expect(process.env.CC_HAHA_BROWSER_BRIDGE_TOKEN).toBe('super-secret-browser-bridge-token')
-    expect(process.env.CC_HAHA_BROWSER_BRIDGE_URL).toBe('http://127.0.0.1:49999')
+    expect(childEnv.ORION_BROWSER_BRIDGE_TOKEN).toBeUndefined()
+    expect(childEnv.ORION_BROWSER_BRIDGE_URL).toBeUndefined()
+    expect(process.env.ORION_BROWSER_BRIDGE_TOKEN).toBe('super-secret-browser-bridge-token')
+    expect(process.env.ORION_BROWSER_BRIDGE_URL).toBe('http://127.0.0.1:49999')
   } finally {
-    if (originalToken === undefined) delete process.env.CC_HAHA_BROWSER_BRIDGE_TOKEN
-    else process.env.CC_HAHA_BROWSER_BRIDGE_TOKEN = originalToken
-    if (originalUrl === undefined) delete process.env.CC_HAHA_BROWSER_BRIDGE_URL
-    else process.env.CC_HAHA_BROWSER_BRIDGE_URL = originalUrl
+    if (originalToken === undefined) delete process.env.ORION_BROWSER_BRIDGE_TOKEN
+    else process.env.ORION_BROWSER_BRIDGE_TOKEN = originalToken
+    if (originalUrl === undefined) delete process.env.ORION_BROWSER_BRIDGE_URL
+    else process.env.ORION_BROWSER_BRIDGE_URL = originalUrl
   }
 })
 

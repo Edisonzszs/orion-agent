@@ -24,7 +24,7 @@ export function buildInPageCursorBootstrapScript(): string {
 
   const HTML_NS = 'http://www.w3.org/1999/xhtml';
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const HOST_ATTR = 'data-cc-haha-browser-cursor';
+  const HOST_ATTR = 'data-orion-browser-cursor';
 
   let host = null;
   let shadow = null;

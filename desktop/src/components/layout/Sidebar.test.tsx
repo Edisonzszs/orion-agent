@@ -3817,8 +3817,8 @@ describe('Sidebar', () => {
 
     it('merges task-view exit and hidden-project restore into a single sidebar preference write', async () => {
       const at = new Date(Date.now() - 5 * 60_000).toISOString()
-      localStorage.setItem('cc-haha-sidebar-project-organization', 'time')
-      localStorage.setItem('cc-haha-sidebar-hidden-projects', JSON.stringify(['/workspace/hidden-repo']))
+      localStorage.setItem('orion-sidebar-project-organization', 'time')
+      localStorage.setItem('orion-sidebar-hidden-projects', JSON.stringify(['/workspace/hidden-repo']))
       desktopUiPreferencesApiMock.updateSidebarPreferences.mockClear()
 
       useSessionStore.setState({
@@ -3847,8 +3847,8 @@ describe('Sidebar', () => {
           hiddenProjects: [],
         }),
       )
-      expect(localStorage.getItem('cc-haha-sidebar-project-organization')).toBe('recentProject')
-      expect(localStorage.getItem('cc-haha-sidebar-hidden-projects')).toBe('[]')
+      expect(localStorage.getItem('orion-sidebar-project-organization')).toBe('recentProject')
+      expect(localStorage.getItem('orion-sidebar-hidden-projects')).toBe('[]')
     })
 
     it('expands a collapsed sidebar when a project is selected from global search', async () => {

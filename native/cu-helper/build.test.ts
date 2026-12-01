@@ -241,7 +241,7 @@ codesign() {
   printf '%s\\n' "$*" >> "$TEST_SIGNING_LOG"
   if [ "$1" = '-dv' ]; then
     printf 'Identifier=dev.cchaha.cu-helper\\n' >&2
-    case "\${CC_HAHA_SIGN_IDENTITY:-}" in
+    case "\${ORION_SIGN_IDENTITY:-}" in
       'Developer ID Application:'*) printf 'Timestamp=fixture secure timestamp\\n' >&2 ;;
     esac
   fi
@@ -300,11 +300,11 @@ describe('cu-helper build signing identity', () => {
 
   test.each([
     {},
-    { CC_HAHA_SIGN_IDENTITY: '-' },
+    { ORION_SIGN_IDENTITY: '-' },
     { CU_HELPER_IDENTITY: '-' },
-    { CC_HAHA_LOCAL_UNSIGNED_BUILD: '1' },
-    { CC_HAHA_SIGN_IDENTITY: '-', CC_HAHA_LOCAL_UNSIGNED_BUILD: '1', GITHUB_ACTIONS: 'true' },
-    { CC_HAHA_SIGN_IDENTITY: '-', CC_HAHA_LOCAL_UNSIGNED_BUILD: '1', CI: 'true' },
+    { ORION_LOCAL_UNSIGNED_BUILD: '1' },
+    { ORION_SIGN_IDENTITY: '-', ORION_LOCAL_UNSIGNED_BUILD: '1', GITHUB_ACTIONS: 'true' },
+    { ORION_SIGN_IDENTITY: '-', ORION_LOCAL_UNSIGNED_BUILD: '1', CI: 'true' },
   ])('refuses ad-hoc signing outside explicitly selected local packaging: %j', environment => {
     const result = localSigningFixture(environment)
     expect(result.exitCode).not.toBe(0)
@@ -313,7 +313,7 @@ describe('cu-helper build signing identity', () => {
 
   test('accepts the explicit local unsigned packaging identity', () => {
     const result = localSigningFixture({
-      CC_HAHA_SIGN_IDENTITY: '-', CC_HAHA_LOCAL_UNSIGNED_BUILD: '1',
+      ORION_SIGN_IDENTITY: '-', ORION_LOCAL_UNSIGNED_BUILD: '1',
     })
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toBe('-')
@@ -323,7 +323,7 @@ describe('cu-helper build signing identity', () => {
   test('keeps a real build-wide signing identity even with a stale local unsigned flag', () => {
     const identity = 'Developer ID Application: Example Corp (TEAM123456)'
     const result = localSigningFixture({
-      CC_HAHA_SIGN_IDENTITY: identity, CC_HAHA_LOCAL_UNSIGNED_BUILD: '1', GITHUB_ACTIONS: 'true',
+      ORION_SIGN_IDENTITY: identity, ORION_LOCAL_UNSIGNED_BUILD: '1', GITHUB_ACTIONS: 'true',
     })
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toBe(identity)
@@ -333,7 +333,7 @@ describe('cu-helper build signing identity', () => {
 describe.skipIf(process.platform !== 'darwin')('cu-helper local unsigned packaging', () => {
   test('signs, verifies, wraps and probes the helper with ad-hoc signatures', () => {
     const result = localSigningFixture({
-      CC_HAHA_SIGN_IDENTITY: '-', CC_HAHA_LOCAL_UNSIGNED_BUILD: '1',
+      ORION_SIGN_IDENTITY: '-', ORION_LOCAL_UNSIGNED_BUILD: '1',
     }, true)
     expect(result.exitCode, result.stderr).toBe(0)
     expect(result.stdout.trim()).toBe(`built: ${result.appPath}`)
@@ -350,7 +350,7 @@ describe.skipIf(process.platform !== 'darwin')('cu-helper local unsigned packagi
     ['Developer ID Application: Example Corp (TEAM123456)', '--timestamp'],
     ['Apple Development: Developer (TEAM123456)', '--timestamp=none'],
   ])('preserves signed helper packaging for %s', (identity, timestamp) => {
-    const result = localSigningFixture({ CC_HAHA_SIGN_IDENTITY: identity }, true)
+    const result = localSigningFixture({ ORION_SIGN_IDENTITY: identity }, true)
     expect(result.exitCode, result.stderr).toBe(0)
     expect(result.stdout.trim()).toBe(`built: ${result.appPath}`)
     expect(result.signingCalls.filter(line => line.startsWith('--force'))).toEqual([

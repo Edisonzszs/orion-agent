@@ -34,7 +34,7 @@ import java.net.URLEncoder
  */
 class DutyService : Service() {
   companion object {
-    private const val DUTY_CHANNEL = "cc-haha-duty"
+    private const val DUTY_CHANNEL = "orion-duty"
     private const val FALLBACK_CHANNEL = "cc-haha"
     private const val ONGOING_ID = 7301
     private const val PULL_PATH = "/api/sessions/mobile-push/pull"

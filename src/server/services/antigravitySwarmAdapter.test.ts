@@ -635,8 +635,8 @@ describe('antigravitySwarmAdapter', () => {
   it('TeamWatcher broadcasts team_created and team_workbench_updated for remembered Antigravity Swarms', async () => {
     const appDataDir = await makeTempAppDataDir()
     const nativeSessionId = 'watcher-swarm-1111-2222-333333333333'
-    const prevEnv = process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR
-    process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR = appDataDir
+    const prevEnv = process.env.ORION_ANTIGRAVITY_APP_DATA_DIR
+    process.env.ORION_ANTIGRAVITY_APP_DATA_DIR = appDataDir
     rememberAntigravitySwarmSessionMapping(nativeSessionId, 'cc-watcher-session')
 
     const events: Array<{ type: string; teamName?: string; leadSessionId?: string }> = []
@@ -694,8 +694,8 @@ describe('antigravitySwarmAdapter', () => {
     } finally {
       watcher.reset()
       forgetAntigravitySwarmSessionMapping(nativeSessionId)
-      if (prevEnv === undefined) delete process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR
-      else process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR = prevEnv
+      if (prevEnv === undefined) delete process.env.ORION_ANTIGRAVITY_APP_DATA_DIR
+      else process.env.ORION_ANTIGRAVITY_APP_DATA_DIR = prevEnv
     }
   })
 
@@ -882,8 +882,8 @@ describe('antigravitySwarmAdapter', () => {
   it('TeamWatcher emits immediate team_workbench_updated when an Antigravity Swarm pauses', async () => {
     const appDataDir = await makeTempAppDataDir()
     const nativeSessionId = 'watcher-pause-1111-2222-333333333333'
-    const prevEnv = process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR
-    process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR = appDataDir
+    const prevEnv = process.env.ORION_ANTIGRAVITY_APP_DATA_DIR
+    process.env.ORION_ANTIGRAVITY_APP_DATA_DIR = appDataDir
     rememberAntigravitySwarmSessionMapping(nativeSessionId, 'cc-watcher-pause')
     let runtimeAlive = true
     disposeRuntimeProbe = registerAntigravitySwarmRuntimeProbe(() => runtimeAlive)
@@ -917,8 +917,8 @@ describe('antigravitySwarmAdapter', () => {
       watcher.stop()
       watcher.reset()
       forgetAntigravitySwarmSessionMapping(nativeSessionId)
-      if (prevEnv === undefined) delete process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR
-      else process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR = prevEnv
+      if (prevEnv === undefined) delete process.env.ORION_ANTIGRAVITY_APP_DATA_DIR
+      else process.env.ORION_ANTIGRAVITY_APP_DATA_DIR = prevEnv
     }
   })
 

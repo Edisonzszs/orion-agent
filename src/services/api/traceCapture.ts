@@ -343,14 +343,14 @@ const DESKTOP_TRACE_ENTRYPOINTS = new Set([
 
 function isDesktopTraceEntrypoint(): boolean {
   const entrypoint =
-    process.env.CC_HAHA_TRANSCRIPT_ENTRYPOINT?.trim() ||
+    process.env.ORION_TRANSCRIPT_ENTRYPOINT?.trim() ||
     process.env.CLAUDE_CODE_ENTRYPOINT?.trim()
   return entrypoint !== undefined && DESKTOP_TRACE_ENTRYPOINTS.has(entrypoint)
 }
 
 export function shouldCaptureApiTrace(): boolean {
-  if (isEnvDefinedFalsy(process.env.CC_HAHA_TRACE_API_CALLS)) return false
-  if (isEnvTruthy(process.env.CC_HAHA_TRACE_API_CALLS)) return true
+  if (isEnvDefinedFalsy(process.env.ORION_TRACE_API_CALLS)) return false
+  if (isEnvTruthy(process.env.ORION_TRACE_API_CALLS)) return true
   return readTraceCaptureSettingsSync().enabled && isDesktopTraceEntrypoint()
 }
 
@@ -366,9 +366,9 @@ export function getTraceStorageDir(): string {
 
 function currentTraceScopeContext(): TraceScopeContext {
   const scope = getClaudeConfigHomeDir()
-  const configuredDir = process.env.CC_HAHA_TRACE_DIR?.trim()
+  const configuredDir = process.env.ORION_TRACE_DIR?.trim()
   if (configuredDir && (!isAbsolute(configuredDir) || configuredDir.includes('\0'))) {
-    throw traceResourceError('TRACE_INVALID_STORAGE_DIR', 'CC_HAHA_TRACE_DIR must be an absolute directory path')
+    throw traceResourceError('TRACE_INVALID_STORAGE_DIR', 'ORION_TRACE_DIR must be an absolute directory path')
   }
   const storageDir = configuredDir ? resolve(configuredDir) : join(scope, 'cc-haha', 'traces')
   // Keep the managed settings scope separate from the trace storage scope.

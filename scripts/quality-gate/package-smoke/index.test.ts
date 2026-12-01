@@ -52,7 +52,7 @@ function writeFile(rootDir: string, relativePath: string, content: string | Uint
   mkdirSync(dirname(fullPath), { recursive: true })
   writeFileSync(fullPath, content)
 
-  if (relativePath.endsWith('.app/Contents/MacOS/Claude Code Haha')) {
+  if (relativePath.endsWith('.app/Contents/MacOS/Orion Agent')) {
     for (const framework of ['Electron Framework', 'Squirrel', 'ReactiveObjC', 'Mantle']) {
       const binary = join(dirname(fullPath), '..', 'Frameworks', `${framework}.framework`, framework)
       mkdirSync(dirname(binary), { recursive: true })
@@ -349,17 +349,17 @@ describe('packaged artifact inspection', () => {
     const rootDir = createRepoRoot()
     tempDirs.push(rootDir)
 
-    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Claude Code Haha.app/Contents/Info.plist')
-    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Claude Code Haha.app/Contents/MacOS/Claude Code Haha')
-    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Claude Code Haha.app/Contents/Resources/app.asar')
-    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Claude Code Haha.app/Contents/Resources/app-update.yml')
-    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Claude Code Haha.app/Contents/Resources/app.asar.unpacked/dist/index.html')
-    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Claude Code Haha.app/Contents/Resources/app.asar.unpacked/dist/m/index.html')
-    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Claude Code Haha.app/Contents/Resources/app.asar.unpacked/dist/m/h5.json')
-    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Claude Code Haha.app/Contents/Resources/app.asar.unpacked/src-tauri/binaries/claude-sidecar-aarch64-apple-darwin')
-    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Claude Code Haha.app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/package.json')
-    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Claude Code Haha.app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-arm64/pty.node')
-    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Claude Code Haha.app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper')
+    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Orion Agent.app/Contents/Info.plist')
+    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Orion Agent.app/Contents/MacOS/Orion Agent')
+    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Orion Agent.app/Contents/Resources/app.asar')
+    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Orion Agent.app/Contents/Resources/app-update.yml')
+    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Orion Agent.app/Contents/Resources/app.asar.unpacked/dist/index.html')
+    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Orion Agent.app/Contents/Resources/app.asar.unpacked/dist/m/index.html')
+    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Orion Agent.app/Contents/Resources/app.asar.unpacked/dist/m/h5.json')
+    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Orion Agent.app/Contents/Resources/app.asar.unpacked/src-tauri/binaries/claude-sidecar-aarch64-apple-darwin')
+    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Orion Agent.app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/package.json')
+    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Orion Agent.app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-arm64/pty.node')
+    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Orion Agent.app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper')
     writeFile(rootDir, 'desktop/build-artifacts/electron/Claude-Code-Haha-0.3.1-arm64.zip')
     writeFile(rootDir, 'desktop/build-artifacts/electron/Claude-Code-Haha-0.3.1-arm64.zip.blockmap')
     writeFile(rootDir, 'desktop/build-artifacts/electron/Claude-Code-Haha-0.3.1-arm64.dmg')
@@ -388,14 +388,14 @@ describe('packaged artifact inspection', () => {
   test('fails macOS inspection when Electron framework binaries are missing or incomplete', async () => {
     const rootDir = createRepoRoot()
     tempDirs.push(rootDir)
-    const appRoot = 'desktop/build-artifacts/electron/mac-arm64/Claude Code Haha.app'
+    const appRoot = 'desktop/build-artifacts/electron/mac-arm64/Orion Agent.app'
     const resources = `${appRoot}/Contents/Resources`
     const frameworks = `${appRoot}/Contents/Frameworks`
     const unpacked = `${resources}/app.asar.unpacked`
     const nodePty = `${unpacked}/node_modules/node-pty`
 
     writeFile(rootDir, `${appRoot}/Contents/Info.plist`)
-    writeFile(rootDir, `${appRoot}/Contents/MacOS/Claude Code Haha`, thinMachO('arm64'))
+    writeFile(rootDir, `${appRoot}/Contents/MacOS/Orion Agent`, thinMachO('arm64'))
     writeFile(rootDir, `${resources}/app.asar`)
     writeFile(rootDir, `${unpacked}/dist/index.html`)
     writeFile(rootDir, `${unpacked}/dist/m/index.html`)
@@ -566,10 +566,10 @@ describe('packaged artifact inspection', () => {
   test('fails macOS inspection when the phone H5 app was not built into dist/m', async () => {
     const rootDir = createRepoRoot()
     tempDirs.push(rootDir)
-    const resources = 'desktop/build-artifacts/electron/mac-arm64/Claude Code Haha.app/Contents/Resources'
+    const resources = 'desktop/build-artifacts/electron/mac-arm64/Orion Agent.app/Contents/Resources'
 
-    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Claude Code Haha.app/Contents/Info.plist')
-    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Claude Code Haha.app/Contents/MacOS/Claude Code Haha')
+    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Orion Agent.app/Contents/Info.plist')
+    writeFile(rootDir, 'desktop/build-artifacts/electron/mac-arm64/Orion Agent.app/Contents/MacOS/Orion Agent')
     writeFile(rootDir, `${resources}/app.asar`)
     writeFile(rootDir, `${resources}/app-update.yml`)
     writeFile(rootDir, `${resources}/app.asar.unpacked/dist/index.html`)
@@ -757,12 +757,12 @@ describe('packaged artifact inspection', () => {
   test('checks the Computer Use signing chain of an unnotarized build without Gatekeeper', async () => {
     const rootDir = createRepoRoot()
     tempDirs.push(rootDir)
-    const appRoot = 'desktop/build-artifacts/electron/mac/Claude Code Haha.app'
+    const appRoot = 'desktop/build-artifacts/electron/mac/Orion Agent.app'
     const resources = `${appRoot}/Contents/Resources`
     const sidecarRoot = `${resources}/app.asar.unpacked/src-tauri/binaries`
     const nodePtyRoot = `${resources}/app.asar.unpacked/node_modules/node-pty`
     writeFile(rootDir, `${appRoot}/Contents/Info.plist`)
-    writeFile(rootDir, `${appRoot}/Contents/MacOS/Claude Code Haha`, thinMachO('x64'))
+    writeFile(rootDir, `${appRoot}/Contents/MacOS/Orion Agent`, thinMachO('x64'))
     writeFile(rootDir, `${resources}/app.asar`)
     writeFile(rootDir, `${resources}/app.asar.unpacked/dist/index.html`)
     writeFile(rootDir, `${resources}/app.asar.unpacked/dist/m/index.html`)
@@ -784,7 +784,7 @@ describe('packaged artifact inspection', () => {
           commands.push(command)
           if (command.endsWith('/codesign') && args[0] === '-dv') {
             const target = args.at(-1) ?? ''
-            const isHost = target.endsWith('Claude Code Haha.app')
+            const isHost = target.endsWith('Orion Agent.app')
             const identifier = target.endsWith('cc-haha-computer-use.app')
               ? 'dev.cchaha.cu-helper'
               : isHost

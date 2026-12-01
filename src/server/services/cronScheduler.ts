@@ -1233,7 +1233,7 @@ export class CronScheduler {
       CLAUDE_CODE_ENABLE_TASKS: '1',
       ORION_AGENT_TEAMS_ENABLED: agentTeamsEnabled ? '1' : '0',
       CLAUDE_CODE_ENTRYPOINT: 'sdk-cli',
-      CC_HAHA_TRANSCRIPT_ENTRYPOINT: 'claude-desktop',
+      ORION_TRANSCRIPT_ENTRYPOINT: 'claude-desktop',
       CALLER_DIR: workDir,
       PWD: workDir,
       ORION_SKIP_DOTENV: '1',

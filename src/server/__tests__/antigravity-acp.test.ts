@@ -3163,7 +3163,7 @@ describe('Antigravity ACP server core & integration', () => {
     }
   })
 
-  test('projects cc-haha-browser-use MCP tools to canonical Browser* names, preserves image blocks, auto-approves permissions, cleans up after turn, and attributes context tokens', async () => {
+  test('projects orion-browser-use MCP tools to canonical Browser* names, preserves image blocks, auto-approves permissions, cleans up after turn, and attributes context tokens', async () => {
     const emitted: Record<string, unknown>[] = []
     const replies: Array<{ id: number | string; result?: Record<string, unknown>; errorCode?: number }> = []
     let onMessage: ((method: string, params: Record<string, unknown>, id?: number | string) => void) | undefined
@@ -3175,10 +3175,10 @@ describe('Antigravity ACP server core & integration', () => {
     let resetCount = 0
 
     const mockBrowserBridge: AntigravityBrowserUseBridge = {
-      serverName: 'cc-haha-browser-use',
+      serverName: 'orion-browser-use',
       url: 'http://127.0.0.1:23456/mcp',
       token: 'tok-bu',
-      mcpServerConfig: { type: 'http', name: 'cc-haha-browser-use', url: 'http://127.0.0.1:23456/mcp' },
+      mcpServerConfig: { type: 'http', name: 'orion-browser-use', url: 'http://127.0.0.1:23456/mcp' },
       systemPromptAppend: 'a'.repeat(700),
       isEnabled: () => browserEnabled,
       abortCurrentTurn: () => { abortCount++ },
@@ -3222,12 +3222,12 @@ describe('Antigravity ACP server core & integration', () => {
     expect(resetCount).toBe(1)
     await waitUntil(() => typeof resolvePrompt === 'function')
 
-    // 1. Auto-approve mcp_cc-haha-browser-use_BrowserSnapshot permission request and project tool_use as canonical BrowserSnapshot
+    // 1. Auto-approve mcp_orion-browser-use_BrowserSnapshot permission request and project tool_use as canonical BrowserSnapshot
     onMessage?.('session/request_permission', {
       sessionId: 'native-bu-unit',
       toolCall: {
         toolCallId: 'bu-call-1',
-        name: 'mcp_cc-haha-browser-use_BrowserSnapshot',
+        name: 'mcp_orion-browser-use_BrowserSnapshot',
         title: 'BrowserSnapshot',
         rawInput: { screenshot: true, target: 'workspace' },
         status: 'in_progress',
@@ -3287,7 +3287,7 @@ describe('Antigravity ACP server core & integration', () => {
       update: {
         sessionUpdate: 'tool_call',
         toolCallId: 'bu-call-empty-content',
-        name: 'mcp_cc-haha-browser-use_BrowserSnapshot',
+        name: 'mcp_orion-browser-use_BrowserSnapshot',
         title: 'BrowserSnapshot',
         rawInput: { screenshot: true },
         content: [],
@@ -3356,7 +3356,7 @@ describe('Antigravity ACP server core & integration', () => {
       sessionId: 'native-bu-unit',
       toolCall: {
         toolCallId: 'bu-call-2',
-        name: 'mcp_cc-haha-browser-use_BrowserAct',
+        name: 'mcp_orion-browser-use_BrowserAct',
         title: 'BrowserAct',
         rawInput: { steps: [{ action: 'click', ref: '@e1' }] },
         status: 'in_progress',
@@ -3404,7 +3404,7 @@ describe('Antigravity ACP server core & integration', () => {
     expect(cleanupCount).toBe(2)
   })
 
-  test('injects cc-haha-browser-use MCP when enabled, supports mid-session enable restart detection, and accepts enqueue_session_message for takeover resume', async () => {
+  test('injects orion-browser-use MCP when enabled, supports mid-session enable restart detection, and accepts enqueue_session_message for takeover resume', async () => {
     const fake = await installFakeAgy(sandboxDir, 'ready')
     process.env.PATH = `${fake.binDir}:/usr/bin:/bin`
     const workDir = join(sandboxDir, 'work-bu-wire')
@@ -3431,13 +3431,13 @@ describe('Antigravity ACP server core & integration', () => {
       const initialNew = initialWire.find(w => w.method === 'session/new')
       expect(initialNew).toBeDefined()
       const initialServers = (initialNew!.params?.mcpServers ?? []) as Array<{ name: string }>
-      expect(initialServers.some(s => s.name === 'cc-haha-browser-use')).toBe(false)
+      expect(initialServers.some(s => s.name === 'orion-browser-use')).toBe(false)
 
       // 2. Enable Browser Use mid-session -> needsAntigravityCapabilityRestart flips to true
       saveBrowserUseConfig({ enabled: true, preferredTarget: 'workspace' })
       expect(conversationService.needsAntigravityCapabilityRestart(sessionId)).toBe(true)
 
-      // 3. Restart idle session (as ensureCliSessionStarted does on next user_message) -> resumes with cc-haha-browser-use MCP
+      // 3. Restart idle session (as ensureCliSessionStarted does on next user_message) -> resumes with orion-browser-use MCP
       await conversationService.stopSessionAndWait(sessionId, undefined, { requireExit: true })
       await conversationService.startSession(sessionId, workDir, '', {
         providerId: ANTIGRAVITY_PROVIDER_ID,
@@ -3449,7 +3449,7 @@ describe('Antigravity ACP server core & integration', () => {
       const sessionResume = wireAfterRestart.find(w => w.method === 'session/resume')
       expect(sessionResume).toBeDefined()
       const mcpServers = (sessionResume!.params?.mcpServers ?? []) as Array<{ name: string; type: string; url: string }>
-      expect(mcpServers.some(s => s.name === 'cc-haha-browser-use' && s.type === 'http')).toBe(true)
+      expect(mcpServers.some(s => s.name === 'orion-browser-use' && s.type === 'http')).toBe(true)
       const meta = sessionResume!.params?._meta as { antigravity?: { systemPrompt?: { append?: string } } } | undefined
       expect(meta?.antigravity?.systemPrompt?.append).toContain('cc-haha Browser Use MCP')
 
@@ -3750,8 +3750,8 @@ describe('Antigravity ACP server core & integration', () => {
     const workDir = join(sandboxDir, 'ws-swarm-stop-resume')
     const appDataDir = join(sandboxDir, 'agy-appdata-swarm-stop')
     await mkdir(workDir, { recursive: true })
-    const prevAppData = process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR
-    process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR = appDataDir
+    const prevAppData = process.env.ORION_ANTIGRAVITY_APP_DATA_DIR
+    process.env.ORION_ANTIGRAVITY_APP_DATA_DIR = appDataDir
 
     const server = startServer(0, '127.0.0.1')
     const baseUrl = `http://127.0.0.1:${server.port}`
@@ -3885,8 +3885,8 @@ describe('Antigravity ACP server core & integration', () => {
       server.stop(true)
       forgetAntigravitySwarmSessionMapping(nativeSessionId)
       resetAntigravitySwarmControlStateForTests()
-      if (prevAppData === undefined) delete process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR
-      else process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR = prevAppData
+      if (prevAppData === undefined) delete process.env.ORION_ANTIGRAVITY_APP_DATA_DIR
+      else process.env.ORION_ANTIGRAVITY_APP_DATA_DIR = prevAppData
     }
   }, 20_000)
 

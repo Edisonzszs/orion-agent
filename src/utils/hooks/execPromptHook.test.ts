@@ -292,7 +292,7 @@ describe('executeStopHooks explicit prompt hook timeout', () => {
       timeoutError?.message?.type === 'attachment' &&
       timeoutError.message.attachment.type === 'hook_non_blocking_error'
     ) {
-      expect(timeoutError.message.attachment.command).toContain('<cc-haha-goal-hook>')
+      expect(timeoutError.message.attachment.command).toContain('<orion-goal-hook>')
       expect(timeoutError.message.attachment.stderr).toContain('evaluation timed out')
     }
   })

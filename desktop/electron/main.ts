@@ -1442,7 +1442,7 @@ app.whenReady().then(async () => {
     await createMainWindow()
     return
   }
-  if (validation) process.env.CC_HAHA_MIGRATION_VALIDATION = '1'
+  if (validation) process.env.ORION_MIGRATION_VALIDATION = '1'
   powerMonitor.on('suspend', () => idlePowerService?.stop())
   powerMonitor.on('resume', () => { if (!isQuitting) idlePowerService?.start() })
   powerMonitor.on('lock-screen', () => { if (idlePowerService?.getState().countdown) idlePowerService.cancel('user-activity') })

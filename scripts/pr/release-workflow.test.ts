@@ -291,7 +291,7 @@ describe('release desktop workflow', () => {
     const signedBuild = step(devSteps, 'Build signed macOS Electron app')
     expect(signedBuild.if).toBe("matrix.smoke_platform == 'macos'")
     expect(signedBuild.env).toBeUndefined()
-    expect(signedBuild.run).toContain('export CSC_KEYCHAIN="${CC_HAHA_CI_KEYCHAIN:?macOS signing keychain was not prepared}"')
+    expect(signedBuild.run).toContain('export CSC_KEYCHAIN="${ORION_CI_KEYCHAIN:?macOS signing keychain was not prepared}"')
     expect(signedBuild.run).toContain(`${electronBuilderCli} -c.mac.notarize=false`)
 
     const unsignedBuild = step(devSteps, 'Build Electron app')
@@ -303,8 +303,8 @@ describe('release desktop workflow', () => {
 
     const cleanup = step(devSteps, 'Remove temporary macOS signing keychain')
     expect(cleanup.if).toBe("always() && matrix.smoke_platform == 'macos'")
-    expect(cleanup.run).toContain('security delete-keychain "$CC_HAHA_CI_KEYCHAIN"')
-    expect(cleanup.run).toContain('rm -f "$CC_HAHA_CI_CERTIFICATE"')
+    expect(cleanup.run).toContain('security delete-keychain "$ORION_CI_KEYCHAIN"')
+    expect(cleanup.run).toContain('rm -f "$ORION_CI_CERTIFICATE"')
     expect(indexOf('Remove temporary macOS signing keychain'))
       .toBeGreaterThan(indexOf('Verify packaged app structure'))
     expect(indexOf('Remove temporary macOS signing keychain'))

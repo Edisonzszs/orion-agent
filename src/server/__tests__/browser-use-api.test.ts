@@ -352,7 +352,7 @@ describe('Browser Use API routing and security boundaries', () => {
       chromeBinaryPath: '',
     })
     // Allow an existing regular file
-    const dir = mkdtempSync(join(tmpdir(), 'cc-haha-chrome-bin-'))
+    const dir = mkdtempSync(join(tmpdir(), 'orion-chrome-bin-'))
     try {
       const bin = join(dir, 'chrome-mock')
       writeFileSync(bin, '#!/bin/sh\n')
@@ -387,7 +387,7 @@ describe('Browser Use API routing and security boundaries', () => {
       expect(await res.json()).toEqual({ error: 'Desktop-only capability' })
     }
 
-    const tempConfigDir = mkdtempSync(join(tmpdir(), 'cc-haha-remote-browser-use-'))
+    const tempConfigDir = mkdtempSync(join(tmpdir(), 'orion-remote-browser-use-'))
     const previousConfigDir = process.env.CLAUDE_CONFIG_DIR
     process.env.CLAUDE_CONFIG_DIR = tempConfigDir
     try {

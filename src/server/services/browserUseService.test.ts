@@ -27,9 +27,9 @@ function createEnv(): NodeJS.ProcessEnv {
   return {
     ...process.env,
     CLAUDE_CONFIG_DIR: tempConfigDir!,
-    CC_HAHA_BROWSER_BRIDGE_URL: 'http://127.0.0.1:49991',
-    CC_HAHA_BROWSER_BRIDGE_TOKEN: 'bridge-secret-token',
-    CC_HAHA_SYSTEM_PROXY_URL: 'http://127.0.0.1:49992',
+    ORION_BROWSER_BRIDGE_URL: 'http://127.0.0.1:49991',
+    ORION_BROWSER_BRIDGE_TOKEN: 'bridge-secret-token',
+    ORION_SYSTEM_PROXY_URL: 'http://127.0.0.1:49992',
   }
 }
 
@@ -209,7 +209,7 @@ class FakeBridgeServer {
 }
 
 beforeEach(() => {
-  tempConfigDir = mkdtempSync(join(tmpdir(), 'cc-haha-browser-use-service-'))
+  tempConfigDir = mkdtempSync(join(tmpdir(), 'orion-browser-use-service-'))
   invalidateBrowserUseConfigCache()
 })
 
@@ -225,8 +225,8 @@ describe('BrowserUseService', () => {
   test('validates loopback bridge config and rejects non-loopback URLs', () => {
     expect(
       resolveElectronBridgeConfig({
-        CC_HAHA_BROWSER_BRIDGE_URL: 'http://127.0.0.1:49100',
-        CC_HAHA_BROWSER_BRIDGE_TOKEN: 'secret',
+        ORION_BROWSER_BRIDGE_URL: 'http://127.0.0.1:49100',
+        ORION_BROWSER_BRIDGE_TOKEN: 'secret',
       }),
     ).toMatchObject({
       baseUrl: 'http://127.0.0.1:49100',
@@ -236,8 +236,8 @@ describe('BrowserUseService', () => {
 
     expect(
       resolveElectronBridgeConfig({
-        CC_HAHA_BROWSER_BRIDGE_URL: 'http://evil.example:49100',
-        CC_HAHA_BROWSER_BRIDGE_TOKEN: 'secret',
+        ORION_BROWSER_BRIDGE_URL: 'http://evil.example:49100',
+        ORION_BROWSER_BRIDGE_TOKEN: 'secret',
       }),
     ).toBeNull()
   })

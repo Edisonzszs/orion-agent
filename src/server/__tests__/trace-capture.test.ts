@@ -1375,8 +1375,8 @@ describe('session trace API', () => {
   })
 
   test('reports an invalid trace directory as a configuration error instead of an opaque 500', async () => {
-    const original = process.env.CC_HAHA_TRACE_DIR
-    process.env.CC_HAHA_TRACE_DIR = 'relative/traces'
+    const original = process.env.ORION_TRACE_DIR
+    process.env.ORION_TRACE_DIR = 'relative/traces'
     try {
       for (const route of ['/api/traces', '/api/traces/settings']) {
         const request = new Request(`http://localhost:3456${route}`)
@@ -1388,8 +1388,8 @@ describe('session trace API', () => {
         })
       }
     } finally {
-      if (original === undefined) delete process.env.CC_HAHA_TRACE_DIR
-      else process.env.CC_HAHA_TRACE_DIR = original
+      if (original === undefined) delete process.env.ORION_TRACE_DIR
+      else process.env.ORION_TRACE_DIR = original
     }
   })
 

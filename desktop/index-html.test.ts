@@ -23,7 +23,7 @@ describe('desktop index startup diagnostics', () => {
   it('keeps the script error visible after the startup deadline', () => {
     const document = new DOMParser().parseFromString(html, 'text/html')
     const watchdog = Array.from(document.scripts).find(script =>
-      script.textContent?.includes('__CC_HAHA_SHOW_STARTUP_ERROR__'),
+      script.textContent?.includes('__ORION_SHOW_STARTUP_ERROR__'),
     )!
     vi.useFakeTimers()
     try {
@@ -97,7 +97,7 @@ describe('desktop index startup diagnostics', () => {
     const document = new DOMParser().parseFromString(html, 'text/html')
     document.documentElement.dataset.theme = theme
     const watchdog = Array.from(document.scripts).find(script =>
-      script.textContent?.includes('__CC_HAHA_SHOW_STARTUP_ERROR__'),
+      script.textContent?.includes('__ORION_SHOW_STARTUP_ERROR__'),
     )!
     vi.useFakeTimers()
     try {

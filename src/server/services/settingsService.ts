@@ -38,7 +38,7 @@ export const VALID_PERMISSION_MODES = [
 
 export type PermissionMode = (typeof VALID_PERMISSION_MODES)[number]
 
-const CC_HAHA_FALLBACK_KEYS = Symbol('ccHahaFallbackKeys')
+const ORION_FALLBACK_KEYS = Symbol('ccHahaFallbackKeys')
 
 export type CcHahaFallbackKey = 'effort' | 'language'
 
@@ -46,7 +46,7 @@ export function getCcHahaFallbackKeys(
   settings: Record<string, unknown> | null | undefined,
 ): CcHahaFallbackKey[] {
   if (!settings) return []
-  const raw = (settings as Record<symbol, unknown>)[CC_HAHA_FALLBACK_KEYS]
+  const raw = (settings as Record<symbol, unknown>)[ORION_FALLBACK_KEYS]
   return Array.isArray(raw) ? raw.filter((key): key is CcHahaFallbackKey => key === 'effort' || key === 'language') : []
 }
 
@@ -149,7 +149,7 @@ export class SettingsService {
       ...(fallbackLanguage !== undefined ? { language: fallbackLanguage } : {}),
       ...(fallbackEffort !== undefined ? { effort: fallbackEffort } : {}),
     }
-    Object.defineProperty(hydrated, CC_HAHA_FALLBACK_KEYS, {
+    Object.defineProperty(hydrated, ORION_FALLBACK_KEYS, {
       value: fallbackKeys,
       enumerable: false,
     })

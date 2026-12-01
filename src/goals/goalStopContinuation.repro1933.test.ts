@@ -276,7 +276,7 @@ function createIsolatedSandbox(label: string) {
         XDG_CACHE_HOME: join(root, 'xdg-cache'),
         TMPDIR: tmp,
         CALLER_DIR: workDir,
-        CC_HAHA_SKIP_DOTENV: '1',
+        ORION_SKIP_DOTENV: '1',
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
         CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: '0',
         DISABLE_AUTOUPDATER: '1',
@@ -433,7 +433,7 @@ function isGoalEvaluatorRequest(req: CapturedAnthropicRequest): boolean {
   const messagesText = JSON.stringify(req.body.messages ?? '')
   return (
     systemText.includes('You are evaluating a hook') ||
-    messagesText.includes('<cc-haha-goal-hook>')
+    messagesText.includes('<orion-goal-hook>')
   )
 }
 
@@ -1156,7 +1156,7 @@ describe('Issue #1933 reproduction: /goal stop_generation, cross-process resume,
         ANTHROPIC_DEFAULT_HAIKU_MODEL: process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL,
         ANTHROPIC_DEFAULT_HAIKU_MODEL_SUPPORTED_CAPABILITIES:
           process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL_SUPPORTED_CAPABILITIES,
-        CC_HAHA_SEND_DISABLED_THINKING: process.env.CC_HAHA_SEND_DISABLED_THINKING,
+        ORION_SEND_DISABLED_THINKING: process.env.ORION_SEND_DISABLED_THINKING,
         CLAUDE_CODE_DISABLE_THINKING: process.env.CLAUDE_CODE_DISABLE_THINKING,
         CLAUDE_CODE_USE_BEDROCK: process.env.CLAUDE_CODE_USE_BEDROCK,
         CLAUDE_CODE_USE_VERTEX: process.env.CLAUDE_CODE_USE_VERTEX,
@@ -1196,7 +1196,7 @@ describe('Issue #1933 reproduction: /goal stop_generation, cross-process resume,
         process.env.ANTHROPIC_API_KEY = 'mock-api-key'
         delete process.env.ANTHROPIC_AUTH_TOKEN
         delete process.env.ANTHROPIC_SMALL_FAST_MODEL
-        delete process.env.CC_HAHA_SEND_DISABLED_THINKING
+        delete process.env.ORION_SEND_DISABLED_THINKING
         delete process.env.CLAUDE_CODE_DISABLE_THINKING
         delete process.env.CLAUDE_CODE_USE_BEDROCK
         delete process.env.CLAUDE_CODE_USE_VERTEX
@@ -1251,10 +1251,10 @@ describe('Issue #1933 reproduction: /goal stop_generation, cross-process resume,
           budget_tokens: 1024,
         })
 
-        // 3. Explicit CC_HAHA_SEND_DISABLED_THINKING=1 opt-in still sends thinking:disabled,
+        // 3. Explicit ORION_SEND_DISABLED_THINKING=1 opt-in still sends thinking:disabled,
         // and any upstream HTTP 400 is preserved as non_blocking_error (never invalid JSON / blocking).
         process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL_SUPPORTED_CAPABILITIES = 'thinking,effort'
-        process.env.CC_HAHA_SEND_DISABLED_THINKING = '1'
+        process.env.ORION_SEND_DISABLED_THINKING = '1'
         get3PModelCapabilityOverride.cache.clear?.()
         forceError400 = true
 

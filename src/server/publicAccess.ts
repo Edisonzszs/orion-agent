@@ -341,7 +341,7 @@ export class PublicAccessServer {
         url: announced, previous,
         sign: deviceId => {
           const device = this.stored.devices.find(d => d.id === deviceId && d.expiresAt > this.now())
-          return device && deviceMac(device.tokenHash, `cc-haha-host-url\n${announced}`)
+          return device && deviceMac(device.tokenHash, `orion-host-url\n${announced}`)
         },
       })
     } catch { /* announcing is best-effort; the gateway is up either way */ }
@@ -536,7 +536,7 @@ export class PublicAccessServer {
       const publicUrl = this.publicUrl
       const device = this.stored.devices.find(d => d.expiresAt > this.now() && hash(d.tokenHash) === id)
       if (!device || !publicUrl) return json({ error: 'Not found' }, 404)
-      return json({ url: publicUrl, mac: deviceMac(device.tokenHash, `cc-haha-locate\n${nonce}\n${publicUrl}`) })
+      return json({ url: publicUrl, mac: deviceMac(device.tokenHash, `orion-locate\n${nonce}\n${publicUrl}`) })
     } catch { return json({ error: 'Invalid request' }, 400) }
   }
 

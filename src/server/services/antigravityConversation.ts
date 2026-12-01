@@ -821,7 +821,7 @@ function buildElicitationResponse(
 function resolveDefaultAppDataDir(): string {
   // Never inherit host Antigravity App/IDE's `ANTIGRAVITY_APP_DATA_DIR`:
   // `agy acp` runs with stripped env and always persists to `~/.gemini/antigravity-cli`.
-  const configured = process.env.CC_HAHA_ANTIGRAVITY_APP_DATA_DIR?.trim()
+  const configured = process.env.ORION_ANTIGRAVITY_APP_DATA_DIR?.trim()
   if (configured) return configured
   return join(homedir(), '.gemini', 'antigravity-cli')
 }

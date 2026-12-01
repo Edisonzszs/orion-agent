@@ -4,9 +4,9 @@
  */
 export const LEGACY_CHANNEL_ID = 'cc-haha'
 export const CHANNEL_IDS = {
-  decisions: 'cc-haha-decisions',
-  completed: 'cc-haha-completed',
-  errors: 'cc-haha-errors',
+  decisions: 'orion-decisions',
+  completed: 'orion-completed',
+  errors: 'orion-errors',
 } as const
 export type ChannelKind = keyof typeof CHANNEL_IDS
 

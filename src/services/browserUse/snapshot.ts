@@ -265,7 +265,7 @@ export function computeSnapshotDiff(
 export function buildNonMutatingDomScanExpression(maxCandidates = 250): string {
   return `(() => {
   const MAX = ${Math.max(10, Math.min(maxCandidates, 500))};
-  const OVERLAY_SELECTOR = '[data-workspace-browser-zoom="true"], [data-cc-haha-browser-cursor="true"], [data-preview-agent], [data-cc-preview-agent], #__preview_agent_root, #__cc_haha_preview_agent__';
+  const OVERLAY_SELECTOR = '[data-workspace-browser-zoom="true"], [data-orion-browser-cursor="true"], [data-preview-agent], [data-cc-preview-agent], #__preview_agent_root, #__cc_haha_preview_agent__';
 
   const excludedEls = [];
   const candidates = [];

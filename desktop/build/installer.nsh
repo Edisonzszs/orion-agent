@@ -130,7 +130,7 @@ Function CcHahaCanSkipLegacyRecovery
 
   IfFileExists "$ccHahaPerUserInstallLocation\CLAUDE_CONFIG_DIR\*.*" cc_haha_skip_recovery_done 0
   IfFileExists "$R1\Orion Agent\app-mode.json" cc_haha_mode_dir_orion 0
-  IfFileExists "$R1\Claude Code Haha\app-mode.json" cc_haha_mode_dir_legacy 0
+  IfFileExists "$R1\Orion Agent\app-mode.json" cc_haha_mode_dir_legacy 0
   StrCpy $R0 "1"
   Goto cc_haha_skip_recovery_done
 
@@ -139,7 +139,7 @@ Function CcHahaCanSkipLegacyRecovery
     Goto cc_haha_check_default_mode
 
   cc_haha_mode_dir_legacy:
-    StrCpy $R1 "$R1\Claude Code Haha"
+    StrCpy $R1 "$R1\Orion Agent"
 
   cc_haha_check_default_mode:
     ClearErrors
@@ -228,7 +228,7 @@ Function CcHahaRecoverLegacy
   ${EndIf}
 
   DetailPrint "Checking registered installations for legacy cc-haha data..."
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\recover-legacy-install-data.ps1" -PerUserInstallDir "$4" -PerMachineInstallDir "$5" -CandidateInstallDir "$9" -UserDataDir "$2\Claude Code Haha" -RecoveryRoot "$3\Claude Code Haha Data\Recovered" -ProcessName "${PRODUCT_FILENAME}.exe" -ActiveConfigDir "$6" -ActiveConfigManaged "$7" -InstallerIdentitySafety "$8"'
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\recover-legacy-install-data.ps1" -PerUserInstallDir "$4" -PerMachineInstallDir "$5" -CandidateInstallDir "$9" -UserDataDir "$2\Orion Agent" -RecoveryRoot "$3\Orion Agent Data\Recovered" -ProcessName "${PRODUCT_FILENAME}.exe" -ActiveConfigDir "$6" -ActiveConfigManaged "$7" -InstallerIdentitySafety "$8"'
   Pop $0
   Pop $1
 FunctionEnd
@@ -322,7 +322,7 @@ FunctionEnd
     ${EndIf}
   ${EndIf}
   ${If} $IsPowerShellAvailable != 0
-    Delete "$PLUGINSDIR\cc-haha-processes.csv"
+    Delete "$PLUGINSDIR\orion-processes.csv"
     ; No USERNAME filter: it makes tasklist look up the owner of every process,
     ; and that lookup can block forever, which froze setup and the silent
     ; uninstaller with no message. Image names are all this fallback matches; a
@@ -331,13 +331,13 @@ FunctionEnd
     ; other stall into the enumeration-failed message below: nsExec then pushes
     ; "timeout" (or "error") instead of an exit code, so the result checks must
     ; stay string tests (== / !=); an integer test reads those words as 0.
-    nsExec::Exec /TIMEOUT=30000 '"$CmdPath" /D /C tasklist /FO CSV /NH > "$PLUGINSDIR\cc-haha-processes.csv"'
+    nsExec::Exec /TIMEOUT=30000 '"$CmdPath" /D /C tasklist /FO CSV /NH > "$PLUGINSDIR\orion-processes.csv"'
     Pop ${_RETURN}
     ${If} ${_RETURN} != 0
       StrCpy $ccHahaProcessDiagnostic "PowerShell unavailable and tasklist process enumeration failed (exit code ${_RETURN}); blocking setup."
       StrCpy ${_RETURN} 0
     ${Else}
-      nsExec::Exec /TIMEOUT=30000 '"$SYSDIR\findstr.exe" /I /L /C:"${_FILE}" /C:"claude-sidecar-x86_64-pc-windows-msvc.exe" /C:"claude-sidecar-aarch64-pc-windows-msvc.exe" /C:"claude-sidecar.exe" /C:"OpenConsole.exe" /C:"winpty-agent.exe" /C:"rg.exe" "$PLUGINSDIR\cc-haha-processes.csv"'
+      nsExec::Exec /TIMEOUT=30000 '"$SYSDIR\findstr.exe" /I /L /C:"${_FILE}" /C:"claude-sidecar-x86_64-pc-windows-msvc.exe" /C:"claude-sidecar-aarch64-pc-windows-msvc.exe" /C:"claude-sidecar.exe" /C:"OpenConsole.exe" /C:"winpty-agent.exe" /C:"rg.exe" "$PLUGINSDIR\orion-processes.csv"'
       Pop ${_RETURN}
       ${If} ${_RETURN} == 0
         StrCpy $ccHahaProcessDiagnostic "PowerShell unavailable; the main app, a known sidecar, or a bundled terminal/search helper is running with an unknown path, possibly in another user's session. Close it manually."
