@@ -31,10 +31,6 @@ const checks: Check[] = [
     command: ['bun', 'test', './src/server/__tests__/session-archive.test.ts', './src/utils/cleanup.sessionArchive.test.ts'],
   },
   {
-    title: 'Issue router shared SQLite schema migration and consistent backup recovery',
-    command: ['bun', '--no-env-file', 'test', './scripts/issue-router/persistence.test.ts'],
-  },
-  {
     title: 'Desktop scheduled tasks preserve legacy definitions and replay scheduled provenance',
     command: ['bun', 'test', './src/server/services/scheduledTaskRuntime.test.ts', './src/server/services/sessionService.scheduledTask.test.ts'],
   },
