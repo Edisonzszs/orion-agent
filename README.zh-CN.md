@@ -57,9 +57,13 @@ bun run orion          # CLI
 
 完整文档见 [docs/](docs/)（中文为主，含英文对照），入门从 [docs/start/index.md](docs/start/index.md) 开始。
 
+## 贡献者
+
+Orion Agent 由 [@Edisonzszs](https://github.com/Edisonzszs) 维护；其所基于的引擎由 [NanmiCoder](https://github.com/NanmiCoder) 与 cc-haha 社区创建。本仓库的全部贡献者见 [Contributors 页面](https://github.com/Edisonzszs/orion-agent/graphs/contributors)。
+
 ## 致谢与许可
 
-Orion Agent 基于 [cc-haha](https://github.com/NanmiCoder/cc-haha) 改造而来，其引擎源自 Claude Code 源码。向 upstream 作者与社区致谢。
+Orion Agent 基于 [cc-haha](https://github.com/NanmiCoder/cc-haha) 改造而来（引擎当前同步到上游 v0.7.5），其引擎源自 Claude Code 源码。向 upstream 作者与社区致谢。
 
 - 上游 v0.7.1 及之前的代码适用 MIT；其后的新增代码适用 [cc-haha Community Source License 1.0](LICENSE)（允许个人 / 学习 / 内部使用与非商业社区分发，需保留署名）。本仓库当前整体按该许可发布，详见 [LICENSE](LICENSE) 与 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
 - 本项目仅用于内部研究，未做商业用途。

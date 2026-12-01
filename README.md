@@ -57,9 +57,13 @@ Desktop dev mode: `cd desktop && bun install && bun run electron:dev` (see `desk
 
 Full docs live in [docs/](docs/) (primarily Chinese with English mirrors) — start at [docs/start/index.md](docs/start/index.md).
 
+## Contributors
+
+Orion Agent is maintained by [@Edisonzszs](https://github.com/Edisonzszs). The engine it builds on was created by [NanmiCoder](https://github.com/NanmiCoder) and the cc-haha community. Everyone with commits in this repository is listed on the [Contributors page](https://github.com/Edisonzszs/orion-agent/graphs/contributors).
+
 ## Acknowledgements & license
 
-Orion Agent is based on [cc-haha](https://github.com/NanmiCoder/cc-haha), whose engine was built from Claude Code sources. Thanks to the upstream author and community.
+Orion Agent is based on [cc-haha](https://github.com/NanmiCoder/cc-haha) (engine currently synced to upstream v0.7.5), whose engine was built from Claude Code sources. Thanks to the upstream author and community.
 
 - Upstream code up to v0.7.1 is MIT; later additions are licensed under the [cc-haha Community Source License 1.0](LICENSE) (personal / study / internal use and non-commercial community redistribution permitted with attribution). This repository is published under that license as a whole — see [LICENSE](LICENSE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 - This project is maintained for internal research use only.
