@@ -9,7 +9,7 @@ import { toSiteHref } from '@/content/docs'
 import { rememberLocale } from '@/lib/locale'
 import { setPageMeta } from '@/lib/meta'
 import { currentDesktopPlatform } from '@/lib/platform'
-import { landingContent, MOBILE_LINKS } from './landingContent'
+import { landingContent } from './landingContent'
 import type { FeatureId, LandingLocale, TaskCategory } from './landingContent'
 import AmbientScene from './AmbientScene'
 import poster from './assets/wandor-poster.webp'
@@ -106,7 +106,7 @@ function Nav({ locale }: { locale: LandingLocale }) {
   return <header className="wander-header">
     <a className="wander-wordmark" href={toSiteHref(en ? '/en' : '/')} aria-label="orion">orion</a>
     <nav aria-label={en ? 'Main navigation' : '主导航'} id="wander-nav" className="wander-nav" data-open={open}>
-      <a href="#mobile" onClick={() => setOpen(false)}>{en ? 'Phone app' : '手机 App'}</a>
+      <a href="#mobile" onClick={() => setOpen(false)}>{en ? 'Phone browser' : '手机连接'}</a>
       <a href="#discover" onClick={() => setOpen(false)}>{en ? 'Discover' : '发现可能'}</a>
       <a href="#how-it-works" onClick={() => setOpen(false)}>{en ? 'How it works' : '如何开始'}</a>
       <a href="#faqs" onClick={() => setOpen(false)}>{en ? 'FAQs' : '常见问题'}</a>
@@ -130,7 +130,7 @@ function Hero({ locale, paused, setPaused }: { locale: LandingLocale; paused: bo
         <h1 id="wander-title">{c.hero.headline[0]}<br />{c.hero.headline[1]}<em>{c.hero.accent}</em></h1>
         <p className="wander-hero__description">{c.hero.description.map(sentence => <span key={sentence}>{sentence}</span>)}</p>
         <div className="wander-hero__actions"><a className="wander-primary" href={DOWNLOAD_URL}><Download size={17} />{download}</a><a className="wander-secondary" href={GITHUB_URL} target="_blank" rel="noreferrer"><Icon name="github" size={17} />GitHub</a></div>
-        <p className="wander-hero__phone">{c.hero.phoneLabel}<a href={MOBILE_LINKS.android} aria-label={c.downloads.androidLabel}>Android APK</a><span aria-hidden="true">·</span><a href={MOBILE_LINKS.testFlight} aria-label={c.downloads.iphoneLabel}>iPhone TestFlight</a></p>
+        <p className="wander-hero__phone">{c.hero.phoneLabel}<a href={toSiteHref(c.mobile.route)}>{c.mobile.docs}</a></p>
       </div>
       <figure className="wander-hero__visual"><img className="wander-hero__desktop" src={heroDesktop} alt={c.hero.desktopAlt} width={DESKTOP_SHOT_SIZE.width} height={DESKTOP_SHOT_SIZE.height} fetchPriority="high" /><img className="wander-hero__phone-shot" src={phoneApproval} alt={c.hero.phoneAlt} width={PHONE_SHOT_SIZE.width} height={PHONE_SHOT_SIZE.height} /></figure>
     </div>
@@ -143,12 +143,12 @@ function Mobile({ locale, onEnlarge }: { locale: LandingLocale; onEnlarge: (imag
   const en = locale === 'en'
   return <section className="wander-mobile wander-section" id="mobile" aria-labelledby="mobile-title">
     <div className="wander-mobile__copy">
-      <span className="wander-eyebrow">01 / {en ? 'THE PHONE APP' : '手机 App'}</span>
+      <span className="wander-eyebrow">01 / {en ? 'ON YOUR PHONE' : '手机上'}</span>
       <h2 id="mobile-title">{en ? <>Step away.<br />Keep <em>going.</em></> : <>离开电脑，<br />也能<em>接着干。</em></>}</h2>
       <p className="wander-mobile__lede">{c.mobile.description}</p>
       <ul className="wander-mobile__abilities">{c.mobile.abilities.map((item, index) => { const Symbol = abilityIcons[index]; return <li key={item.title}><span className="wander-mobile__icon"><Symbol size={18} strokeWidth={1.6} /></span><strong>{item.title}</strong><span>{item.body}</span></li> })}</ul>
       <p className="wander-mobile__connect"><Wifi size={15} />{c.mobile.connection}</p>
-      <div className="wander-mobile__actions"><a className="wander-primary" href={MOBILE_LINKS.android} aria-label={c.downloads.androidLabel}><Download size={16} />{c.downloads.android}</a><a className="wander-secondary" href={MOBILE_LINKS.testFlight} aria-label={c.downloads.iphoneLabel}><Smartphone size={16} />{c.downloads.iphone}</a></div>
+      <div className="wander-mobile__actions"><a className="wander-primary" href={toSiteHref(c.mobile.route)}><Download size={16} />{c.mobile.docs}</a></div>
       <p className="wander-mobile__note">{c.downloads.requirement}</p>
       <a className="wander-text-link" href={toSiteHref(c.mobile.route)}>{c.mobile.docs}<ArrowUpRight size={16} /></a>
     </div>
@@ -187,16 +187,16 @@ function Film({ locale }: { locale: LandingLocale }) {
   const [started, setStarted] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
   useEffect(() => { if (started) videoRef.current?.focus() }, [started])
-  const posterAlt = en ? 'Frame from the cc-haha film: an Agent Team with every task finished' : 'cc-haha 宣传片画面：Agent Teams 四项任务全部完成'
+  const posterAlt = en ? 'Frame from the Orion Agent film: an Agent Team with every task finished' : 'Orion Agent 宣传片画面：Agent Teams 四项任务全部完成'
   return <section className="wander-film wander-section" id="film" aria-labelledby="film-title">
     <div className="wander-film__teaser" data-playing={started}>
       <div className="wander-film__media">
         {started
-          ? <video ref={videoRef} src={FILM} poster={filmPoster} controls autoPlay playsInline preload="metadata" aria-label={en ? 'cc-haha film' : 'cc-haha 宣传片'} />
+          ? <video ref={videoRef} src={FILM} poster={filmPoster} controls autoPlay playsInline preload="metadata" aria-label={en ? 'Orion Agent film' : 'Orion Agent 宣传片'} />
           : <button className="wander-film__start" onClick={() => setStarted(true)} aria-label={en ? 'Play the 62-second film' : '播放 62 秒宣传片'}><img src={filmPoster} alt={posterAlt} width={1600} height={900} loading="lazy" /><span className="wander-film__play"><Play size={18} /></span></button>}
       </div>
       <div className="wander-film__copy">
-        <span className="wander-eyebrow">cc-haha / {en ? 'THE FILM · 1:02' : '62 秒短片'}</span>
+        <span className="wander-eyebrow">Orion Agent / {en ? 'THE FILM · 1:02' : '62 秒短片'}</span>
         <h2 id="film-title">{en ? 'Want to see it move?' : '想看它动起来？'}</h2>
         <p>{en ? 'A team splits the work, you mark up the page, it works on its own cursor, and every session keeps moving.' : '组队分工、边看边批注、用自己的光标操作应用，多个会话同时推进。'}</p>
         <p className="wander-film__note">{en ? 'No narration; music and sound effects only. Demo data; on-screen times are staged.' : '无旁白，有配乐。片中为演示数据，画面中的时间为演示设定。'}</p>
@@ -238,9 +238,9 @@ function Closing({ locale }: { locale: LandingLocale }) {
   const c = landingContent[locale]
   const [platform, setPlatform] = useState(() => currentDesktopPlatform() || 'macOS')
   return <footer className="wander-closing" id="download"><img className="wander-landscape" src={landscape} alt="" loading="lazy" /><div className="wander-closing__content"><span className="wander-eyebrow">{en ? 'YOUR TIME. YOUR POSSIBILITIES.' : '你的时间，你的可能。'}</span><h2>{en ? <>Your next idea<br />starts <em>here.</em></> : <>下一件想做的事，<br /><em>从这里开始。</em></>}</h2><p>{c.closing.body}</p><div className="wander-closing__groups">
-      <div className="wander-closing__group" role="group" aria-labelledby="closing-desktop"><span className="wander-closing__label" id="closing-desktop"><Laptop size={14} />{en ? 'Desktop app' : '桌面端'}</span><div className="wander-platforms" aria-label={en ? 'Choose your operating system' : '选择你的操作系统'}>{['macOS', 'Windows', 'Linux'].map((name, index) => { const Symbol = [Command, Monitor, Laptop][index]; return <button key={name} aria-pressed={platform === name} onClick={() => setPlatform(name)}><Symbol size={15} />{name}</button> })}</div><a className="wander-primary wander-download" href={DOWNLOAD_URL}><Download size={18} />{en ? `Get cc-haha for ${platform}` : `下载 ${platform} 版`}<ArrowUpRight size={18} /></a><span className="wander-closing__hint">{en ? 'Choose your architecture on GitHub Releases · Free & open source' : '前往 GitHub Releases 选择对应架构 · 免费开源'}</span></div>
-      <div className="wander-closing__group" role="group" aria-labelledby="closing-phone"><span className="wander-closing__label" id="closing-phone"><Smartphone size={14} />{en ? 'Phone app' : '手机 App'}</span><a className="wander-secondary wander-download" href={MOBILE_LINKS.android} aria-label={c.downloads.androidLabel}><Download size={18} />{c.downloads.android}<ArrowUpRight size={18} /></a><a className="wander-secondary wander-download" href={MOBILE_LINKS.testFlight} aria-label={c.downloads.iphoneLabel}><Smartphone size={18} />{c.downloads.iphone}<ArrowUpRight size={18} /></a><span className="wander-closing__hint">{c.downloads.requirement}</span></div>
-    </div></div><div className="wander-footer"><a className="wander-wordmark" href="#wander-title">cc-haha</a><span>{en ? 'A little more room for life.' : '给生活，多留一点空间。'}</span><nav aria-label={en ? 'Footer navigation' : '页脚导航'}><a href={toSiteHref(en ? '/en/start' : '/start')}>{en ? 'Docs' : '文档'}</a><a href={GITHUB_URL} target="_blank" rel="noreferrer"><Code2 size={14} />GitHub</a><a href={toSiteHref(en ? '/en/start/privacy' : '/start/privacy')}>{en ? 'Privacy' : '隐私'}</a><a href={toSiteHref(en ? '/' : '/en')} onClick={() => rememberLocale(en ? 'zh' : 'en')}>{en ? '中文' : 'English'}</a></nav></div></footer>
+      <div className="wander-closing__group" role="group" aria-labelledby="closing-desktop"><span className="wander-closing__label" id="closing-desktop"><Laptop size={14} />{en ? 'Desktop app' : '桌面端'}</span><div className="wander-platforms" aria-label={en ? 'Choose your operating system' : '选择你的操作系统'}>{['macOS', 'Windows', 'Linux'].map((name, index) => { const Symbol = [Command, Monitor, Laptop][index]; return <button key={name} aria-pressed={platform === name} onClick={() => setPlatform(name)}><Symbol size={15} />{name}</button> })}</div><a className="wander-primary wander-download" href={DOWNLOAD_URL}><Download size={18} />{en ? `Get Orion Agent for ${platform}` : `下载 ${platform} 版`}<ArrowUpRight size={18} /></a><span className="wander-closing__hint">{en ? 'Choose your architecture on GitHub Releases · Free & open source' : '前往 GitHub Releases 选择对应架构 · 免费开源'}</span></div>
+      <div className="wander-closing__group" role="group" aria-labelledby="closing-phone"><span className="wander-closing__label" id="closing-phone"><Smartphone size={14} />{en ? 'Phone browser' : '手机浏览器'}</span><a className="wander-secondary wander-download" href={toSiteHref(c.mobile.route)} aria-label={c.mobile.docs}><Smartphone size={18} />{c.downloads.iphone}<ArrowUpRight size={18} /></a><span className="wander-closing__hint">{c.downloads.requirement}</span></div>
+    </div></div><div className="wander-footer"><a className="wander-wordmark" href="#wander-title">Orion Agent</a><span>{en ? 'A little more room for life.' : '给生活，多留一点空间。'}</span><nav aria-label={en ? 'Footer navigation' : '页脚导航'}><a href={toSiteHref(en ? '/en/start' : '/start')}>{en ? 'Docs' : '文档'}</a><a href={GITHUB_URL} target="_blank" rel="noreferrer"><Code2 size={14} />GitHub</a><a href={toSiteHref(en ? '/en/start/privacy' : '/start/privacy')}>{en ? 'Privacy' : '隐私'}</a><a href={toSiteHref(en ? '/' : '/en')} onClick={() => rememberLocale(en ? 'zh' : 'en')}>{en ? '中文' : 'English'}</a></nav></div></footer>
 }
 
 export default function HomePage({ locale = 'en' }: { locale?: LandingLocale }) {
@@ -248,7 +248,7 @@ export default function HomePage({ locale = 'en' }: { locale?: LandingLocale }) 
   const [preview, setPreview] = useState<Preview | null>(null)
   const [enlargedImage, setEnlargedImage] = useState<EnlargedImage | null>(null)
   useEffect(() => {
-    setPageMeta({ alternate: locale === 'en' ? '/' : '/en', canonical: locale === 'en' ? '/en' : '/', description: landingContent[locale].hero.description.join(locale === 'en' ? ' ' : ''), lang: locale === 'en' ? 'en' : 'zh-CN', title: locale === 'en' ? 'cc-haha — Claude Code on your desktop and in your pocket' : 'cc-haha — 把 Claude Code 装进桌面，也装进口袋' })
+    setPageMeta({ alternate: locale === 'en' ? '/' : '/en', canonical: locale === 'en' ? '/en' : '/', description: landingContent[locale].hero.description.join(locale === 'en' ? ' ' : ''), lang: locale === 'en' ? 'en' : 'zh-CN', title: locale === 'en' ? 'Orion Agent — Claude Code on your desktop and in your pocket' : 'Orion Agent — 把 Claude Code 装进桌面，也装进口袋' })
   }, [locale])
   return <div className="wander-page font-sans"><a className="u-skip" href="#main">{locale === 'en' ? 'Skip to content' : '跳到正文'}</a><main id="main" tabIndex={-1}><Hero locale={locale} paused={paused} setPaused={setPaused} /><Mobile locale={locale} onEnlarge={setEnlargedImage} /><Discover locale={locale} onEnlarge={setEnlargedImage} /><Film locale={locale} /><Journey locale={locale} /><Possibilities locale={locale} onPreview={setPreview} /><Faq locale={locale} /></main><Closing locale={locale} />{preview && <TaskPreview task={preview} locale={locale} onClose={() => setPreview(null)} />}{enlargedImage && <ImageViewer image={enlargedImage} locale={locale} onClose={() => setEnlargedImage(null)} />}</div>
 }

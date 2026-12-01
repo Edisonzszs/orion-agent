@@ -89,7 +89,7 @@ sudo apt install ./Orion-Agent-<version>-linux-amd64.deb
 **rpm** (Fedora, openSUSE and similar):
 
 ```bash
-sudo dnf install ./Claude-Code-Haha-<version>-Linux-x64.rpm
+sudo dnf install ./Orion-Agent-<version>-linux-x86_64.rpm
 ```
 
 On ARM64 machines, use the corresponding `Linux-arm64` file.

@@ -2,12 +2,8 @@ export type LandingLocale = 'zh' | 'en'
 export type TaskCategory = 'code' | 'apps' | 'review'
 export type FeatureId = 'teams' | 'computer-use' | 'models' | 'workbench' | 'skills'
 
-// Same targets as desktop/src/pages/settings/mobileAppLinks.ts: every desktop release carries the APK,
-// and iPhone installs go through the public TestFlight group.
-export const MOBILE_LINKS = {
-  android: 'https://github.com/NanmiCoder/cc-haha/releases/latest',
-  testFlight: 'https://testflight.apple.com/join/Nd49JrWZ'
-}
+// Orion ships no native phone app: the landing points people at the browser (H5)
+// route described under docs/desktop/remote.md.
 
 export interface TaskSuggestion {
   label: string
@@ -62,36 +58,36 @@ export interface LandingContent {
 export const landingContent: Record<LandingLocale, LandingContent> = {
   zh: {
     hero: {
-      eyebrow: '免费开源 · macOS · Windows · Linux · Android · iOS',
-      headline: ['把 Claude Code 装进桌面，', '也装进'],
+      eyebrow: '免费开源 · macOS · Windows · Linux · 手机浏览器',
+      headline: ['把 Orion Agent 装进桌面，', '也装进'],
       accent: '口袋。',
       description: ['多会话并行、Agent Teams、Computer Use，模型随你接。', '手机扫码连上电脑，离开工位也能审批、派任务。'],
-      desktopAlt: 'cc-haha 桌面端：「给官网加更新日志页」会话写完代码，正在请求运行 bun test && npm run build',
-      phoneAlt: 'cc-haha 手机 App 上的同一个请求：想运行命令 bun test && npm run build，可以拒绝或允许',
-      phoneLabel: '手机 App：'
+      desktopAlt: 'Orion Agent 桌面端：「给官网加更新日志页」会话写完代码，正在请求运行 bun test && npm run build',
+      phoneAlt: 'Orion Agent 手机浏览器界面上的同一个请求：想运行命令 bun test && npm run build，可以拒绝或允许',
+      phoneLabel: '手机浏览器：'
     },
     downloads: {
       desktop: '下载桌面端',
-      android: 'Android APK',
-      iphone: 'iPhone · TestFlight',
-      androidLabel: '在 GitHub Releases 下载 Android APK',
-      iphoneLabel: '通过 TestFlight 公开测试安装 iPhone App',
-      requirement: '手机 App 需要桌面端 v0.7.6 或更新版本，界面目前只有中文。'
+      android: 'Android · 手机浏览器',
+      iphone: 'iPhone · 手机浏览器',
+      androidLabel: '用 Android 手机浏览器打开连接地址',
+      iphoneLabel: '在 iPhone 浏览器中打开连接地址',
+      requirement: '无需安装 App：用手机浏览器打开桌面端「手机连接」里的地址或扫码即可。'
     },
     mobile: {
-      description: 'Android 和 iPhone App 扫码连上你的电脑。任务一直在电脑上跑，手机负责看进度、做决定。',
+      description: 'Android 和 iPhone 的手机浏览器扫码或打开连接地址，就连上你的电脑。任务一直在电脑上跑，手机负责看进度、做决定。',
       abilities: [
         { title: '审批命令', body: 'Agent 想运行命令或改文件时，在手机上允许或拒绝。' },
         { title: '回答提问', body: 'Agent 需要你拿主意时，选一个答案它就接着做。' },
         { title: '派新任务', body: '想到什么发一句话，电脑上开一个新会话去做。' }
       ],
-      connection: '同一 Wi-Fi 下直接连接，外出时走 Cloudflare。电脑需要开着，cc-haha 保持运行。',
+      connection: '同一 Wi-Fi 下直接连接，外出时走 Cloudflare。电脑需要开着，Orion Agent 保持运行。',
       docs: '了解手机连接',
       route: '/desktop/remote',
       screens: [
-        { caption: '首页：哪些任务做完了、哪个在等你', alt: '手机 App 首页：lumen 项目的四个任务，三个已完成，一个正在等你批准运行命令' },
-        { caption: '审批：电脑上的命令，在手机上放行', alt: '手机 App 审批底单：想运行命令 bun test && npm run build，可以拒绝或允许' },
-        { caption: '回复：结果直接在手机上读', alt: '手机 App 会话页：模型写好的 v2.4.0 发布说明' }
+        { caption: '首页：哪些任务做完了、哪个在等你', alt: '手机端 首页：lumen 项目的四个任务，三个已完成，一个正在等你批准运行命令' },
+        { caption: '审批：电脑上的命令，在手机上放行', alt: '手机端 审批底单：想运行命令 bun test && npm run build，可以拒绝或允许' },
+        { caption: '回复：结果直接在手机上读', alt: '手机端 会话页：模型写好的 v2.4.0 发布说明' }
       ]
     },
     taskSuggestions: [
@@ -148,9 +144,9 @@ export const landingContent: Record<LandingLocale, LandingContent> = {
       { title: '看看它做得怎样', body: '检查结果，留下反馈，再决定下一步。', route: '/desktop/workspace' }
     ],
     faqs: [
-      { question: 'cc-haha 免费吗？', answer: 'cc-haha 免费、开源。模型服务不包含在应用中：使用官方账号或 API 时，订阅和调用费用由相应服务商收取。也可以连接本机运行的 LM Studio 或 Ollama。' },
-      { question: '我的设备能用吗？', answer: '桌面应用提供 macOS、Windows 和 Linux 安装包，支持对应的 Intel / AMD 与 ARM 架构，按下载指南选择适合系统的版本即可。手机 App 支持 Android 和 iPhone，iPhone 目前通过 TestFlight 公开测试安装。Computer Use 的平台支持有所不同，见下方说明。' },
-      { question: '手机怎么连上电脑？', answer: 'Android 在 GitHub Releases 下载 cc-haha-mobile 开头的 APK；iPhone 先装 TestFlight，再打开公开测试链接加入。然后在桌面端「手机连接」里扫码配对：同一 Wi-Fi 下直接连接，外出时走 Cloudflare。手机 App 需要桌面端 v0.7.6 或更新版本，任务始终在电脑上运行。' },
+      { question: 'Orion Agent 免费吗？', answer: 'Orion Agent 免费、开源。模型服务不包含在应用中：使用官方账号或 API 时，订阅和调用费用由相应服务商收取。也可以连接本机运行的 LM Studio 或 Ollama。' },
+      { question: '我的设备能用吗？', answer: '桌面应用提供 macOS、Windows 和 Linux 安装包，支持对应的 Intel / AMD 与 ARM 架构，按下载指南选择适合系统的版本即可。手机端不用安装 App，Android 和 iPhone 的浏览器都能打开。Computer Use 的平台支持有所不同，见下方说明。' },
+      { question: '手机怎么连上电脑？', answer: '不用安装任何 App。在桌面端「手机连接」里开启连接，然后用手机浏览器打开地址或扫码：同一 Wi-Fi 下直接连接，外出时走 Cloudflare。任务始终在电脑上运行。' },
       { question: '可以用我已经有的模型吗？', answer: '可以。支持通过 Claude、ChatGPT、Grok 官方账号登录，也可配置第三方 API 或连接本地模型。可用模型取决于账号权限和服务商；完整的 Agent 工作流还需要模型支持工具调用。' },
       { question: 'Computer Use 会抢我的鼠标吗？', answer: 'macOS 14.4 及更新版本的原生运行组件通过独立虚拟光标操作，不占用真实鼠标和键盘；少数操作可能改变应用焦点。Windows 的兼容执行器会移动真实鼠标。Linux 暂无执行器。启用前需要完成应用内确认及相应系统授权。' },
       { question: '我能控制 AI 改哪些东西吗？', answer: '可以选择权限模式。默认「询问权限」会在需要授权的写文件、执行命令操作前请求确认，也可以切换到仅规划等模式。编辑后可在工作区审阅差异、留下反馈。Computer Use 单独启用并确认后可操作所有受支持应用，因此也要在任务中写清范围。' }
@@ -162,36 +158,36 @@ export const landingContent: Record<LandingLocale, LandingContent> = {
   },
   en: {
     hero: {
-      eyebrow: 'Free & open source · macOS · Windows · Linux · Android · iOS',
-      headline: ['Claude Code on your desktop.', 'And in your '],
+      eyebrow: 'Free & open source · macOS · Windows · Linux · phone browser',
+      headline: ['Orion Agent on your desktop.', 'And in your '],
       accent: 'pocket.',
       description: ['Parallel sessions, Agent Teams, Computer Use, and any model you like.', 'Pair your phone to approve and start tasks away from your desk.'],
-      desktopAlt: 'cc-haha desktop (Chinese interface): a session that added a changelog page asks to run bun test && npm run build',
-      phoneAlt: 'The same request in the cc-haha phone app (Chinese interface), with Deny and Allow buttons',
-      phoneLabel: 'Phone app:'
+      desktopAlt: 'Orion Agent desktop (Chinese interface): a session that added a changelog page asks to run bun test && npm run build',
+      phoneAlt: 'The same request in the Orion Agent phone browser interface (Chinese interface), with Deny and Allow buttons',
+      phoneLabel: 'Phone browser:'
     },
     downloads: {
       desktop: 'Get the desktop app',
-      android: 'Android APK',
-      iphone: 'iPhone · TestFlight',
-      androidLabel: 'Download the Android APK from GitHub Releases',
-      iphoneLabel: 'Install the iPhone app from the public TestFlight beta',
-      requirement: 'The phone app needs desktop v0.7.6 or later. Its interface is currently in Chinese only.'
+      android: 'Android · 手机浏览器',
+      iphone: 'iPhone · 手机浏览器',
+      androidLabel: 'Open the connection address in an Android phone browser',
+      iphoneLabel: 'Open the connection address in an iPhone browser',
+      requirement: 'Nothing to install: open the address shown under Phone connection in the desktop app, or scan the code.'
     },
     mobile: {
-      description: 'Pair the Android or iPhone app with your computer by QR code. Tasks keep running on the computer while your phone follows along and makes the calls.',
+      description: 'Pair an Android or iPhone browser with your computer by QR code or connection address. Tasks keep running on the computer while your phone follows along and makes the calls.',
       abilities: [
         { title: 'Approve commands', body: 'When the agent wants to run a command or edit files, allow or deny it from your phone.' },
         { title: 'Answer questions', body: 'When the agent needs a decision, pick an answer and it carries on.' },
         { title: 'Start new tasks', body: 'Send one sentence and a new session starts on your computer.' }
       ],
-      connection: 'Connect directly on the same Wi-Fi, or through Cloudflare when you are away. Your computer stays on with cc-haha running.',
+      connection: 'Connect directly on the same Wi-Fi, or through Cloudflare when you are away. Your computer stays on with Orion Agent running.',
       docs: 'How phone pairing works',
       route: '/en/desktop/remote',
       screens: [
-        { caption: 'Home: what finished and what needs you', alt: 'Phone app home (Chinese interface): four tasks in the lumen project, three done and one waiting for approval' },
-        { caption: 'Approve a command from your phone', alt: 'Phone app approval sheet (Chinese interface) for bun test && npm run build, with Deny and Allow' },
-        { caption: 'Read the result where you are', alt: 'Phone app conversation (Chinese interface) showing the v2.4.0 release notes the model wrote' }
+        { caption: 'Home: what finished and what needs you', alt: 'Phone browser home (Chinese interface): four tasks in the lumen project, three done and one waiting for approval' },
+        { caption: 'Approve a command from your phone', alt: 'Phone browser approval sheet (Chinese interface) for bun test && npm run build, with Deny and Allow' },
+        { caption: 'Read the result where you are', alt: 'Phone browser conversation (Chinese interface) showing the v2.4.0 release notes the model wrote' }
       ]
     },
     taskSuggestions: [
@@ -248,9 +244,9 @@ export const landingContent: Record<LandingLocale, LandingContent> = {
       { title: 'See how it turned out', body: 'Review the result, leave feedback, and choose what comes next.', route: '/en/desktop/workspace' }
     ],
     faqs: [
-      { question: 'Is cc-haha free?', answer: 'cc-haha is free and open source. Model services are separate: subscriptions and API usage are billed by the provider you choose. You can also connect to a model running locally through LM Studio or Ollama.' },
-      { question: 'Will it work on my devices?', answer: 'Desktop packages are available for macOS, Windows, and Linux, with supported Intel / AMD and ARM builds. Choose the right package in the installation guide. The phone app runs on Android and iPhone; on iPhone it is currently a public TestFlight beta. Computer Use has separate platform requirements, described below.' },
-      { question: 'How do I connect my phone?', answer: 'On Android, download the APK whose name starts with cc-haha-mobile from GitHub Releases. On iPhone, install TestFlight and open the public beta link. Then scan the QR code under Phone connection in the desktop app: connect directly on the same Wi-Fi, or through Cloudflare when you are away. The phone app needs desktop v0.7.6 or later, and tasks always run on your computer.' },
+      { question: 'Is Orion Agent free?', answer: 'Orion Agent is free and open source. Model services are separate: subscriptions and API usage are billed by the provider you choose. You can also connect to a model running locally through LM Studio or Ollama.' },
+      { question: 'Will it work on my devices?', answer: 'Desktop packages are available for macOS, Windows, and Linux, with supported Intel / AMD and ARM builds. Choose the right package in the installation guide. On a phone, nothing needs to be installed; Android and iPhone browsers both work. Computer Use has separate platform requirements, described below.' },
+      { question: 'How do I connect my phone?', answer: 'There is nothing to install. Turn on the connection under Phone connection in the desktop app, then open the address or scan the code with your phone browser: connect directly on the same Wi-Fi, or through Cloudflare when you are away. Tasks always run on your computer.' },
       { question: 'Can I use a model I already have?', answer: 'Yes. Sign in with an official Claude, ChatGPT, or Grok account, configure a third-party API, or connect a local model. Available models depend on your account and provider. Agent workflows also require a model that supports tool calling.' },
       { question: 'Will Computer Use take over my mouse?', answer: 'On macOS 14.4 and later, the native runtime uses an independent virtual cursor and leaves your physical mouse and keyboard free, although some actions may change app focus. The Windows compatibility executor moves the physical mouse. Linux does not currently have an executor. Enabling the feature requires in-app consent and the relevant system permissions.' },
       { question: 'Can I control what AI changes?', answer: 'Choose a permission mode. The default Ask mode requests approval for file writes and commands that require authorization; other modes include planning only. Review edits and leave feedback in the workspace. Computer Use is enabled separately: once confirmed, it can operate all supported apps, so define the scope in your task as well.' }

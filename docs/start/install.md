@@ -89,7 +89,7 @@ sudo apt install ./Orion-Agent-<版本>-linux-amd64.deb
 **rpm**（Fedora、openSUSE 等）：
 
 ```bash
-sudo dnf install ./Claude-Code-Haha-<版本>-Linux-x64.rpm
+sudo dnf install ./Orion-Agent-<版本>-linux-x86_64.rpm
 ```
 
 ARM64 机器换成对应的 `Linux-arm64` 文件。
