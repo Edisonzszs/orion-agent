@@ -61,7 +61,7 @@ export const landingContent: Record<LandingLocale, LandingContent> = {
       eyebrow: '免费开源 · macOS · Windows · Linux · 手机浏览器',
       headline: ['把 Orion Agent 装进桌面，', '也装进'],
       accent: '口袋。',
-      description: ['多会话并行、Agent Teams、Computer Use，模型随你接。', '手机扫码连上电脑，离开工位也能审批、派任务。'],
+      description: ['Orion Agent — 本地优先的桌面 AI 智能体工作台。', '会话、改动、Agent、定时任务都摆在明处，接哪个模型你说了算。'],
       desktopAlt: 'Orion Agent 桌面端：「给官网加更新日志页」会话写完代码，正在请求运行 bun test && npm run build',
       phoneAlt: 'Orion Agent 手机浏览器界面上的同一个请求：想运行命令 bun test && npm run build，可以拒绝或允许',
       phoneLabel: '手机浏览器：'
@@ -161,7 +161,7 @@ export const landingContent: Record<LandingLocale, LandingContent> = {
       eyebrow: 'Free & open source · macOS · Windows · Linux · phone browser',
       headline: ['Orion Agent on your desktop.', 'And in your '],
       accent: 'pocket.',
-      description: ['Parallel sessions, Agent Teams, Computer Use, and any model you like.', 'Pair your phone to approve and start tasks away from your desk.'],
+      description: ['Write code, work across apps, and review every change.', 'Give Orion Agent a goal and put your ideas in motion.'],
       desktopAlt: 'Orion Agent desktop (Chinese interface): a session that added a changelog page asks to run bun test && npm run build',
       phoneAlt: 'The same request in the Orion Agent phone browser interface (Chinese interface), with Deny and Allow buttons',
       phoneLabel: 'Phone browser:'
