@@ -485,7 +485,7 @@ it.each(['Away from home', 'Same Wi-Fi'])('prepares the phone before desktop con
   render(<H5AccessSettings />)
   await waitFor(() => expect(enableButton()).not.toBeDisabled())
   fireEvent.click(screen.getByRole('tab', { name: method }))
-  const installation = screen.getByRole('heading', { name: 'Get cc-haha on your phone' })
+  const installation = screen.getByRole('heading', { name: 'Use Orion Agent on your phone' })
   const methods = screen.getByRole('tablist', { name: 'Connection method' })
   expect(installation.compareDocumentPosition(methods) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   const desktop = screen.getByRole('heading', { name: 'Then set up this computer' })
@@ -503,7 +503,8 @@ it('moves phone-browser users to LAN and focuses its tab without enabling access
   const methods = document.getElementById(screen.getByRole('button', { name: 'Use phone browser' }).getAttribute('aria-controls')!)!
   const scrollIntoView = vi.fn()
   methods.scrollIntoView = scrollIntoView
-  expect(screen.getByRole('button', { name: 'Download from GitHub' })).not.toBeDisabled()
+  // Orion ships no native phone app, so the store entries stay closed.
+  expect(screen.getByRole('button', { name: 'Download from GitHub' })).toBeDisabled()
   expect(screen.getByRole('button', { name: 'Join TestFlight beta' })).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Use phone browser' }))
   expect(mocks.open).not.toHaveBeenCalled()

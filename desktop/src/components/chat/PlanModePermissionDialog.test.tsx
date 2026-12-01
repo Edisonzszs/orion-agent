@@ -171,7 +171,7 @@ describe('plan mode permission UI', () => {
       />,
     )
 
-    fireEvent.change(screen.getByPlaceholderText('Tell Claude what to change'), {
+    fireEvent.change(screen.getByPlaceholderText('Tell Orion Agent what to change'), {
       target: { value: 'Add a rollback step before implementation.' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Keep planning' }))
@@ -530,7 +530,7 @@ describe('plan mode permission UI', () => {
       expect(screen.getByTestId('plan-execution-model').textContent).toContain('Sonnet 5')
     })
 
-    fireEvent.change(screen.getByPlaceholderText('Tell Claude what to change'), {
+    fireEvent.change(screen.getByPlaceholderText('Tell Orion Agent what to change'), {
       target: { value: 'Split phase 1 into smaller migrations.' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Keep planning' }))
@@ -681,7 +681,7 @@ describe('plan mode permission UI', () => {
       />,
     )
 
-    const textarea = screen.getByPlaceholderText('Tell Claude what to change')
+    const textarea = screen.getByPlaceholderText('Tell Orion Agent what to change')
     fireEvent.change(textarea, {
       target: { value: 'Keep the schema migration in a separate PR.' },
     })
@@ -712,7 +712,7 @@ describe('plan mode permission UI', () => {
       />,
     )
 
-    const textarea = screen.getByPlaceholderText('Tell Claude what to change')
+    const textarea = screen.getByPlaceholderText('Tell Orion Agent what to change')
     if (value) {
       fireEvent.change(textarea, { target: { value } })
     }

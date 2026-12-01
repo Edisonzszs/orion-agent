@@ -766,7 +766,7 @@ describe('AskUserQuestion', () => {
           }),
         ],
       })
-      expect(screen.getByText(/Handed back to Claude/)).toBeTruthy()
+      expect(screen.getByText(/Handed back to Orion Agent/)).toBeTruthy()
       expect(screen.getByText('Option 1 (Can we combine Option 1 with this layout?)')).toBeTruthy()
       expect(screen.getByAltText('reference.png')).toBeTruthy()
     })
@@ -853,7 +853,7 @@ describe('AskUserQuestion', () => {
       )
 
       expect(screen.getByText('Handed off')).toBeTruthy()
-      expect(screen.getByText(/Handed back to Claude/)).toBeTruthy()
+      expect(screen.getByText(/Handed back to Orion Agent/)).toBeTruthy()
       expect(screen.getByAltText('clarify-shot.png')).toBeTruthy()
       expect(screen.queryByRole('button', { name: /^submit$/i })).toBeNull()
     })
@@ -1714,7 +1714,7 @@ describe('AskUserQuestion', () => {
       fireEvent.click(screen.getByRole('button', { name: /^Tabs$/ }))
       fireEvent.click(screen.getByRole('button', { name: /chat about this/i }))
 
-      expect(screen.getByText(/Handed back to Claude/)).toBeTruthy()
+      expect(screen.getByText(/Handed back to Orion Agent/)).toBeTruthy()
       expect(screen.queryByText(/Answered:/)).toBeNull()
       expect(screen.queryByRole('button', { name: /chat about this/i })).toBeNull()
     })

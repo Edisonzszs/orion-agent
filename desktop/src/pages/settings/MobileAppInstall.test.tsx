@@ -18,7 +18,7 @@ afterEach(() => {
 
 it('keeps both store entries closed because Orion ships no native phone app', () => {
   render(<MobileAppInstall connectionMethodsId="connection-methods" onUseBrowser={vi.fn()} />)
-  expect(screen.getByRole('heading', { name: 'Get Orion Agent on your phone' })).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'Use Orion Agent on your phone' })).toBeVisible()
   expect(screen.getAllByText('Not open yet')).toHaveLength(2)
   expect(screen.getByRole('button', { name: 'Download from GitHub' })).toBeDisabled()
   expect(screen.getByRole('button', { name: 'Join TestFlight beta' })).toBeDisabled()

@@ -100,7 +100,7 @@ describe('MobileApprovalDock', () => {
     seed([bash])
     render(<MobileApprovalDock sessionId={SESSION} />)
 
-    const denyWithReasonTrigger = screen.getByRole('button', { name: 'Deny and tell Claude why' })
+    const denyWithReasonTrigger = screen.getByRole('button', { name: 'Deny and tell Orion Agent why' })
     expect(denyWithReasonTrigger).toHaveClass('rounded-[var(--radius-sm)]')
     fireEvent.click(denyWithReasonTrigger)
     const field = screen.getByLabelText('Reason for denying')

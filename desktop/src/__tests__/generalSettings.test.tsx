@@ -3430,7 +3430,7 @@ describe('Settings > Providers tab', () => {
     expect(fableInput).toHaveValue('claude-fable-5')
     // Fable is the one slot that does not fall back to the main model, so it
     // must not advertise "Same as main" the way the tier slots do.
-    expect(fableInput).toHaveAttribute('placeholder', 'Leave blank to let Claude Code choose')
+    expect(fableInput).toHaveAttribute('placeholder', 'Leave blank to let Orion Agent choose')
     expect(within(dialog).getByLabelText(/Haiku Model/i))
       .toHaveAttribute('placeholder', 'Same as main')
 

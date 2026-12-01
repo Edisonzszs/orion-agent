@@ -48,10 +48,11 @@ describe('desktop bootstrap', () => {
       await Promise.resolve()
     })
 
-    expect(await screen.findByText('Auto boot app')).toBeInTheDocument()
+    // The workspace store graph takes several seconds to transform on a cold Windows run.
+    expect(await screen.findByText('Auto boot app', {}, { timeout: 15_000 })).toBeInTheDocument()
     expect(mocks.runDesktopPersistenceMigrations).toHaveBeenCalledTimes(1)
     expect(window.__ORION_BOOTSTRAPPED__).toBe(true)
-  })
+  }, 30_000)
 
   it('recognizes only the dedicated pet window query', async () => {
     const { isPetWindowLocation } = await import('./main')
