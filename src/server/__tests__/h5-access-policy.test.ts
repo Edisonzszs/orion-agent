@@ -131,31 +131,56 @@ describe('h5AccessPolicy', () => {
     }
   })
 
-  test('trusts the pinned vite dev renderer origin even with the process token configured', () => {
+  test('lets the configured vite dev renderer preflight through with the process token configured', () => {
     const desktopContext = {
       clientAddress: '127.0.0.1',
       localAccessTokenConfigured: true,
       localAccessAuthorized: false,
+      // electron-dev.ts sets ORION_TRUSTED_RENDERER_ORIGIN to the origin the
+      // window loads; strictPort pins 1420 in desktop/vite.config.ts.
+      trustedRendererOrigin: 'http://localhost:1420',
     }
-    // Regression: a CORS preflight (OPTIONS, no credentials by spec) from the
-    // vite dev renderer must stay local-trusted when the local access token is
-    // configured, or the disabled-H5 gate 403s it before CORS answers and the
-    // dev app fails every /api call with "Failed to fetch".
-    const request = req('http://127.0.0.1:3456/api/models', {
+    // Regression (Orion 934f2f87): a CORS preflight (OPTIONS, no credentials
+    // by spec) from the vite dev renderer must stay local-trusted when the
+    // local access token is configured, or the disabled-H5 gate 403s it
+    // before CORS answers and the dev app fails every /api call with
+    // "Failed to fetch". That fix trusted the origin for every request; the
+    // upstream preflight exemption covers the same preflight, so the origin
+    // alone no longer grants anything beyond OPTIONS.
+    const preflight = req('http://127.0.0.1:3456/api/models', {
       method: 'OPTIONS',
       headers: {
         Origin: 'http://localhost:1420',
         'Access-Control-Request-Method': 'GET',
       },
     })
-    expect(classifyH5Request(request, new URL(request.url), desktopContext)).toBe('local-trusted')
+    expect(classifyH5Request(preflight, new URL(preflight.url), desktopContext)).toBe('local-trusted')
     expect(shouldBlockDisabledH5Access({
-      request,
-      url: new URL(request.url),
+      request: preflight,
+      url: new URL(preflight.url),
       h5Enabled: false,
       explicitAuthRequired: false,
       context: desktopContext,
     })).toBe(false)
+
+    // The real request behind the preflight carries the process token in the
+    // dev app; the dev origin by itself must not reach the API.
+    const request = req('http://127.0.0.1:3456/api/models', {
+      headers: { Origin: 'http://localhost:1420' },
+    })
+    expect(classifyH5Request(request, new URL(request.url), desktopContext)).toBe('h5-browser')
+    expect(classifyH5Request(
+      request,
+      new URL(request.url),
+      { ...desktopContext, localAccessAuthorized: true },
+    )).toBe('local-trusted')
+
+    // Nothing singles the dev origin out unless the launcher configured it.
+    expect(classifyH5Request(
+      preflight,
+      new URL(preflight.url),
+      { ...desktopContext, trustedRendererOrigin: null },
+    )).toBe('h5-browser')
   })
 
   test('keeps loopback browser origins usable for tokenless local development servers', () => {

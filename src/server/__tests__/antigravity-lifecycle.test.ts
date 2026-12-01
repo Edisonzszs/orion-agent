@@ -20,7 +20,7 @@ import {
 import { handleProvidersApi } from '../api/providers.js'
 
 const FAKE_AGY_LIFECYCLE_SCRIPT = String.raw`
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -110,6 +110,11 @@ if (args[0] === 'acp') {
       if (state.sessionNewDelayMs) {
         await new Promise(resolve => setTimeout(resolve, state.sessionNewDelayMs))
       }
+      // A test that must not depend on timing parks the request here until it
+      // creates the file; the state above was read before the wait either way.
+      while (state.sessionNewWaitForFile && !existsSync(state.sessionNewWaitForFile)) {
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
       if (!state.signedIn) {
         send({ id: rpc.id, error: { code: -32000, message: 'Sign in required' } })
         continue
@@ -165,6 +170,21 @@ async function installFakeAgy(
   await writeFile(wrapperPath, `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`, 'utf8')
   await chmod(wrapperPath, 0o755)
   return { binDir, stateFile, logFile }
+}
+
+// Resolves once the fake agy has started answering `method`. It logs the
+// request after reading state.json for that request, so a test that changes
+// state.json after this returns cannot race the request it meant to configure.
+// Spawning the fake takes an unbounded amount of time on a loaded runner, which
+// made a fixed 40 ms wait unreliable.
+async function waitForFakeRpc(logFile: string, method: string): Promise<void> {
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const logged = await readFile(logFile, 'utf8')
+    if (logged.split('\n').some(line => line.includes(`"rpcMethod":"${method}"`))) return
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  throw new Error(`fake agy never received ${method}`)
 }
 
 describe('Antigravity CLI update, login, and logout lifecycle', () => {
@@ -430,14 +450,26 @@ describe('Antigravity CLI update, login, and logout lifecycle', () => {
   test('in-flight discovery started before logout cannot overwrite signed-out state back to ready', async () => {
     const fake = await installFakeAgy(sandboxDir, { version: '1.5.20', signedIn: true })
     process.env.PATH = `${fake.binDir}:/usr/bin:/bin`
-    await writeFile(fake.stateFile, JSON.stringify({ version: '1.5.20', signedIn: true, sessionNewDelayMs: 250 }), 'utf8')
+    // The stale discovery parks in session/new until logout has completed, so
+    // the ordering under test never depends on how fast the runner spawns the
+    // fake or finishes the logout RPC.
+    const releaseSessionNew = join(fake.binDir, 'release-session-new')
+    await writeFile(fake.stateFile, JSON.stringify({
+      version: '1.5.20',
+      signedIn: true,
+      sessionNewWaitForFile: releaseSessionNew,
+    }), 'utf8')
 
     const slowDiscover = discoverAntigravity()
-    await new Promise(resolve => setTimeout(resolve, 40))
-    await writeFile(fake.stateFile, JSON.stringify({ version: '1.5.20', signedIn: true, sessionNewDelayMs: 0 }), 'utf8')
+    await waitForFakeRpc(fake.logFile, 'session/new')
+    await writeFile(fake.stateFile, JSON.stringify({ version: '1.5.20', signedIn: true }), 'utf8')
 
-    const loggedOut = await logoutAntigravity()
-    expect(loggedOut.status).toBe('login_required')
+    try {
+      const loggedOut = await logoutAntigravity()
+      expect(loggedOut.status).toBe('login_required')
+    } finally {
+      await writeFile(releaseSessionNew, '', 'utf8')
+    }
 
     const afterSlow = await slowDiscover
     expect(afterSlow.status).toBe('login_required')
