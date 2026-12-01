@@ -274,7 +274,7 @@ export class ProviderService {
 
   private async readIndex(): Promise<ProvidersIndex> {
     const migration = await ensurePersistentStorageUpgraded()
-    if (migration.failures.some(failure => failure.startsWith('cc-haha/settings.json:'))) {
+    if (migration.failures.some(failure => failure.startsWith(`${PRODUCT_DATA_DIR_NAME}/settings.json:`))) {
       throw ApiError.internal('Provider settings upgrade failed. Retry after the settings file is writable.')
     }
     return readRecoverableJsonFile({

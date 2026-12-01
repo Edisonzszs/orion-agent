@@ -31,7 +31,7 @@ describe('desktop persistence migrations', () => {
     localStorage.setItem('unrelated-user-key', 'keep')
     expect(runDesktopPersistenceMigrations().migratedKeys).toContain(PREVENT_SLEEP_STORAGE_KEY)
     expect(localStorage.getItem(PREVENT_SLEEP_STORAGE_KEY)).toBe('0')
-    expect(localStorage.getItem('cc-haha-theme')).toBe('dark')
+    expect(localStorage.getItem('orion-theme')).toBe('dark')
     expect(localStorage.getItem('unrelated-user-key')).toBe('keep')
     expect(runDesktopPersistenceMigrations().migratedKeys).not.toContain(PREVENT_SLEEP_STORAGE_KEY)
     localStorage.setItem(PREVENT_SLEEP_STORAGE_KEY, '1')
@@ -49,8 +49,8 @@ describe('desktop persistence migrations', () => {
     localStorage.setItem('unrelated-user-key', 'keep')
     runDesktopPersistenceMigrations()
     expect(JSON.parse(localStorage.getItem(CHAT_APPEARANCE_STORAGE_KEY)!)).toEqual({ version: 1, ...DEFAULT_CHAT_APPEARANCE })
-    expect(localStorage.getItem('cc-haha-app-zoom')).toBe('1.25')
-    expect(localStorage.getItem('cc-haha-theme')).toBe('dark')
+    expect(localStorage.getItem('orion-app-zoom')).toBe('1.25')
+    expect(localStorage.getItem('orion-theme')).toBe('dark')
     expect(localStorage.getItem('unrelated-user-key')).toBe('keep')
     expect(runDesktopPersistenceMigrations().migratedKeys).not.toContain(CHAT_APPEARANCE_STORAGE_KEY)
   })
@@ -253,23 +253,23 @@ describe('desktop persistence migrations', () => {
 
   test('forward-migrates all legacy light themes to white instead of resetting them', () => {
     for (const legacyLight of ['light', 'paper', 'warm-classic', 'celadon']) {
-      window.localStorage.setItem('cc-haha-theme', legacyLight)
+      window.localStorage.setItem('orion-theme', legacyLight)
 
       const report = runDesktopPersistenceMigrations()
 
-      expect(report.migratedKeys, legacyLight).toContain('cc-haha-theme')
-      expect(window.localStorage.getItem('cc-haha-theme'), legacyLight).toBe('white')
+      expect(report.migratedKeys, legacyLight).toContain('orion-theme')
+      expect(window.localStorage.getItem('orion-theme'), legacyLight).toBe('white')
     }
   })
 
   test('forward-migrates all legacy dark themes to dark instead of resetting them', () => {
     for (const legacyDark of ['ink-blue', 'neutral-dark']) {
-      window.localStorage.setItem('cc-haha-theme', legacyDark)
+      window.localStorage.setItem('orion-theme', legacyDark)
 
       const report = runDesktopPersistenceMigrations()
 
-      expect(report.migratedKeys, legacyDark).toContain('cc-haha-theme')
-      expect(window.localStorage.getItem('cc-haha-theme'), legacyDark).toBe('dark')
+      expect(report.migratedKeys, legacyDark).toContain('orion-theme')
+      expect(window.localStorage.getItem('orion-theme'), legacyDark).toBe('dark')
     }
   })
 
@@ -279,15 +279,15 @@ describe('desktop persistence migrations', () => {
 
     const report = runDesktopPersistenceMigrations()
 
-    expect(report.migratedKeys).toContain('cc-haha-light-theme')
-    expect(report.migratedKeys).toContain('cc-haha-dark-theme')
-    expect(window.localStorage.getItem('cc-haha-light-theme')).toBe('white')
-    expect(window.localStorage.getItem('cc-haha-dark-theme')).toBe('dark')
+    expect(report.migratedKeys).toContain('orion-light-theme')
+    expect(report.migratedKeys).toContain('orion-dark-theme')
+    expect(window.localStorage.getItem('orion-light-theme')).toBe('white')
+    expect(window.localStorage.getItem('orion-dark-theme')).toBe('dark')
   })
 
   test('preserves both canonical Direction C palettes', () => {
     for (const theme of ['white', 'dark']) {
-      window.localStorage.setItem('cc-haha-theme', theme)
+      window.localStorage.setItem('orion-theme', theme)
 
       const report = runDesktopPersistenceMigrations()
 
@@ -298,17 +298,17 @@ describe('desktop persistence migrations', () => {
 
   test.each([undefined, '4', '6', String(CURRENT_DESKTOP_PERSISTENCE_SCHEMA_VERSION)])('migrates neutral dark to dark with schema %s and keeps migration idempotent', (schema) => {
     if (schema !== undefined) localStorage.setItem(DESKTOP_PERSISTENCE_VERSION_KEY, schema)
-    localStorage.setItem('cc-haha-theme', 'neutral-dark')
-    localStorage.setItem('cc-haha-follow-system-theme', '1')
-    localStorage.setItem('cc-haha-light-theme', 'light')
-    localStorage.setItem('cc-haha-dark-theme', 'neutral-dark')
+    localStorage.setItem('orion-theme', 'neutral-dark')
+    localStorage.setItem('orion-follow-system-theme', '1')
+    localStorage.setItem('orion-light-theme', 'light')
+    localStorage.setItem('orion-dark-theme', 'neutral-dark')
     localStorage.setItem('unrelated-user-key', 'keep')
     runDesktopPersistenceMigrations()
 
-    expect(localStorage.getItem('cc-haha-theme')).toBe('dark')
-    expect(localStorage.getItem('cc-haha-follow-system-theme')).toBe('1')
-    expect(localStorage.getItem('cc-haha-light-theme')).toBe('white')
-    expect(localStorage.getItem('cc-haha-dark-theme')).toBe('dark')
+    expect(localStorage.getItem('orion-theme')).toBe('dark')
+    expect(localStorage.getItem('orion-follow-system-theme')).toBe('1')
+    expect(localStorage.getItem('orion-light-theme')).toBe('white')
+    expect(localStorage.getItem('orion-dark-theme')).toBe('dark')
     expect(localStorage.getItem('unrelated-user-key')).toBe('keep')
     expect(runDesktopPersistenceMigrations().migratedKeys).toEqual([])
   })
@@ -333,17 +333,17 @@ describe('desktop persistence migrations', () => {
 
   test('preserves a valid follow-the-system flag and both ground preferences', () => {
     window.localStorage.setItem('cc-haha-follow-system-theme', '1')
-    window.localStorage.setItem('cc-haha-light-theme', 'white')
-    window.localStorage.setItem('cc-haha-dark-theme', 'dark')
+    window.localStorage.setItem('orion-light-theme', 'white')
+    window.localStorage.setItem('orion-dark-theme', 'dark')
 
     const report = runDesktopPersistenceMigrations()
 
-    expect(report.migratedKeys).not.toContain('cc-haha-follow-system-theme')
-    expect(report.migratedKeys).not.toContain('cc-haha-light-theme')
-    expect(report.migratedKeys).not.toContain('cc-haha-dark-theme')
-    expect(window.localStorage.getItem('cc-haha-follow-system-theme')).toBe('1')
-    expect(window.localStorage.getItem('cc-haha-light-theme')).toBe('white')
-    expect(window.localStorage.getItem('cc-haha-dark-theme')).toBe('dark')
+    expect(report.migratedKeys).not.toContain('orion-follow-system-theme')
+    expect(report.migratedKeys).not.toContain('orion-light-theme')
+    expect(report.migratedKeys).not.toContain('orion-dark-theme')
+    expect(window.localStorage.getItem('orion-follow-system-theme')).toBe('1')
+    expect(window.localStorage.getItem('orion-light-theme')).toBe('white')
+    expect(window.localStorage.getItem('orion-dark-theme')).toBe('dark')
   })
 
   test('preserves every supported locale during startup migration', () => {
@@ -440,11 +440,11 @@ describe('desktop persistence migrations', () => {
 
     const report = runDesktopPersistenceMigrations()
 
-    expect(report.migratedKeys).not.toContain('cc-haha.workspace')
-    expect(window.localStorage.getItem('cc-haha.workspace')).toBeNull()
+    expect(report.migratedKeys).not.toContain('orion.workspace')
+    expect(window.localStorage.getItem('orion.workspace')).toBeNull()
     // The schema-1 keys a v0.6.2 install carries must survive (with legacy dark theme migrated to dark).
-    expect(window.localStorage.getItem('cc-haha-theme')).toBe('dark')
-    expect(JSON.parse(window.localStorage.getItem('cc-haha-open-tabs')!).openTabs).toHaveLength(1)
+    expect(window.localStorage.getItem('orion-theme')).toBe('dark')
+    expect(JSON.parse(window.localStorage.getItem('orion-open-tabs')!).openTabs).toHaveLength(1)
     expect(window.localStorage.getItem(DESKTOP_PERSISTENCE_VERSION_KEY)).toBe(String(CURRENT_DESKTOP_PERSISTENCE_SCHEMA_VERSION))
   })
 
@@ -476,17 +476,17 @@ describe('desktop persistence migrations', () => {
       futureMetadata: { keep: true },
     })
     localStorage.setItem(DESKTOP_PERSISTENCE_VERSION_KEY, String(CURRENT_DESKTOP_PERSISTENCE_SCHEMA_VERSION))
-    localStorage.setItem('cc-haha.workspace', frozen)
+    localStorage.setItem('orion.workspace', frozen)
 
     const migration = runDesktopPersistenceMigrations()
 
-    expect(migration.migratedKeys).not.toContain('cc-haha.workspace')
-    expect(localStorage.getItem('cc-haha.workspace')).toBe(frozen)
+    expect(migration.migratedKeys).not.toContain('orion.workspace')
+    expect(localStorage.getItem('orion.workspace')).toBe(frozen)
     const restored = hydrateWorkspace(readWorkspaceStorage(localStorage), (prefix) => `${prefix}-restored`)
     expect(restored).toEqual({ bySession: {}, sideWidth: 972, bottomHeight: 356 })
 
     writeWorkspaceStorage(localStorage, serializeWorkspace(restored.bySession, restored))
-    const written = localStorage.getItem('cc-haha.workspace')
+    const written = localStorage.getItem('orion.workspace')
     expect(JSON.parse(written!)).toEqual({
       version: WORKSPACE_STORAGE_VERSION,
       sideWidth: 972,
@@ -494,12 +494,12 @@ describe('desktop persistence migrations', () => {
       sessions: {},
     })
     // A second startup must retain the same preference even with no tabs.
-    expect(runDesktopPersistenceMigrations().migratedKeys).not.toContain('cc-haha.workspace')
-    expect(localStorage.getItem('cc-haha.workspace')).toBe(written)
+    expect(runDesktopPersistenceMigrations().migratedKeys).not.toContain('orion.workspace')
+    expect(localStorage.getItem('orion.workspace')).toBe(written)
   })
 
   test('keeps workspace sizes when startup removes the last stale host-resource tab', () => {
-    localStorage.setItem('cc-haha.workspace', JSON.stringify({
+    localStorage.setItem('orion.workspace', JSON.stringify({
       version: 2,
       sideWidth: 980,
       bottomHeight: 360,
@@ -513,7 +513,7 @@ describe('desktop persistence migrations', () => {
 
     const migration = runDesktopPersistenceMigrations()
 
-    expect(migration.migratedKeys).toContain('cc-haha.workspace')
+    expect(migration.migratedKeys).toContain('orion.workspace')
     expect(readWorkspaceStorage(localStorage)).toEqual({
       version: WORKSPACE_STORAGE_VERSION,
       sideWidth: 980,
@@ -524,9 +524,9 @@ describe('desktop persistence migrations', () => {
     const restored = hydrateWorkspace(readWorkspaceStorage(localStorage), (prefix) => `${prefix}-restored`)
     expect(restored).toEqual({ bySession: {}, sideWidth: 980, bottomHeight: 360 })
     writeWorkspaceStorage(localStorage, serializeWorkspace(restored.bySession, restored))
-    const written = localStorage.getItem('cc-haha.workspace')
+    const written = localStorage.getItem('orion.workspace')
     runDesktopPersistenceMigrations()
-    expect(localStorage.getItem('cc-haha.workspace')).toBe(written)
+    expect(localStorage.getItem('orion.workspace')).toBe(written)
   })
 
   test.each([
@@ -538,24 +538,24 @@ describe('desktop persistence migrations', () => {
     { sideWidth: 972, bottomHeight: -356 },
     {},
   ])('removes an empty workspace without valid stored sizes: %j', (sizes) => {
-    localStorage.setItem('cc-haha.workspace', JSON.stringify({
+    localStorage.setItem('orion.workspace', JSON.stringify({
       version: WORKSPACE_STORAGE_VERSION,
       sessions: {},
       ...sizes,
     }))
 
-    expect(runDesktopPersistenceMigrations().migratedKeys).toContain('cc-haha.workspace')
-    expect(localStorage.getItem('cc-haha.workspace')).toBeNull()
+    expect(runDesktopPersistenceMigrations().migratedKeys).toContain('orion.workspace')
+    expect(localStorage.getItem('orion.workspace')).toBeNull()
   })
 
   test.each([
     '{"version":2,"sideWidth":1e999,"bottomHeight":356,"sessions":{}}',
     '{"version":2,"sideWidth":972,"bottomHeight":1e999,"sessions":{}}',
   ])('removes an empty workspace with a non-finite JSON number: %s', (raw) => {
-    localStorage.setItem('cc-haha.workspace', raw)
+    localStorage.setItem('orion.workspace', raw)
 
-    expect(runDesktopPersistenceMigrations().migratedKeys).toContain('cc-haha.workspace')
-    expect(localStorage.getItem('cc-haha.workspace')).toBeNull()
+    expect(runDesktopPersistenceMigrations().migratedKeys).toContain('orion.workspace')
+    expect(localStorage.getItem('orion.workspace')).toBeNull()
   })
 
   test('leaves a future size-only workspace untouched even when its size format is unknown', () => {
@@ -565,10 +565,10 @@ describe('desktop persistence migrations', () => {
       sideWidth: { futureUnit: 70 },
       bottomHeight: 'future-format',
     })
-    localStorage.setItem('cc-haha.workspace', future)
+    localStorage.setItem('orion.workspace', future)
 
-    expect(runDesktopPersistenceMigrations().migratedKeys).not.toContain('cc-haha.workspace')
-    expect(localStorage.getItem('cc-haha.workspace')).toBe(future)
+    expect(runDesktopPersistenceMigrations().migratedKeys).not.toContain('orion.workspace')
+    expect(localStorage.getItem('orion.workspace')).toBe(future)
   })
 
   test('upgrades workspace v1 without losing the Files launcher, turns, or unknown metadata', () => {
@@ -767,7 +767,9 @@ describe('cc-haha → orion localStorage migration', () => {
 
     // The de-brand copy lands first, then the theme-rename schema step below
     // consumes the copied value — proof of the ordering, not just the copy.
-    expect(window.localStorage.getItem('orion-theme')).toBe('warm-classic')
+    // (Since upstream v0.8 the legacy palettes collapse onto the two canonical
+    // themes, so the pre-rebrand 'light' lands on 'white'.)
+    expect(window.localStorage.getItem('orion-theme')).toBe('white')
     expect(window.localStorage.getItem('cc-haha-theme')).toBeNull()
     expect(report.migratedKeys).toContain('cc-haha-theme')
     expect(window.localStorage.getItem(DESKTOP_PERSISTENCE_VERSION_KEY))

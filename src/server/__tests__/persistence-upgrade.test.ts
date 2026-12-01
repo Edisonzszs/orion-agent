@@ -960,7 +960,7 @@ describe('persistent storage upgrade migrations', () => {
 
     const report = await ensurePersistentStorageUpgraded()
     expect(report.failures).toEqual([])
-    expect(report.migratedEntries).not.toContain('cc-haha/providers.json')
+    expect(report.migratedEntries).not.toContain('orion/providers.json')
 
     const service = new ProviderService()
     await service.updateProvider('old', { notes: 'edited' })
@@ -997,7 +997,7 @@ describe('persistent storage upgrade migrations', () => {
 
     const report = await ensurePersistentStorageUpgraded()
     expect(report.failures).toEqual([])
-    expect(report.migratedEntries).not.toContain('cc-haha/settings.json')
+    expect(report.migratedEntries).not.toContain('orion/settings.json')
     expect(JSON.parse(await fs.readFile(managedPath, 'utf-8'))).toEqual(oldFixture)
 
     const settingsSvc = new SettingsService()
@@ -1030,7 +1030,7 @@ describe('persistent storage upgrade migrations', () => {
 
     const report = await ensurePersistentStorageUpgraded()
     expect(report.failures).toEqual([])
-    expect(report.migratedEntries).toContain('cc-haha/settings.json')
+    expect(report.migratedEntries).toContain('orion/settings.json')
     expect(JSON.parse(await fs.readFile(managedPath, 'utf-8'))).toEqual({
       defaultEffort: 'xhigh',
       futureManagedField: { keep: true },

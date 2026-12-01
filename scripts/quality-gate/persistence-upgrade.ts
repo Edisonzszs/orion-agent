@@ -96,9 +96,19 @@ const checks: Check[] = [
     title: 'Connector installation state migrations',
     command: ['bun', 'test', './src/server/services/connectorsPersistence.test.ts'],
   },
+  // Three patterns instead of one 'migration|extensions|encrypted' alternation:
+  // on Windows, Bun.spawn refuses a '|' inside an argument to a .cmd shim.
   {
-    title: 'Mobile push registration encryption and schema migration',
-    command: ['bun', 'test', './src/server/services/mobilePushService.test.ts', '--test-name-pattern', 'migration|extensions|encrypted'],
+    title: 'Mobile push registration schema migration',
+    command: ['bun', 'test', './src/server/services/mobilePushService.test.ts', '--test-name-pattern', 'migration'],
+  },
+  {
+    title: 'Mobile push registration keeps unknown extensions',
+    command: ['bun', 'test', './src/server/services/mobilePushService.test.ts', '--test-name-pattern', 'extensions'],
+  },
+  {
+    title: 'Mobile push registration encrypted payloads stay readable',
+    command: ['bun', 'test', './src/server/services/mobilePushService.test.ts', '--test-name-pattern', 'encrypted'],
   },
   {
     title: 'Public browser device store migration',
@@ -138,15 +148,28 @@ const checks: Check[] = [
       'normalizes old schema files',
     ],
   },
+  // Two patterns instead of 'voiceInput|voice vocabulary file': same Windows
+  // Bun.spawn '|' limitation as above.
   {
-    title: 'Voice input preferences saved before AI correction and the personal vocabulary file',
+    title: 'Voice input preferences saved before AI correction',
     command: [
       'bun',
       'test',
       './src/server/__tests__/desktop-ui-preferences.test.ts',
       './src/server/services/voice/vocabulary/store.test.ts',
       '--test-name-pattern',
-      'voiceInput|voice vocabulary file',
+      'voiceInput',
+    ],
+  },
+  {
+    title: 'Voice vocabulary file upgrades',
+    command: [
+      'bun',
+      'test',
+      './src/server/__tests__/desktop-ui-preferences.test.ts',
+      './src/server/services/voice/vocabulary/store.test.ts',
+      '--test-name-pattern',
+      'voice vocabulary file',
     ],
   },
   {
