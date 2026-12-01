@@ -9,7 +9,7 @@ const TAG_RE = /^v\d+\.\d+\.\d+$/
 const COMMIT_RE = /^[a-f0-9]{40}$/
 const SHA256_RE = /^[a-f0-9]{64}$/
 const UUID_RE = /^[a-f0-9-]{36}$/
-const ASSET_RE = /^cc-haha-mobile-[\w.-]+\.apk$/
+const ASSET_RE = /^Orion-Agent-mobile-[\w.-]+\.apk$/
 
 export type AndroidReleaseManifest = {
   schemaVersion: 1

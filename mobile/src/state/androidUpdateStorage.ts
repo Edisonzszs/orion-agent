@@ -5,7 +5,7 @@ const STORAGE_KEY = 'orion.android-update'
 const SHA256_RE = /^[a-f0-9]{64}$/
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const TAG_RE = /^v\d+\.\d+\.\d+$/
-const ASSET_RE = /^cc-haha-mobile-[\w.-]+\.apk$/
+const ASSET_RE = /^Orion-Agent-mobile-[\w.-]+\.apk$/
 
 export type PersistedDownloadedApk = {
   version: string

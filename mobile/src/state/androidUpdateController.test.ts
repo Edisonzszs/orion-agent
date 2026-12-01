@@ -31,7 +31,7 @@ function makeManifest(version: string, sha256: string, tag = 'v0.8.1'): AndroidR
     buildId: '12345678-1234-1234-1234-123456789abc',
     deliveredAt: '2026-11-25T10:00:00Z',
     destination: 'github-release',
-    asset: `orion-mobile-${version}-12345678-1234-1234-1234-123456789abc.apk`,
+    asset: `Orion-Agent-mobile-${version}-12345678-1234-1234-1234-123456789abc.apk`,
     sha256,
   }
 }

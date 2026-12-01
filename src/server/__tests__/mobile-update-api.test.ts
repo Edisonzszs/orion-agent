@@ -26,7 +26,7 @@ afterEach(() => {
 })
 
 function makeTempDir() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orion-mobile-update-test-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'Orion-Agent-mobile-update-test-'))
   tempDirs.push(dir)
   return dir
 }
@@ -49,7 +49,7 @@ function makeManifest(sha256: string, overrides: Partial<AndroidReleaseManifest>
     buildId: '12345678-1234-1234-1234-123456789abc',
     deliveredAt: '2026-11-25T10:00:00Z',
     destination: 'github-release',
-    asset: 'orion-mobile-0.1.7-12345678-1234-1234-1234-123456789abc.apk',
+    asset: 'Orion-Agent-mobile-0.1.7-12345678-1234-1234-1234-123456789abc.apk',
     sha256,
     ...overrides,
   }

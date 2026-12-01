@@ -36,7 +36,7 @@ const TAG_RE = /^v\d+\.\d+\.\d+$/
 const COMMIT_RE = /^[a-f0-9]{40}$/
 const SHA256_RE = /^[a-f0-9]{64}$/
 const UUID_RE = /^[a-f0-9-]{36}$/
-const ASSET_RE = /^cc-haha-mobile-[\w.-]+\.apk$/
+const ASSET_RE = /^Orion-Agent-mobile-[\w.-]+\.apk$/
 
 const EXACT_GITHUB_HOSTS = new Set([
   'github.com',
@@ -273,7 +273,7 @@ export function resolveDesktopUpdateProxyFetchOptions(
 
 function defaultCacheDir(): string {
   const uid = typeof process.getuid === 'function' ? String(process.getuid()) : 'user'
-  return path.join(os.tmpdir(), `orion-mobile-updates-${uid}`)
+  return path.join(os.tmpdir(), `Orion-Agent-mobile-updates-${uid}`)
 }
 
 type CachedManifestEntry = {

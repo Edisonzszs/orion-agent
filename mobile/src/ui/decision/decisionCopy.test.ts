@@ -85,7 +85,7 @@ test('description prefers the protocol field and then the Bash description', () 
 })
 
 test('work directory caption abbreviates only the user home and hides when unknown', () => {
-  expect(workDirCaption('/Users/me/code/Orion Agent')).toBe('在 ~/code/Orion Agent')
+  expect(workDirCaption('/Users/me/code/orion')).toBe('在 ~/code/orion')
   expect(workDirCaption('/home/dev')).toBe('在 ~')
   expect(workDirCaption('C:\\Users\\dev\\repo')).toBe('在 ~\\repo')
   expect(workDirCaption('/opt/Users/x')).toBe('在 /opt/Users/x')
