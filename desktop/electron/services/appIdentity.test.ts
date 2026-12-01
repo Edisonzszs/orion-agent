@@ -147,7 +147,7 @@ describe('Windows window and pinned taskbar identity', () => {
 describe('product identity source', () => {
   it('reads the product identity from product.json', () => {
     const productPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'product.json')
-    const product = JSON.parse(readFileSync(productPath, 'utf8')) as { name: string; dataDirName: string }
+    const product = JSON.parse(readFileSync(productPath, 'utf8')) as { name: string; dataDirName: string; appId: string }
     expect(PRODUCT_NAME).toBe(product.name)
     expect(PRODUCT_DATA_DIR_NAME).toBe(product.dataDirName)
     expect(PRODUCT_DATA_DIR_NAME).toBe('orion')

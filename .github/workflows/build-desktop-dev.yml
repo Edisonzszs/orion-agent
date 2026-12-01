@@ -146,7 +146,7 @@ jobs:
               | head -1 \
               | sed -E 's/^[^"]*"([^"]+)".*$/\1/'
           )"
-          if [ -z "$identity" ]; then
+          if [ -z "${identity:-}" ]; then
             echo "::error::Imported certificate does not contain a Developer ID Application identity."
             exit 1
           fi

@@ -36,7 +36,7 @@ describe('coverage gate helpers', () => {
       '--coverage-reporter=lcov',
       '--coverage-reporter=text',
       '--coverage-dir',
-      '/tmp/coverage/root-server',
+      join('/tmp/coverage', 'root-server'),
       './src/example.test.ts',
     ])
   })
@@ -51,7 +51,7 @@ describe('coverage gate helpers', () => {
       '--coverage-reporter=lcov',
       '--coverage-reporter=text',
       '--coverage-dir',
-      '/tmp/coverage/adapters',
+      join('/tmp/coverage', 'adapters'),
     ])
   })
 
@@ -587,8 +587,9 @@ describe('coverage subprocess output', () => {
           // denominator stays three, and the uncalled function stays uncovered.
           expect(summary.functions).toEqual({ total: 3, covered: 2, pct: 66.67 })
           expect(summary.lines).toEqual({ total: 6, covered: 5, pct: 83.33 })
+          // Bun writes native separators into SF:, so accept either on Windows.
           const sharedRecord = lcov.split('end_of_record')
-            .find(record => /^SF:.*src\/shared\.ts$/m.test(record))
+            .find(record => /^SF:.*src[\\/]shared\.ts$/m.test(record))
           expect(sharedRecord).toMatch(/^DA:3,[1-9]\d*$/m)
           expect(sharedRecord).toMatch(/^DA:6,[1-9]\d*$/m)
           expect(sharedRecord).toMatch(/^DA:8,0$/m)

@@ -16,13 +16,14 @@ function openExternal(url: string) {
 
 export function MobileAppInstall({ connectionMethodsId, onUseBrowser }: MobileAppInstallProps) {
   const t = useTranslation()
+  const android = mobileAppLinks.android
   const testFlight = mobileAppLinks.testFlight
   return (
     <SettingsSection title={t('mobileApp.title')} description={t('mobileApp.intro')}>
       <SettingsGroup>
-        <SettingsRow title={t('mobileApp.android')} description={t(mobileAppLinks.android ? 'mobileApp.androidAvailable' : 'mobileApp.androidPending')}>
-          {mobileAppLinks.android
-            ? <Button size="base" variant="secondary" onClick={() => openExternal(mobileAppLinks.android)}>{t('mobileApp.downloadAndroid')}</Button>
+        <SettingsRow title={t('mobileApp.android')} description={t(android ? 'mobileApp.androidAvailable' : 'mobileApp.androidPending')}>
+          {android
+            ? <Button size="base" variant="secondary" onClick={() => openExternal(android)}>{t('mobileApp.downloadAndroid')}</Button>
             : (
               <>
                 <Badge tone="neutral" size="sm" pill={false}>{t('mobileApp.invitePending')}</Badge>
