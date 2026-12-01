@@ -45,37 +45,44 @@ async function pickDmg(machine: string, dmgNames: string[]): Promise<string | un
 }
 
 describe('install-macos-unsigned.sh DMG selection', () => {
+  // Orion names every DMG by arch (Orion-Agent-<version>-mac-<arch>.dmg), for
+  // releases and development builds alike.
   const releaseDmgs = [
     'Orion-Agent-0.7.7-mac-arm64.dmg',
     'Orion-Agent-0.7.7-mac-x64.dmg',
   ]
 
+  // The glob lists arm64 before x64, so the x86_64 row shows the arch is
+  // selected rather than the first match.
   it.each([
     ['arm64', 'Orion-Agent-0.7.7-mac-arm64.dmg'],
     ['x86_64', 'Orion-Agent-0.7.7-mac-x64.dmg'],
-  ])('picks the chip-named release DMG on %s', async (machine, expected) => {
+  ])('picks the release DMG for the machine arch on %s', async (machine, expected) => {
     expect(await pickDmg(machine, releaseDmgs)).toBe(expected)
   })
 
   it.each([
-    ['arm64', 'Orion-Agent-0.7.7-macOS-arm64.dmg'],
-    ['x86_64', 'Orion-Agent-0.7.7-macOS-x64.dmg'],
-  ])('picks the arch-named development DMG on %s', async (machine, expected) => {
-    const devDmgs = ['Orion-Agent-0.7.7-macOS-arm64.dmg', 'Orion-Agent-0.7.7-macOS-x64.dmg']
-    expect(await pickDmg(machine, devDmgs)).toBe(expected)
-  })
-
-  it.each([
-    ['arm64', 'Orion-Agent-0.7.6-mac-arm64.dmg'],
-    ['x86_64', 'Orion-Agent-0.7.6-mac-x64.dmg'],
-  ])('recognizes a release before the rename on %s', async (machine, expected) => {
-    const legacyDmgs = ['Orion-Agent-0.7.6-mac-arm64.dmg', 'Orion-Agent-0.7.6-mac-x64.dmg']
-    expect(await pickDmg(machine, legacyDmgs)).toBe(expected)
+    ['arm64', 'Orion-Agent-0.7.8-mac-arm64.dmg'],
+    ['x86_64', 'Orion-Agent-0.7.8-mac-x64.dmg'],
+  ])('picks the development DMG by arch when an older release is also present on %s', async (machine, expected) => {
+    const mixed = [
+      'Orion-Agent-0.7.8-mac-arm64.dmg',
+      'Orion-Agent-0.7.8-mac-x64.dmg',
+      `Orion-Agent-0.7.6-${machine === 'arm64' ? 'mac-x64' : 'mac-arm64'}.dmg`,
+    ]
+    expect(await pickDmg(machine, mixed)).toBe(expected)
   })
 
   it('does not mistake the auto-update zip for an installer', async () => {
     expect(await pickDmg('arm64', [
       'Orion-Agent-0.7.7-mac-arm64.zip',
+      'Orion-Agent-0.7.7-mac-arm64.dmg',
+    ])).toBe('Orion-Agent-0.7.7-mac-arm64.dmg')
+  })
+
+  it('ignores DMGs of other products sitting next to the script', async () => {
+    expect(await pickDmg('arm64', [
+      'Other-App-0.7.7-mac-arm64.dmg',
       'Orion-Agent-0.7.7-mac-arm64.dmg',
     ])).toBe('Orion-Agent-0.7.7-mac-arm64.dmg')
   })

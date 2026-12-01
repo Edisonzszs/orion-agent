@@ -137,12 +137,9 @@ describe('macOS installed app enumeration', () => {
       else process.env.ORION_COMPUTER_USE_HOST_BUNDLE_ID = previousHost
     }
 
+    // listInstalledMacApps sorts by display name; "Orion Agent" sorts after
+    // the other fixture names, unlike upstream's product name.
     expect(apps).toEqual([
-      {
-        bundleId: 'com.claude-code-haha.desktop',
-        displayName: 'Orion Agent',
-        path: '/Applications/Desktop.app',
-      },
       {
         bundleId: 'dev.cchaha.cu-helper',
         displayName: 'Computer Use Helper',
@@ -157,6 +154,11 @@ describe('macOS installed app enumeration', () => {
         bundleId: 'com.example.notes',
         displayName: 'Notes',
         path: '/Applications/Notes.app',
+      },
+      {
+        bundleId: 'com.claude-code-haha.desktop',
+        displayName: 'Orion Agent',
+        path: '/Applications/Desktop.app',
       },
     ])
   })

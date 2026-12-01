@@ -411,7 +411,7 @@ describe('agent-desktop native status', () => {
     it(`reports the real native probe on ${platform} without using saved Python settings`, async () => {
       const { checkStatus } = await importComputerUseApi()
       await callAuthorizedApps('PUT', { pythonPath: '/missing/legacy/python', enabled: true })
-      const configPath = join(configDir!, 'cc-haha', 'computer-use-config.json')
+      const configPath = join(configDir!, 'orion', 'computer-use-config.json')
       const original = await readFile(configPath, 'utf8')
       const calls: string[] = []
       const native = {

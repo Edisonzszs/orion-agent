@@ -47,11 +47,11 @@ describe('provider managed env compatibility', () => {
 
   test('treats image protocol routing as provider-managed env', () => {
     expect(isProviderManagedEnvVar('ORION_IMAGE_PROTOCOL')).toBe(true)
-    expect(isProviderManagedEnvVar('cc_haha_image_protocol')).toBe(true)
+    expect(isProviderManagedEnvVar('orion_image_protocol')).toBe(true)
   })
 
   test('protects the host Grok catalog snapshot from settings env overrides', () => {
     expect(isProviderManagedEnvVar('ORION_GROK_MODEL_CATALOG')).toBe(true)
-    expect(isProviderManagedEnvVar('cc_haha_grok_model_catalog')).toBe(true)
+    expect(isProviderManagedEnvVar('orion_grok_model_catalog')).toBe(true)
   })
 })

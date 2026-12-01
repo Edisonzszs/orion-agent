@@ -29,9 +29,9 @@ find_dmg() {
   local arch
   arch="$(uname -m)"
 
-  # Releases name the DMG by chip (macOS-Apple-Silicon / macOS-Intel), local
-  # and development builds by arch (macOS-arm64 / macOS-x64), and releases
-  # before 0.7.7 used mac-arm64 / mac-x64.
+  # Orion names every DMG by arch — Orion-Agent-<version>-mac-arm64.dmg or
+  # Orion-Agent-<version>-mac-x64.dmg — for releases and development builds
+  # alike (the single artifactName pattern in desktop/package.json).
   shopt -s nullglob
   local matches=("${dir}"/Orion-Agent-*-mac-*.dmg)
   shopt -u nullglob
@@ -45,9 +45,9 @@ find_dmg() {
     return 0
   fi
 
-  local wanted=("macOS-Intel.dmg" "macOS-x64.dmg" "mac-x64.dmg")
+  local wanted=("mac-x64.dmg")
   if [ "$arch" = "arm64" ]; then
-    wanted=("macOS-Apple-Silicon.dmg" "macOS-arm64.dmg" "mac-arm64.dmg")
+    wanted=("mac-arm64.dmg")
   fi
 
   local suffix dmg
