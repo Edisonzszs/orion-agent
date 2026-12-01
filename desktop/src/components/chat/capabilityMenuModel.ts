@@ -2,6 +2,8 @@ import {
   Box,
   Bot,
   Compass,
+  Feather,
+  Globe,
   MonitorSmartphone,
   List,
   Paperclip,
@@ -20,6 +22,8 @@ import type { ConnectorDto } from '@/types/connector'
 import type { ComposerReferenceCandidate } from '@/types/composerReference'
 import type { NormalizedSkill } from '@/types/market'
 import type { WorkflowDefinition } from '@/types/workflow'
+import type { AgentProfile } from '@/types/session'
+import type { BrowserPreferredTarget } from '@/api/browserUse'
 
 /**
  * Data model behind the composer's capability ("+") menu.
@@ -54,6 +58,12 @@ export type CapabilityAction =
   | { type: 'toggleAgentTeam' }
   /** Flip the global Computer Use switch; turning it on asks for consent first. */
   | { type: 'toggleComputerUse' }
+  /** Arm or disarm Browser Use for the next message; enables globally with consent if off. */
+  | { type: 'toggleBrowserUse' }
+  /** Update the global Browser Use preferred target (`auto` | `workspace` | `chrome`). */
+  | { type: 'setBrowserUseTarget', target: BrowserPreferredTarget }
+  /** Pick the draft's Agent mode. Only a draft offers it; a session's is fixed. */
+  | { type: 'setAgentProfile', profile: AgentProfile }
 
 export type CapabilityIcon =
   | { kind: 'lucide', icon: LucideIcon }
@@ -73,6 +83,15 @@ export type CapabilityMenuItem = {
   action?: CapabilityAction
   /** Mode rows (Agent Team, Computer Use): an inline switch instead of a chevron. */
   switch?: { checked: boolean, disabled: boolean }
+  /** A pick between a few values, as a segmented control at the end of the row. */
+  choice?: {
+    value: string
+    options: Array<{ value: string, label: string, action: CapabilityAction }>
+    /** Fixed for this session: shown, not changeable. */
+    locked: boolean
+  }
+  /** Lines of explanation shown under the row (the root rows otherwise carry only a name). */
+  detail?: Array<{ label?: string, text: string }>
   /** A small button at the end of the row (Connect, Authorize, Install). */
   button?: { label: string, action: CapabilityAction, busy?: boolean }
   /** Connection state dot for connector rows. */
@@ -100,7 +119,15 @@ export type CapabilityMenuComputerUse = {
   enabled: boolean
 } | null
 
+export type CapabilityMenuBrowserUse = {
+  enabled: boolean
+  armed: boolean
+  preferredTarget: BrowserPreferredTarget
+} | null
+
 export type CapabilityMenuInput = {
+  /** Antigravity ACP engine keeps attachments, Browser Use, Computer Use, and slash commands while hiding Claude-only rows. */
+  antigravity?: boolean
   /** Skill mention candidates (kind 'skill'), already loaded for the composer. */
   skills: ComposerReferenceCandidate[]
   /** Plugin mention candidates (kind 'plugin'), already loaded for the composer. */
@@ -115,6 +142,12 @@ export type CapabilityMenuInput = {
   workflows: WorkflowDefinition[]
   agentTeam: { enabled: boolean, armed: boolean }
   computerUse: CapabilityMenuComputerUse
+  browserUse?: CapabilityMenuBrowserUse
+  /**
+   * The Agent mode row. Absent when there is nothing to pick or to say: the
+   * lean mode is off in Settings, or this is an ordinary (standard) session.
+   */
+  agentProfile?: { value: AgentProfile, locked: boolean }
   t: (key: TranslationKey, params?: Record<string, string | number>) => string
 }
 
@@ -316,6 +349,39 @@ function buildConnectorChildren(input: CapabilityMenuInput): CapabilityMenuItem[
   ]
 }
 
+function buildAgentProfileItem(
+  profile: NonNullable<CapabilityMenuInput['agentProfile']>,
+  t: CapabilityMenuInput['t'],
+): CapabilityMenuItem {
+  const lean = profile.value === 'lean'
+  const limits = { label: t('agentProfile.unavailableLabel'), text: t('agentProfile.unavailable') }
+  const detail = profile.locked
+    ? [{ text: t('agentProfile.locked') }, ...(lean ? [limits] : [])]
+    : lean
+      ? [
+        { text: t('agentProfile.leanSummary') },
+        { label: t('agentProfile.availableLabel'), text: t('agentProfile.available') },
+        limits,
+        { text: t('agentProfile.draftHint') },
+      ]
+      : [{ text: t('agentProfile.standardSummary') }, { text: t('agentProfile.draftHint') }]
+  return {
+    key: 'agent-profile',
+    label: t('agentProfile.label'),
+    icon: { kind: 'lucide', icon: Feather },
+    choice: {
+      value: profile.value,
+      locked: profile.locked,
+      options: (['standard', 'lean'] as const).map(value => ({
+        value,
+        label: t(value === 'lean' ? 'agentProfile.leanShort' : 'agentProfile.standard'),
+        action: { type: 'setAgentProfile', profile: value },
+      })),
+    },
+    detail,
+  }
+}
+
 export function buildCapabilitySections(input: CapabilityMenuInput): CapabilityMenuSection[] {
   const { t } = input
 
@@ -354,6 +420,23 @@ export function buildCapabilitySections(input: CapabilityMenuInput): CapabilityM
         description: t('chat.capabilities.teamsDisabled'),
         icon: { kind: 'lucide', icon: Users },
         action: { type: 'settings', tab: 'general' },
+      }
+
+  const browserUseItem: CapabilityMenuItem = input.browserUse
+    ? {
+        key: 'browser-use',
+        label: t('chat.capabilities.browserUse'),
+        description: t('chat.capabilities.browserUseDescription'),
+        icon: { kind: 'lucide', icon: Globe },
+        switch: { checked: input.browserUse.armed, disabled: false },
+        action: { type: 'toggleBrowserUse' },
+      }
+    : {
+        key: 'browser-use',
+        label: t('chat.capabilities.browserUse'),
+        description: t('chat.capabilities.browserUseDescription'),
+        icon: { kind: 'lucide', icon: Globe },
+        action: { type: 'settings', tab: 'browserUse' },
       }
 
   const computerUseItem: CapabilityMenuItem = input.computerUse?.supported
@@ -420,6 +503,43 @@ export function buildCapabilitySections(input: CapabilityMenuInput): CapabilityM
     .filter(plugin => !listedPluginIds.has(plugin.id))
     .map(plugin => mentionItem(plugin))
 
+  if (input.antigravity) {
+    return [
+      {
+        id: 'use',
+        title: t('chat.capabilities.sectionUse'),
+        showTitle: true,
+        items: [
+          {
+            key: 'add-files',
+            label: t('chat.addFiles'),
+            icon: { kind: 'lucide', icon: Paperclip },
+            action: { type: 'attachment' },
+          },
+        ],
+      },
+      {
+        id: 'run',
+        title: t('chat.capabilities.sectionRun'),
+        showTitle: true,
+        items: [agentTeamItem, browserUseItem, computerUseItem],
+      },
+      {
+        id: 'more',
+        title: t('chat.capabilities.moreTools'),
+        showTitle: false,
+        items: [
+          {
+            key: 'slash-commands',
+            label: t('chat.slashCommands'),
+            icon: { kind: 'slash' },
+            action: { type: 'slashTrigger' },
+          },
+        ],
+      },
+    ]
+  }
+
   return [
     {
       id: 'use',
@@ -440,7 +560,12 @@ export function buildCapabilitySections(input: CapabilityMenuInput): CapabilityM
       id: 'run',
       title: t('chat.capabilities.sectionRun'),
       showTitle: true,
-      items: [agentTeamItem, computerUseItem],
+      items: [
+        ...(input.agentProfile ? [buildAgentProfileItem(input.agentProfile, t)] : []),
+        agentTeamItem,
+        browserUseItem,
+        computerUseItem,
+      ],
     },
     {
       id: 'more',

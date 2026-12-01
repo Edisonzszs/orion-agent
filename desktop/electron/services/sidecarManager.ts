@@ -25,6 +25,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { isBrowserSafePort } from '../../src/lib/browserSafePort'
 import { PRODUCT_DATA_DIR_NAME } from './appIdentity'
+import { formatSidecarStartupTimeout } from '../../src/lib/sidecarStartupError'
+import { redactDiagnosticText } from '../../../src/server/services/diagnosticRedaction'
 
 export const SERVER_BIND_HOST = '0.0.0.0'
 export const SERVER_CONTROL_HOST = '127.0.0.1'
@@ -281,8 +283,34 @@ export async function waitForServer(host: string, port: number, timeoutMs = SERV
     await sleep(150)
   }
 
-  const reason = lastError ? `: ${lastError.message}` : ''
-  throw new Error(`desktop server did not report healthy at ${healthUrl} within ${Math.round(timeoutMs / 1000)} seconds${reason}`)
+  // Which failure this is decides what the user can do about it: a port that
+  // never opened means the sidecar is still before its bind, while an open port
+  // with a silent /health means the event loop is busy (typically a local index
+  // rebuild). Collapsing both into one message sent every reader of #1746 down
+  // the wrong path.
+  throw new Error(formatSidecarStartupTimeout({
+    listening: await isPortListening(host, port),
+    host,
+    port,
+    healthUrl,
+    timeoutMs,
+    lastProbeError: lastError?.message,
+  }))
+}
+
+/** Best-effort TCP connect probe: distinguishes "not bound yet" from "busy". */
+async function isPortListening(host: string, port: number): Promise<boolean> {
+  return await new Promise<boolean>(resolve => {
+    const socket = net.connect({ host, port })
+    const settle = (listening: boolean) => {
+      socket.removeAllListeners()
+      socket.destroy()
+      resolve(listening)
+    }
+    socket.setTimeout(500, () => settle(false))
+    socket.once('connect', () => settle(true))
+    socket.once('error', () => settle(false))
+  })
 }
 
 async function assertServerHealth(healthUrl: string, timeoutMs: number): Promise<void> {
@@ -506,7 +534,7 @@ function readHostDiagnosticsTail(filePath: string): string {
 }
 
 export function sanitizeHostDiagnostic(line: string, homeDir = os.homedir()): string {
-  let sanitized = line
+  let sanitized = redactDiagnosticText(line)
     .replace(/[\r\n]+/g, ' ')
     .replace(/https?:\/\/[^\s<>"')\]}]+/gi, candidate => sanitizeUrlUserinfo(candidate))
     .replace(/\bBearer\s+[^\s,;]+/gi, 'Bearer [REDACTED]')
@@ -596,6 +624,9 @@ function mergeLoopbackNoProxy(existing: string | undefined): string {
     .split(/[,\s]+/)
     .map(entry => entry.trim())
     .filter(Boolean)
+  // A wildcard already includes loopback. Keep it standalone so sidecar and
+  // adapter proxy clients retain its bypass-all meaning.
+  if (entries.includes('*')) return '*'
   const lowerEntries = new Set(entries.map(entry => entry.toLowerCase()))
 
   for (const entry of LOOPBACK_NO_PROXY_ENTRIES) {

@@ -29,6 +29,9 @@ find_dmg() {
   local arch
   arch="$(uname -m)"
 
+  # Releases name the DMG by chip (macOS-Apple-Silicon / macOS-Intel), local
+  # and development builds by arch (macOS-arm64 / macOS-x64), and releases
+  # before 0.7.7 used mac-arm64 / mac-x64.
   shopt -s nullglob
   local matches=("${dir}"/Orion-Agent-*-mac-*.dmg)
   shopt -u nullglob
@@ -42,17 +45,19 @@ find_dmg() {
     return 0
   fi
 
-  local wanted="mac-x64"
+  local wanted=("macOS-Intel.dmg" "macOS-x64.dmg" "mac-x64.dmg")
   if [ "$arch" = "arm64" ]; then
-    wanted="mac-arm64"
+    wanted=("macOS-Apple-Silicon.dmg" "macOS-arm64.dmg" "mac-arm64.dmg")
   fi
 
-  local dmg
-  for dmg in "${matches[@]}"; do
-    if [[ "$(basename "$dmg")" == *"${wanted}.dmg" ]]; then
-      printf '%s\n' "$dmg"
-      return 0
-    fi
+  local suffix dmg
+  for suffix in "${wanted[@]}"; do
+    for dmg in "${matches[@]}"; do
+      if [[ "$(basename "$dmg")" == *"-${suffix}" ]]; then
+        printf '%s\n' "$dmg"
+        return 0
+      fi
+    done
   done
 
   printf '%s\n' "${matches[0]}"

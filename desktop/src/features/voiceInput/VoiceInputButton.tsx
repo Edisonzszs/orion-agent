@@ -17,6 +17,7 @@ import { isVoiceCaptureSupported } from './recorder'
 import { selectActiveVoiceShortcut, useVoiceShortcutStore } from './shortcutPreference'
 import { voiceShortcutText } from './shortcutText'
 import type { ComposerDictation, DictationIssue } from './useComposerDictation'
+import { VoiceCorrectionNotice } from './VoiceCorrectionNotice'
 
 type VoiceInputButtonProps = {
   dictation: ComposerDictation
@@ -67,13 +68,13 @@ export function VoiceInputButton({ dictation, blocked = false, mobile = false }:
   const [supported] = useState(() => isDesktopRuntime() && isVoiceCaptureSupported())
   const shortcut = useVoiceShortcutStore(selectActiveVoiceShortcut)
   const platform = useVoiceShortcutStore(state => state.platform)
-  const { phase, issue, pendingText } = dictation
+  const { phase, issue, pendingText, correctionNotice } = dictation
 
   useEffect(() => {
     if (supported) void loadCatalog()
   }, [loadCatalog, supported])
 
-  const engaged = phase !== 'idle' || pendingText !== null || issue !== null
+  const engaged = phase !== 'idle' || pendingText !== null || issue !== null || correctionNotice !== null
   if (!supported || (!ready && !needsModel && !engaged)) return null
 
   const openVoiceSettings = () => {
@@ -126,15 +127,16 @@ export function VoiceInputButton({ dictation, blocked = false, mobile = false }:
         </div>
       )}
 
+      {correctionNotice && <VoiceCorrectionNotice dictation={dictation} onOpenSettings={openVoiceSettings} />}
+
       {pendingText !== null && (
         <div
           role="group"
           aria-label={t('voice.composer.pendingTitle')}
           data-testid="voice-input-pending"
           className={[
-            'absolute bottom-full right-0 z-[var(--z-popover)] mb-2 flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-2',
-            'rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-container-lowest)] p-3',
-            'shadow-[var(--shadow-overlay)]',
+            'dropdown-glass popover-motion absolute bottom-full right-0 z-[var(--z-popover)] mb-2 flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-2',
+            'rounded-[var(--radius-xl)] p-3',
           ].join(' ')}
         >
           <p className="text-xs text-[var(--color-text-tertiary)]">{t('voice.composer.pendingHint')}</p>

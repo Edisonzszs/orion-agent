@@ -5,8 +5,9 @@ import { whenDesktopServerReady } from '../lib/desktopRuntime'
 import type { CronTask, TaskRun } from '../types/task'
 
 const POLL_INTERVAL_MS = 30_000
-const NOTIFIED_RUNS_STORAGE_KEY = 'orion.notifiedDesktopTaskRuns.v1'
-const NOTIFICATION_SCAN_STORAGE_KEY = 'orion.scheduledTaskNotificationScan.v1'
+const POLL_MAX_BACKOFF_MS = 120_000
+const NOTIFIED_RUNS_STORAGE_KEY = 'cc-haha.notifiedDesktopTaskRuns.v1'
+const NOTIFICATION_SCAN_STORAGE_KEY = 'cc-haha.scheduledTaskNotificationScan.v1'
 const MAX_STORED_RUN_IDS = 200
 const NOTIFICATION_PAGE_SIZE = 50
 
@@ -32,7 +33,7 @@ function isTerminalRun(run: TaskRun): boolean {
 }
 
 function hasDesktopNotification(task: CronTask | undefined): boolean {
-  return !!task?.notification?.enabled && task.notification.channels.includes('desktop')
+  return task?.notificationPolicy !== 'none' && !!task?.notification?.enabled && task.notification.channels.includes('desktop')
 }
 
 function readNotifiedRunIds(): Set<string> {
@@ -211,6 +212,12 @@ export function collectDesktopNotifiableRuns(
   return runs
     .filter((run) => isTerminalRun(run))
     .filter((run) => hasDesktopNotification(taskById.get(run.taskId)))
+    .filter((run) => {
+      const policy = taskById.get(run.taskId)?.notificationPolicy
+      if (policy === 'failed') return run.status === 'failed' || run.status === 'timeout'
+      if (policy === 'important' && run.status === 'completed') return run.notificationDecision !== 'silent'
+      return true
+    })
     .filter((run) => !notifiedRunIds.has(run.id))
     .map((run) => {
       const taskName = taskById.get(run.taskId)?.name
@@ -219,11 +226,25 @@ export function collectDesktopNotifiableRuns(
     .sort((a, b) => Date.parse(a.completedAt ?? a.startedAt) - Date.parse(b.completedAt ?? b.startedAt))
 }
 
+async function resolveNotificationCandidates(tasks: CronTask[], runs: TaskRun[], notifiedRunIds: Set<string>): Promise<TaskRun[]> {
+  const candidates = collectDesktopNotifiableRuns(tasks, runs, notifiedRunIds)
+  const policies = new Map(tasks.map(task => [task.id, task.notificationPolicy]))
+  // Summary rows intentionally omit the agent's decision. Resolve it before
+  // advancing the scan boundary; a failed read retries on the next poll.
+  const resolved = await Promise.all(candidates.map(async run => {
+    if (policies.get(run.taskId) !== 'important' || run.status !== 'completed' || run.notificationDecision !== undefined) return run
+    const { run: detail } = await tasksApi.getRunDetail(run.id)
+    return { ...run, notificationDecision: detail.notificationDecision }
+  }))
+  return collectDesktopNotifiableRuns(tasks, resolved, notifiedRunIds)
+}
+
 export function useScheduledTaskDesktopNotifications(): void {
   useEffect(() => {
     let stopped = false
-    let interval: number | undefined
+    let timer: number | undefined
     let pollInFlight = false
+    let consecutiveFailures = 0
 
     const ensureNotificationScanInitialized = (): NotificationScanState => {
       let scanState = readNotificationScanState()
@@ -240,6 +261,7 @@ export function useScheduledTaskDesktopNotifications(): void {
     const poll = async () => {
       if (stopped || pollInFlight) return
       pollInFlight = true
+      let failed = false
       try {
         const scanState = ensureNotificationScanInitialized()
 
@@ -286,7 +308,7 @@ export function useScheduledTaskDesktopNotifications(): void {
           const nonterminalBoundary = oldestNonTerminalBoundary(desktopTasks, nonterminalRuns)
           const notifiedRunIds = readNotifiedRunIds()
           const failedRuns: TaskRun[] = []
-          const pendingRuns = collectDesktopNotifiableRuns(
+          const pendingRuns = await resolveNotificationCandidates(
             desktopTasks,
             pageRuns.filter(run => completedAfterInitialization(
               run,
@@ -294,6 +316,7 @@ export function useScheduledTaskDesktopNotifications(): void {
             )),
             notifiedRunIds,
           )
+          if (stopped) return
           for (const run of pendingRuns) {
             if (await deliverTaskRunNotification(run)) notifiedRunIds.add(run.id)
             else failedRuns.push(run)
@@ -356,7 +379,7 @@ export function useScheduledTaskDesktopNotifications(): void {
         const pageLowWater = oldestNonTerminalBoundary(desktopTasks, page.candidates)
         const scanLowWater = pageLowWater ??
           (resetProgress ? undefined : scanState.scanLowWater)
-        const pendingRuns = collectDesktopNotifiableRuns(
+        const pendingRuns = await resolveNotificationCandidates(
           desktopTasks,
           page.candidates.filter(run => completedAfterInitialization(
             run,
@@ -365,6 +388,7 @@ export function useScheduledTaskDesktopNotifications(): void {
           notifiedRunIds,
         )
 
+        if (stopped) return
         let deliveryFailed = false
         for (const run of pendingRuns) {
           const sent = await deliverTaskRunNotification(run)
@@ -406,12 +430,27 @@ export function useScheduledTaskDesktopNotifications(): void {
           })
         }
       } catch (err) {
+        failed = true
+        consecutiveFailures += 1
         if (typeof console !== 'undefined') {
           console.warn('[scheduledTaskNotifications] failed to poll task runs:', err)
         }
       } finally {
+        if (!failed) consecutiveFailures = 0
         pollInFlight = false
       }
+    }
+
+    const scheduleNext = () => {
+      if (stopped) return
+      if (timer !== undefined) window.clearTimeout(timer)
+      const delay = consecutiveFailures <= 1
+        ? POLL_INTERVAL_MS
+        : Math.min(POLL_MAX_BACKOFF_MS, POLL_INTERVAL_MS * 2 ** Math.min(consecutiveFailures - 1, 2))
+      timer = window.setTimeout(() => {
+        timer = undefined
+        void poll().finally(scheduleNext)
+      }, delay)
     }
 
     ensureNotificationScanInitialized()
@@ -420,15 +459,12 @@ export function useScheduledTaskDesktopNotifications(): void {
     // uninitialized base URL, producing benign "Failed to fetch" warnings.
     void whenDesktopServerReady().then(() => {
       if (stopped) return
-      void poll()
-      interval = window.setInterval(() => {
-        void poll()
-      }, POLL_INTERVAL_MS)
+      void poll().finally(scheduleNext)
     })
 
     return () => {
       stopped = true
-      if (interval !== undefined) window.clearInterval(interval)
+      if (timer !== undefined) window.clearTimeout(timer)
     }
   }, [])
 }

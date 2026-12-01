@@ -7,12 +7,17 @@ import {
   ConversationService,
   DESKTOP_CLI_GRACEFUL_SHUTDOWN_TIMEOUT_MS,
 } from '../services/conversationService.js'
+import { diagnosticsService } from '../services/diagnosticsService.js'
 import { hahaOAuthService } from '../services/hahaOAuthService.js'
+import { hahaOpenAIOAuthService } from '../services/hahaOpenAIOAuthService.js'
+import { hahaGrokOAuthService } from '../services/hahaGrokOAuthService.js'
 import { ProviderService } from '../services/providerService.js'
 import { sessionService } from '../services/sessionService.js'
-import { updateTraceCaptureSettings } from '../services/traceCaptureService.js'
+import { updateTraceCaptureSettings, traceCaptureService } from '../services/traceCaptureService.js'
 import { resetTerminalShellEnvironmentCacheForTests } from '../../utils/terminalShellEnvironment.js'
 import { createSandboxedTestEnvironment } from '../../../scripts/pr/test-environment.js'
+import { clearOpenAICodexModelCatalogCache } from '../../services/openaiAuth/modelCatalog.js'
+import { clearGrokModelCatalogCache } from '../../services/grokAuth/modelCatalog.js'
 
 describe('ConversationService', () => {
   let tmpDir: string
@@ -825,6 +830,54 @@ describe('ConversationService', () => {
     expect(sent).toEqual([])
   })
 
+  test('keeps a retry event in session tracing even when the next attempt succeeds', () => {
+    const capture = spyOn(traceCaptureService, 'recordEvent').mockResolvedValue(null)
+    try {
+      const service = new ConversationService() as any
+      const session = installNetworkTestSession(service, 'recovered-retry', [])
+      Object.assign(session, { sdkMessages: [], sdkMessageBytes: 0, seenSdkMessageUuids: new Set(), initMessage: null })
+      service.handleSdkPayload('recovered-retry', JSON.stringify({ type: 'system', subtype: 'api_retry',
+        attempt: 1, max_retries: 10, retry_delay_ms: 500, error_status: null,
+        error: 'connection_error', error_message: 'ECONNRESET: socket hang up', request_id: 'req-fixture', uuid: 'retry-uuid',
+      }))
+      service.handleSdkPayload('recovered-retry', JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Recovered' }))
+      expect(capture).toHaveBeenCalledTimes(1)
+      expect(capture).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'recovered-retry', phase: 'api_retry', severity: 'warning',
+        message: 'ECONNRESET: socket hang up', metadata: expect.objectContaining({ requestId: 'req-fixture', messageUuid: 'retry-uuid' }),
+      }))
+    } finally { capture.mockRestore() }
+  })
+
+  test('a retry still in progress is not recorded as a warning or error', () => {
+    const record = spyOn(diagnosticsService, 'recordEvent').mockResolvedValue({ ok: true } as never)
+    const capture = spyOn(traceCaptureService, 'recordEvent').mockResolvedValue(null)
+    try {
+      const service = new ConversationService() as any
+      const session = installNetworkTestSession(service, 'retry-severity', [])
+      Object.assign(session, { sdkMessages: [], sdkMessageBytes: 0, seenSdkMessageUuids: new Set(), initMessage: null })
+      service.handleSdkPayload('retry-severity', JSON.stringify({ type: 'system', subtype: 'api_retry',
+        attempt: 1, max_retries: 10, retry_delay_ms: 500, error_status: 529,
+        error: 'overloaded', error_message: 'Overloaded', request_id: 'req-severity', uuid: 'retry-severity-uuid',
+      }))
+      expect(record).toHaveBeenCalledWith(expect.objectContaining({ type: 'sdk_api_retry', severity: 'info' }))
+    } finally {
+      record.mockRestore()
+      capture.mockRestore()
+    }
+  })
+
+  test('records recovered retry details in existing session diagnostics', () => {
+    const service = new ConversationService() as any
+    const event = service.extractSdkErrorEvent({ type: 'system', subtype: 'api_retry',
+      attempt: 2, max_retries: 10, retry_delay_ms: 500, error_status: null,
+      error: 'connection_error', error_message: 'ECONNRESET: socket hang up', request_id: 'req-fixture', uuid: 'retry-uuid',
+    })
+    expect(event).toMatchObject({ type: 'sdk_api_retry', summary: 'ECONNRESET: socket hang up',
+      details: { attempt: 2, maxRetries: 10, retryDelayMs: 500, errorStatus: null,
+        error: 'connection_error', requestId: 'req-fixture', messageUuid: 'retry-uuid' },
+    })
+  })
+
   test('sendMessage does not enqueue a user turn after its owner is cancelled', async () => {
     const service = new ConversationService() as any
     const sent: string[] = []
@@ -1028,6 +1081,50 @@ describe('ConversationService', () => {
     } finally {
       if (originalBridgeUrl === undefined) delete process.env.ORION_SYSTEM_PROXY_URL
       else process.env.ORION_SYSTEM_PROXY_URL = originalBridgeUrl
+    }
+  })
+
+  test('sendMessage dispatches to an existing ChatGPT CLI without fetching a cold catalog', async () => {
+    clearOpenAICodexModelCatalogCache()
+    const fetchSpy = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('catalog unavailable'))
+    try {
+      await hahaOpenAIOAuthService.saveTokens({ accessToken: 'rotated-fixture-token', refreshToken: null,
+        accountId: 'fixture-account', expiresAt: null, email: null })
+      const service = new ConversationService() as any
+      const sent: string[] = []
+      const session = installNetworkTestSession(service, 'openai-turn', sent)
+      Object.assign(session, {
+        providerId: 'openai-official',
+        providerAuth: { baseUrl: '', apiKey: '', authToken: '' },
+      })
+      expect(await service.sendMessage('openai-turn', 'continue')).toBe(true)
+      expect(sent.map(line => JSON.parse(line).type)).toEqual(['user'])
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      fetchSpy.mockRestore()
+      clearOpenAICodexModelCatalogCache()
+    }
+  })
+
+  test('sendMessage dispatches to an existing Grok CLI without fetching a cold catalog', async () => {
+    clearGrokModelCatalogCache()
+    const fetchSpy = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('catalog unavailable'))
+    try {
+      await hahaGrokOAuthService.saveTokens({ accessToken: 'grok-fixture-token', refreshToken: null,
+        expiresAt: null, email: null })
+      const service = new ConversationService() as any
+      const sent: string[] = []
+      const session = installNetworkTestSession(service, 'grok-turn', sent)
+      Object.assign(session, {
+        providerId: 'grok-official',
+        providerAuth: { baseUrl: '', apiKey: '', authToken: '' },
+      })
+      expect(await service.sendMessage('grok-turn', 'continue')).toBe(true)
+      expect(sent.map(line => JSON.parse(line).type)).toEqual(['user'])
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      fetchSpy.mockRestore()
+      clearGrokModelCatalogCache()
     }
   })
 
@@ -1446,6 +1543,23 @@ describe('ConversationService', () => {
     expect(env.ANTHROPIC_API_KEY).toBeUndefined()
     expect(env.ANTHROPIC_AUTH_TOKEN).toBeUndefined()
     expect(env.ANTHROPIC_BASE_URL).toBeUndefined()
+  })
+
+  test('buildChildEnv replaces inherited Grok catalogs and removes them when selecting another provider', async () => {
+    const original = process.env.CC_HAHA_GROK_MODEL_CATALOG
+    process.env.CC_HAHA_GROK_MODEL_CATALOG = 'stale-parent-catalog'
+    try {
+      const service = new ConversationService() as any
+      const grokEnv = await service.buildChildEnv('/tmp', undefined, { providerId: 'grok-official' })
+      expect(JSON.parse(grokEnv.CC_HAHA_GROK_MODEL_CATALOG).some((entry: { value: string }) => entry.value === 'grok-4.7')).toBe(true)
+      const otherEnv = await service.buildChildEnv('/tmp', undefined, { providerId: 'deepseek-account' })
+      expect(otherEnv.CC_HAHA_GROK_MODEL_CATALOG).toBeUndefined()
+      const claudeEnv = await service.buildChildEnv('/tmp', undefined, { providerId: null })
+      expect(claudeEnv.CC_HAHA_GROK_MODEL_CATALOG).toBeUndefined()
+    } finally {
+      if (original === undefined) delete process.env.CC_HAHA_GROK_MODEL_CATALOG
+      else process.env.CC_HAHA_GROK_MODEL_CATALOG = original
+    }
   })
 
   test('buildChildEnv builds the DeepSeek account env for a session-scoped selection over another active provider', async () => {
@@ -2023,6 +2137,98 @@ describe('ConversationService', () => {
     expect(serialized).not.toContain('PRIVATE_SDK_ERROR')
     expect(serialized).not.toContain('PRIVATE_ERROR_DETAILS')
     expect(serialized).not.toContain('PRIVATE_ASSISTANT_REPLY')
+  })
+
+  test('buildChildEnv disables Claude fast mode for non-Anthropic and experimental-betas-disabled providers', async () => {
+    const ccHahaDir = path.join(tmpDir, 'cc-haha')
+    await fs.mkdir(ccHahaDir, { recursive: true })
+    await fs.writeFile(
+      path.join(ccHahaDir, 'providers.json'),
+      JSON.stringify({
+        activeId: 'proxy-no-betas',
+        providers: [
+          {
+            id: 'proxy-no-betas',
+            presetId: 'custom',
+            name: 'Proxy No Betas',
+            apiFormat: 'anthropic',
+            apiKey: 'sk-test',
+            baseUrl: 'https://proxy.example.com',
+            disableExperimentalBetas: true,
+            models: {
+              main: 'claude-opus-5-5',
+              haiku: 'claude-haiku-4-5',
+              sonnet: 'claude-sonnet-5-5',
+              opus: 'claude-opus-5-5',
+            },
+          },
+          {
+            id: 'openai-third-party',
+            presetId: 'custom',
+            name: 'OpenAI Third Party',
+            apiFormat: 'openai',
+            apiKey: 'sk-openai',
+            baseUrl: 'https://api.openai.com/v1',
+            models: {
+              main: 'gpt-5.4',
+              haiku: 'gpt-5.4',
+              sonnet: 'gpt-5.4',
+              opus: 'gpt-5.4',
+            },
+          },
+          {
+            id: 'anthropic-ok',
+            presetId: 'custom',
+            name: 'Anthropic Direct',
+            apiFormat: 'anthropic',
+            apiKey: 'sk-ant',
+            baseUrl: 'https://api.anthropic.com',
+            models: {
+              main: 'claude-opus-5-5',
+              haiku: 'claude-haiku-4-5',
+              sonnet: 'claude-sonnet-5-5',
+              opus: 'claude-opus-5-5',
+            },
+          },
+        ],
+      }),
+      'utf-8',
+    )
+
+    const service = new ConversationService() as any
+    const noBetasEnv = (await service.buildChildEnv(tmpDir, undefined, { providerId: 'proxy-no-betas' })) as Record<string, string>
+    expect(noBetasEnv.CLAUDE_CODE_DISABLE_FAST_MODE).toBe('1')
+
+    const openaiEnv = (await service.buildChildEnv(tmpDir, undefined, { providerId: 'openai-third-party' })) as Record<string, string>
+    expect(openaiEnv.CLAUDE_CODE_DISABLE_FAST_MODE).toBe('1')
+
+    const anthropicEnv = (await service.buildChildEnv(tmpDir, undefined, { providerId: 'anthropic-ok' })) as Record<string, string>
+    expect(anthropicEnv.CLAUDE_CODE_DISABLE_FAST_MODE).toBeUndefined()
+  })
+
+  test('setFastModeForActiveSessions skips ineligible sessions and notifies eligible Claude sessions', () => {
+    const service = new ConversationService() as any
+    const eligibleWrites: string[] = []
+    const ineligibleWrites: string[] = []
+    service.sessions.set('eligible-sess', {
+      claudeFastModeEligible: true,
+      sdkSocket: { send: (chunk: string) => eligibleWrites.push(chunk) },
+      pendingOutbound: [],
+    })
+    service.sessions.set('ineligible-sess', {
+      claudeFastModeEligible: false,
+      sdkSocket: { send: (chunk: string) => ineligibleWrites.push(chunk) },
+      pendingOutbound: [],
+    })
+
+    const count = service.setFastModeForActiveSessions(true)
+    expect(count).toBe(1)
+    expect(eligibleWrites.length).toBe(1)
+    expect(JSON.parse(eligibleWrites[0]!)).toMatchObject({
+      type: 'control_request',
+      request: { subtype: 'set_fast_mode', enabled: true },
+    })
+    expect(ineligibleWrites).toHaveLength(0)
   })
 })
 

@@ -1,11 +1,12 @@
+import type { IdlePowerSettings, IdlePowerState } from '../idlePower'
 import type {
   AppMode as SettingsAppMode,
   AppModeConfig as SettingsAppModeConfig,
 } from '../../types/settings'
 import type { Locale } from '../../i18n/locale'
 
-// Version 2 adds remote provider management and selected General settings.
-export const PUBLIC_ACCESS_CONSENT_VERSION = 2
+// Version 4 requires fresh consent for the Cloudflare public connection modes.
+export const PUBLIC_ACCESS_CONSENT_VERSION = 4
 
 export type DesktopHostKind = 'browser' | 'electron'
 
@@ -32,6 +33,28 @@ export type DesktopPetInteractiveRegion = {
   width: number
   height: number
 }
+
+export type DesktopUsageWidgetBoundsState = {
+  compact: boolean
+  alwaysOnTop: boolean
+  snappedTop: boolean
+}
+
+export type DesktopUsageWidgetDrag = {
+  phase: 'start' | 'move' | 'end'
+  x: number
+  y: number
+}
+
+export type DesktopUsageWidgetMenuBarSync = {
+  enabled: boolean
+  title?: string
+  tooltip?: string
+}
+
+export type DesktopUsageWidgetSettingsTab = 'general' | 'providers'
+
+export type DesktopUsageWidgetTheme = 'white' | 'dark'
 
 export type DialogFileFilter = {
   name: string
@@ -66,6 +89,8 @@ export type AppliedAppearance = {
    * repaint when it next starts in the morning.
    */
   lightBackground: string
+  /** Dark preference, even when the currently applied theme is light. Older hosts may omit it. */
+  darkBackground?: string
   /** Whether the renderer is tracking the OS setting rather than a fixed pick. */
   followSystem: boolean
 }
@@ -269,8 +294,86 @@ export type WorkspaceBrowserEvent =
   | { type: 'history'; tabId: string; entries: WorkspaceBrowserHistoryEntry[] }
   /** The in-page selection agent speaking; payload shape is the legacy one. */
   | { type: 'agent'; tabId: string; message: unknown }
-  /** The page died (crash, host teardown). The tab shows a retry entry point. */
-  | { type: 'destroyed'; tabId: string; reason: 'crashed' | 'closed' }
+  /** The page died (crash, host teardown, idle eviction, or resource guard). */
+  | { type: 'destroyed'; tabId: string; reason: 'crashed' | 'closed' | 'suspended' | 'resource-limit' }
+
+export type BrowserUseControlState = 'idle' | 'active' | 'takeover'
+
+export type BrowserUseTargetRect = {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export type BrowserUseHostEvent =
+  | {
+      type: 'ensure-tab'
+      requestId: string
+      sessionId?: string
+      tabId?: string
+      url?: string
+      focus?: boolean
+      revealWorkbench?: boolean
+      createNew?: boolean
+    }
+  | {
+      type: 'focus-tab'
+      tabId: string
+      sessionId?: string
+      revealWorkbench?: boolean
+    }
+  | {
+      type: 'close-tab'
+      tabId: string
+      sessionId?: string
+    }
+  | {
+      type: 'control-state'
+      tabId: string
+      state: BrowserUseControlState
+      actionLabel?: string
+      takeoverReason?: string
+      sessionId?: string
+      showOverlay?: boolean
+      autoReveal?: boolean
+    }
+  | {
+      type: 'move-cursor'
+      tabId: string
+      moveId: string
+      x: number
+      y: number
+      targetRect?: BrowserUseTargetRect
+      durationMs: number
+      label?: string
+    }
+  | {
+      type: 'click-ripple'
+      tabId: string
+      x: number
+      y: number
+      button?: 'left' | 'right' | 'middle'
+    }
+
+export type BrowserUseTabReadyPayload = {
+  requestId: string
+  tabId: string
+  ok: boolean
+  error?: string
+}
+
+export type BrowserUseCursorArrivedPayload = {
+  moveId: string
+  tabId: string
+  skipped?: boolean
+}
+
+export type BrowserUseUserActionPayload = {
+  tabId: string
+  action: 'takeover' | 'resume' | 'stop' | 'cancel'
+  reason?: string
+}
 
 type DesktopPetBase = {
   id: string
@@ -390,23 +493,52 @@ export type MigrationStatus = {
   cancellable: boolean
 }
 
-export type DesktopPublicAccessStatus = {
+export type DesktopPublicAccessConfiguration = {
+  mode: 'quick' | 'named'
+  customUrl: string
+  localPort: number
+  /** Write-only. Omitted or empty retains the saved named-tunnel token. */
+  tunnelToken?: string
+}
+
+export type DesktopPublicAccessStatus = Omit<DesktopPublicAccessConfiguration, 'tunnelToken'> & {
   state: 'unconfigured' | 'disabled' | 'connecting' | 'online' | 'reconnecting' | 'failed'
-  hasCredential: boolean
   publicUrl: string | null
-  error: 'auth' | 'quota' | 'network' | 'configuration' | null
+  /** `token`: Cloudflare refused the saved credential. `route`: while waiting, the tunnel's pushed routes send no hostname to the local gateway. */
+  error: 'network' | 'configuration' | 'stop' | 'runtime' | 'proxy' | 'token' | 'route' | null
+  tokenSet: boolean
+  /** The tunnel UUID inside the saved token, which is also visible in the Cloudflare dashboard. */
+  tunnelId: string | null
+  /** `routing`: the named tunnel is connected and waits for a Cloudflare route to the local gateway. */
+  phase: 'preparing' | 'connecting' | 'routing' | 'checking' | null
   autoStart: boolean
   consentVersion: number
+  migrationRequired: boolean
+  /** Paired phones may upgrade to a direct (P2P) path. Absent on hosts without P2P. */
+  p2pEnabled?: boolean
+  /**
+   * While remote access is on (or reconnecting) the computer does not idle-sleep;
+   * the display may still sleep and closing a lid still sleeps. Absent on hosts
+   * that cannot hold a power assertion.
+   */
+  keepAwake?: boolean
+  /**
+   * The desktop's direct-connection endpoint: `off` while it is not wanted,
+   * `starting` until it runs, `ready` once it runs, `failed` while it backs off
+   * after a crash or has given up until the next change. Absent on hosts without P2P.
+   */
+  p2pState?: 'off' | 'starting' | 'ready' | 'failed'
 }
 
 export type DesktopHost = {
   publicAccess: {
     getStatus(): Promise<DesktopPublicAccessStatus>
-    saveCredential(token: string): Promise<DesktopPublicAccessStatus>
-    deleteCredential(): Promise<DesktopPublicAccessStatus>
+    configure(configuration: DesktopPublicAccessConfiguration): Promise<DesktopPublicAccessStatus>
     start(consentVersion: number): Promise<DesktopPublicAccessStatus>
     stop(): Promise<DesktopPublicAccessStatus>
     setAutoStart(enabled: boolean): Promise<DesktopPublicAccessStatus>
+    setP2PEnabled(enabled: boolean): Promise<DesktopPublicAccessStatus>
+    setKeepAwake(enabled: boolean): Promise<DesktopPublicAccessStatus>
   }
   kind: DesktopHostKind
   isDesktop: boolean
@@ -424,6 +556,13 @@ export type DesktopHost = {
   }
   commands: {
     invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>
+  }
+  power: {
+    setPreventSleepWhileRunning(enabled: boolean): Promise<void>
+    getIdleActionState(): Promise<IdlePowerState>
+    configureIdleAction(settings: IdlePowerSettings): Promise<IdlePowerState>
+    cancelIdleAction(): Promise<void>
+    onIdleActionState(handler: (state: IdlePowerState) => void): Promise<DesktopHostUnlisten>
   }
   clipboard: {
     readText(): Promise<string>
@@ -466,6 +605,23 @@ export type DesktopHost = {
     onPanelPlacementChanged(
       handler: (placement: DesktopPetPanelPlacement) => void,
     ): Promise<DesktopHostUnlisten>
+  }
+  usageWidget?: {
+    show(options?: { compact?: boolean; alwaysOnTop?: boolean }): Promise<void>
+    hide(): Promise<void>
+    toggle(options?: { compact?: boolean; alwaysOnTop?: boolean }): Promise<boolean>
+    setCompact(compact: boolean): Promise<DesktopUsageWidgetBoundsState>
+    setAlwaysOnTop(alwaysOnTop: boolean): Promise<DesktopUsageWidgetBoundsState>
+    snapToTop(): Promise<DesktopUsageWidgetBoundsState>
+    dragWindow(payload: DesktopUsageWidgetDrag): Promise<DesktopUsageWidgetBoundsState>
+    syncMenuBar(payload: DesktopUsageWidgetMenuBarSync): Promise<void>
+    focusMainWindow(): Promise<void>
+    openSettings(tab?: DesktopUsageWidgetSettingsTab): Promise<void>
+    notifyPreferencesChanged(): Promise<void>
+    getTheme?(): Promise<DesktopUsageWidgetTheme>
+    onVisibilityChanged(handler: (visible: boolean) => void): Promise<DesktopHostUnlisten>
+    onPreferencesChanged(handler: () => void): Promise<DesktopHostUnlisten>
+    onThemeChanged?(handler: (theme: DesktopUsageWidgetTheme) => void): Promise<DesktopHostUnlisten>
   }
   dialogs: {
     open(options?: DialogOpenOptions): Promise<string | string[] | null>
@@ -522,7 +678,7 @@ export type DesktopHost = {
     /** Registers the page's `<webview>` guest with the host and starts `url`. */
     create(
       tabId: string,
-      options: { storageId: string; url?: string; webContentsId: number },
+      options: { sessionId?: string; storageId: string; url?: string; webContentsId: number },
     ): Promise<void>
     navigate(tabId: string, url: string): Promise<void>
     goBack(tabId: string): Promise<void>
@@ -539,6 +695,12 @@ export type DesktopHost = {
     close(tabId: string): Promise<void>
     onEvent(handler: (event: WorkspaceBrowserEvent) => void): Promise<DesktopHostUnlisten>
   }
+  browserUse: {
+    reportTabReady(payload: BrowserUseTabReadyPayload): Promise<void>
+    reportCursorArrived(payload: BrowserUseCursorArrivedPayload): Promise<void>
+    sendUserAction(payload: BrowserUseUserActionPayload): Promise<void>
+    onEvent(handler: (event: BrowserUseHostEvent) => void): Promise<DesktopHostUnlisten>
+  }
   appMode: {
     get(): Promise<AppModeConfig>
     set(config: AppModeSetInput): Promise<void>
@@ -553,7 +715,7 @@ export type DesktopHost = {
     }
   }
   adapters: {
-    restartSidecar(): Promise<void>
+    restartSidecar(target?: 'wechat'): Promise<void>
   }
   zoom: {
     set(level: number): Promise<void>
