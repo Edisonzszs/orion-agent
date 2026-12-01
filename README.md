@@ -12,8 +12,6 @@
 
 Orion Agent is a **local-first desktop AI agent workbench** for macOS, Windows, and Linux: multi-session workspaces, diff review, subagents and Agent Teams, scheduled tasks, IM and phone access — with your own model keys and every change awaiting your approval.
 
-> **Status**: v0.2.x (this repo, cc-haha-derived engine) is in maintenance freeze — critical fixes only. The next generation **[Orion v3](https://github.com/Edisonzszs/orion)** has moved fully to a DeepSeek Harness (MIT) native architecture, re-implementing all capabilities as dsh plugins. Session history stays viewable in this version.
-
 > Privacy principle: no telemetry, no analytics, no phone-home. Nothing leaves your machine except the model traffic you configure; sessions, logs and indexes stay local.
 
 ## Features

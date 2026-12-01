@@ -12,8 +12,6 @@
 
 Orion Agent 是一个**本地优先的桌面 AI 智能体工作台**，支持 macOS / Windows / Linux：多会话工作区、Diff 审查、子智能体与 Agent Teams、定时任务、IM 与手机接入——用你自己的模型密钥，每一次改动都等你批准。
 
-> **版本说明**：v0.2.x（本仓库，基于 cc-haha 系引擎）已进入维护冻结——仅修复致命问题。下一代 **[Orion v3](https://github.com/Edisonzszs/orion)** 已完全迁移到 DeepSeek Harness（MIT）原生架构，全部能力以 dsh 插件重新实现。历史会话保留在本版本中可查。
-
 > 隐私原则：无遥测、无分析上报。除你自己配置的模型流量外，任何数据都不离开你的机器；全部会话、日志与索引都在本地。
 
 ## 功能
