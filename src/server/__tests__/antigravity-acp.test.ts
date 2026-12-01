@@ -3451,7 +3451,7 @@ describe('Antigravity ACP server core & integration', () => {
       const mcpServers = (sessionResume!.params?.mcpServers ?? []) as Array<{ name: string; type: string; url: string }>
       expect(mcpServers.some(s => s.name === 'orion-browser-use' && s.type === 'http')).toBe(true)
       const meta = sessionResume!.params?._meta as { antigravity?: { systemPrompt?: { append?: string } } } | undefined
-      expect(meta?.antigravity?.systemPrompt?.append).toContain('cc-haha Browser Use MCP')
+      expect(meta?.antigravity?.systemPrompt?.append).toContain('Orion Agent Browser Use MCP')
 
       // 4. requestControl('enqueue_session_message') rejects cross-session callers and non-start_if_idle calls,
       //    and supports full Stop -> waitForSessionTurnIdle -> submitSessionTurn Resume flow

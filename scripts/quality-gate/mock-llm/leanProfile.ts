@@ -465,7 +465,7 @@ async function runLeanCapabilitiesScenario(rootDir: string, artifactDir: string)
     }
     for (const request of childRequests) {
       const system = JSON.stringify(request.system)
-      assert.ok(system.includes('You are cc-haha'), 'child did not inherit the lean system prompt')
+      assert.ok(system.includes('You are orion'), 'child did not inherit the lean system prompt')
       assert.ok(!request.tools!.some(tool => tool.name === 'Agent'), 'child can recursively spawn agents')
       assert.ok(!system.includes('## Types of memory'), 'child restored the standard memory guide')
       assert.ok(Buffer.byteLength(system) <= LEAN_REQUEST_BUDGET.childSystemBytes, `child system prompt exceeded lean budget: ${Buffer.byteLength(system)}`)

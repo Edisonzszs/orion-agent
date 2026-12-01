@@ -85,7 +85,7 @@ function buildMenuBarPayload(
       return null
     })
     .filter((part): part is string => part !== null)
-  const tooltip = tooltipParts.length > 0 ? tooltipParts.join(' · ') : 'cc-haha Usage'
+  const tooltip = tooltipParts.length > 0 ? tooltipParts.join(' · ') : 'Orion Agent Usage'
 
   if (!highlight || highlight.window.remainingPercent === null) {
     const balanceProvider = (summary?.providers ?? []).find(

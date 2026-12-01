@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createSandboxedTestEnvironment } from '../../scripts/pr/test-environment.js'
 import { sanitizePath } from '../utils/sessionStoragePortable.js'
 
-const CLI = join(import.meta.dir, '..', '..', 'bin', 'claude-haha')
+const CLI = join(import.meta.dir, '..', '..', 'bin', 'orion')
 
 function completion() {
   const events = [

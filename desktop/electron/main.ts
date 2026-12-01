@@ -447,7 +447,7 @@ function getPublicAccessManager() {
           const response = await fetch(`${serverUrl}/api/public-access${route}`, {
             method,
             headers: { Authorization: `Bearer ${runtime.getLocalAccessToken()}`, 'Content-Type': 'application/json',
-              ...(context ? { 'X-CC-Haha-Connection-Attempt': context.attemptId } : {}) },
+              ...(context ? { 'X-Orion-Connection-Attempt': context.attemptId } : {}) },
             body: body === undefined ? undefined : JSON.stringify(body),
             signal: AbortSignal.timeout(10_000),
           })

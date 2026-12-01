@@ -91,9 +91,9 @@ export function buildAntigravityComputerUsePrompt(
 ): string {
   const basePrompt = getComputerUsePrompt(platform)
   const header = [
-    `# cc-haha Computer Use MCP (${ANTIGRAVITY_COMPUTER_USE_SERVER_NAME})`,
+    `# Orion Agent Computer Use MCP (${ANTIGRAVITY_COMPUTER_USE_SERVER_NAME})`,
     `When the user asks to inspect or operate native desktop applications on this machine, use the MCP tools provided by \`${ANTIGRAVITY_COMPUTER_USE_SERVER_NAME}\` (such as \`js\` / \`js_reset\` on macOS or \`desktop\` on Windows/Linux).`,
-    'Computer Use is already globally authorized in cc-haha Settings for this session. Do not bypass it with osascript, AppleScript, System Events, or shell GUI scripting.',
+    'Computer Use is already globally authorized in Orion Agent Settings for this session. Do not bypass it with osascript, AppleScript, System Events, or shell GUI scripting.',
   ].join('\n')
   return `${header}\n\n${basePrompt}`
 }
@@ -129,7 +129,7 @@ function formatLockHeldMessage(holder: string): string {
 }
 
 /**
- * Create a per-session loopback Streamable HTTP MCP bridge exposing cc-haha's real
+ * Create a per-session loopback Streamable HTTP MCP bridge exposing Orion Agent's real
  * Computer Use execution engine (`createComputerUseMcpServer` + `bindSessionContext`)
  * to `agy acp`. Returns `null` when Computer Use is disabled in Settings.
  */

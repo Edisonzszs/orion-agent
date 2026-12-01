@@ -130,7 +130,9 @@ Function CcHahaCanSkipLegacyRecovery
 
   IfFileExists "$ccHahaPerUserInstallLocation\CLAUDE_CONFIG_DIR\*.*" cc_haha_skip_recovery_done 0
   IfFileExists "$R1\Orion Agent\app-mode.json" cc_haha_mode_dir_orion 0
-  IfFileExists "$R1\Orion Agent\app-mode.json" cc_haha_mode_dir_legacy 0
+  ; Installs from before the Orion rename keep their app-mode file under the
+  ; upstream product directory; the legacy probe must keep that literal.
+  IfFileExists "$R1\Claude Code Haha\app-mode.json" cc_haha_mode_dir_legacy 0
   StrCpy $R0 "1"
   Goto cc_haha_skip_recovery_done
 
@@ -139,7 +141,7 @@ Function CcHahaCanSkipLegacyRecovery
     Goto cc_haha_check_default_mode
 
   cc_haha_mode_dir_legacy:
-    StrCpy $R1 "$R1\Orion Agent"
+    StrCpy $R1 "$R1\Claude Code Haha"
 
   cc_haha_check_default_mode:
     ClearErrors

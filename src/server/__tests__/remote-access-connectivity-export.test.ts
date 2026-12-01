@@ -38,7 +38,7 @@ test('desktop control failures survive recording and real diagnostic bundle expo
   try {
     service.enable('https://probe.example.test')
     const attemptId = '81d5559c-a61e-4871-a185-4e7aaf02c693'
-    const request = (route: string, method: string) => service.control(new Request(`http://localhost/api/public-access/${route}`, { method, headers: { Authorization: 'Bearer fixture-local-access', 'X-CC-Haha-Connection-Attempt': attemptId } }))
+    const request = (route: string, method: string) => service.control(new Request(`http://localhost/api/public-access/${route}`, { method, headers: { Authorization: 'Bearer fixture-local-access', 'X-Orion-Connection-Attempt': attemptId } }))
     expect((await request('network', 'GET')).ok).toBe(true)
     expect(await (await request('verify', 'POST')).json()).toEqual({ ok: false })
     const bundle = await diagnosticsService.exportBundle()

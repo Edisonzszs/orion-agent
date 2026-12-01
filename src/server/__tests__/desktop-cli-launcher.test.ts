@@ -151,15 +151,15 @@ describe('ensureDesktopCliLauncherInstalled', () => {
     expect(status.command).toBe('orion')
   })
 
-  it('upserting replaces a legacy Orion Agent PATH block instead of stranding it', async () => {
+  it('upserting replaces a legacy Claude Code Haha PATH block instead of stranding it', async () => {
     const legacyBlock = [
-      '# >>> Orion Agent PATH >>>',
+      '# >>> Claude Code Haha PATH >>>',
       'export PATH="$HOME/.local/bin:$PATH"',
-      '# <<< Orion Agent PATH <<<',
+      '# <<< Claude Code Haha PATH <<<',
       '',
     ].join('\n')
     const updated = upsertManagedPathBlock(legacyBlock, '# >>> Orion Agent PATH >>>\nexport PATH="$HOME/.local/bin:$PATH"\n# <<< Orion Agent PATH <<<\n')
-    expect(updated).not.toContain('Orion Agent')
+    expect(updated).not.toContain('Claude Code Haha')
     expect(updated.match(/>>> Orion Agent PATH >>>/g)).toHaveLength(1)
   })
 

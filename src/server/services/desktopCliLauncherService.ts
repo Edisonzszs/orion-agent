@@ -21,10 +21,10 @@ const DESKTOP_CLI_NAME = 'orion'
 const LEGACY_DESKTOP_CLI_NAME = 'claude-haha'
 const PATH_BLOCK_START = '# >>> Orion Agent PATH >>>'
 const PATH_BLOCK_END = '# <<< Orion Agent PATH <<<'
-// Blocks written before the Orion rename still carry the Orion Agent
+// Blocks written before the Orion rename still carry the Claude Code Haha
 // markers; upsert must strip them or they strand as duplicate PATH exports.
-const LEGACY_PATH_BLOCK_START = '# >>> Orion Agent PATH >>>'
-const LEGACY_PATH_BLOCK_END = '# <<< Orion Agent PATH <<<'
+const LEGACY_PATH_BLOCK_START = '# >>> Claude Code Haha PATH >>>'
+const LEGACY_PATH_BLOCK_END = '# <<< Claude Code Haha PATH <<<'
 const WINDOWS_PATH_TARGET = 'Windows User PATH'
 const WINDOWS_USER_BIN_EXPR = '%USERPROFILE%\\.local\\bin'
 

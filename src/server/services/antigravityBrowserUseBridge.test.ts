@@ -150,7 +150,7 @@ describe('antigravityBrowserUseBridge', () => {
   test('resolves and validates Antigravity Browser Use MCP tool names strictly', () => {
     expect(resolveAntigravityBrowserUseToolName('mcp_orion-browser-use_BrowserSnapshot')).toBe('BrowserSnapshot')
     expect(resolveAntigravityBrowserUseToolName('mcp_orion-browser-use_browsersnapshot')).toBe('BrowserSnapshot')
-    expect(resolveAntigravityBrowserUseToolName('mcp__cc_haha_browser_use__BrowserAct')).toBe('BrowserAct')
+    expect(resolveAntigravityBrowserUseToolName('mcp__orion_browser_use__BrowserAct')).toBe('BrowserAct')
     expect(resolveAntigravityBrowserUseToolName('mcp_orion-browser-use_BrowserTabs')).toBe('BrowserTabs')
     expect(resolveAntigravityBrowserUseToolName('mcp_orion-browser-use_BrowserNavigate')).toBe('BrowserNavigate')
     expect(resolveAntigravityBrowserUseToolName('mcp_orion-browser-use_BrowserInspect')).toBe('BrowserInspect')

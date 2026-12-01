@@ -223,7 +223,7 @@ describe('provider presets API', () => {
       authStrategy: 'auth_token_empty_api_key',
       // Not the bare `magpie` key: with it, Magpie counts our claude-cli
       // requests as Claude Code's and redirects claude-* ids to its tiers.
-      defaultEnv: { ANTHROPIC_AUTH_TOKEN: 'magpie-cc-haha' },
+      defaultEnv: { ANTHROPIC_AUTH_TOKEN: 'magpie-orion-agent' },
     })
     expect(magpie?.modelApiFormats).toBeUndefined()
   })
