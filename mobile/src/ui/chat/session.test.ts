@@ -18,8 +18,8 @@ const session = (patch: Partial<Session>): Session => ({
   createdAt: '',
   modifiedAt: '',
   messageCount: 0,
-  projectPath: '/Users/me/code/cc-haha',
-  workDir: '/Users/me/code/cc-haha',
+  projectPath: '/Users/me/code/Orion Agent',
+  workDir: '/Users/me/code/Orion Agent',
   workDirExists: true,
   ...patch,
 })
@@ -31,9 +31,9 @@ const checkpoint = (index: number, count: number, startedAt?: number): Checkpoin
 
 describe('navigation subtitle', () => {
   test('uses the repository root for worktrees and appends the branch only when known', () => {
-    const worktree = session({ projectRoot: '/Users/me/code/cc-haha', workDir: '/tmp/worktrees/feat-x' })
+    const worktree = session({ projectRoot: '/Users/me/code/Orion Agent', workDir: '/tmp/worktrees/feat-x' })
     expect(projectName(worktree)).toBe('orion')
-    expect(sessionSubtitle(worktree, 'main')).toBe('cc-haha · main')
+    expect(sessionSubtitle(worktree, 'main')).toBe('Orion Agent · main')
     expect(sessionSubtitle(worktree, null)).toBe('orion')
     expect(sessionSubtitle(session({ projectRoot: null, workDir: 'C:\\code\\app\\' }), '  ')).toBe('app')
     expect(sessionSubtitle(null, 'main')).toBe('main')
@@ -42,11 +42,11 @@ describe('navigation subtitle', () => {
         session({ runtimeProviderId: 'antigravity-acp' }),
         'main'
       )
-    ).toBe('cc-haha · main · Antigravity')
+    ).toBe('Orion Agent · main · Antigravity')
   })
 
   test('abbreviates only a real home directory prefix', () => {
-    expect(displayPath('/Users/me/code/cc-haha')).toBe('~/code/cc-haha')
+    expect(displayPath('/Users/me/code/Orion Agent')).toBe('~/code/Orion Agent')
     expect(displayPath('/home/dev')).toBe('~')
     expect(displayPath('/opt/Users/me')).toBe('/opt/Users/me')
     expect(displayPath(null)).toBe('')

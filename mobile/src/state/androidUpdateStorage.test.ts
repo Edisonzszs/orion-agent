@@ -89,7 +89,7 @@ describe('androidUpdateStorage & support gate', () => {
         sha256: sha,
         sizeBytes: 70_000_000,
         releaseUrl: 'https://github.com/Edisonzszs/orion-agent/releases/tag/v0.8.1',
-        downloadUrl: 'https://github.com/Edisonzszs/orion-agent/releases/download/v0.8.1/cc-haha-mobile-0.1.7-abc.apk',
+        downloadUrl: 'https://github.com/Edisonzszs/orion-agent/releases/download/v0.8.1/Orion Agent-mobile-0.1.7-abc.apk',
         verifiedAt: 1_700_000_005_000,
       },
       pendingInstall: {
