@@ -26,7 +26,7 @@ Everything lives on [GitHub Releases](https://github.com/Edisonzszs/orion-agent/
 
 Not sure which architecture you have? On macOS check the chip listed in "About This Mac"; on Windows check the system type under Settings → System → About. Don't guess from the brand of the machine.
 
-Files ending in `-update.zip` and the `latest*.yml` files are used by the app's own updater. You don't need to download them. v0.7.6 and earlier used older names such as `mac-arm64`, `win-x64` and `linux-x86_64`.
+The `latest*.yml` files and the macOS `.zip` packages are used by the app's own updater. You don't need to download them.
 
 ## macOS
 
@@ -36,11 +36,11 @@ Files ending in `-update.zip` and the `latest*.yml` files are used by the app's 
 
 ### If macOS says the app is damaged
 
-Nothing is actually damaged. macOS quarantines anything downloaded from the web and refuses to launch it without an Apple signature — but it words the error as "damaged", which is thoroughly misleading. Releases are signed and notarized and skip this entirely; if you have an unsigned development build, use one of the two routes below.
+Nothing is actually damaged. macOS quarantines anything downloaded from the web and refuses to launch it without an Apple signature — but it words the error as "damaged", which is thoroughly misleading. Orion Agent releases are not signed with an Apple Developer ID, so every install hits this step; use one of the two routes below.
 
-**Option 1: the script that ships with the build**
+**Option 1: the official script (recommended)**
 
-Unsigned development builds include `install-macos-unsigned.sh`. Put it in **the same folder as the DMG** (Downloads, for example), then run:
+Download `install-macos-unsigned.sh` from the same Release and put it in **the same folder as the DMG** (Downloads, for example), then run:
 
 ```bash
 cd ~/Downloads

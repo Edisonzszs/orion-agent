@@ -345,7 +345,7 @@ Renames have three hard constraints, each checked by `scripts/pr/release-workflo
 - The Apple Silicon zip name must contain `arm64` and the Intel one must not; otherwise Apple Silicon machines get "updated" to the Intel build.
 - Both Windows installers share one `latest.yml`, and the updater picks by the `x64` / `arm64` in the name; without them, ARM devices install the x64 build.
 
-`.blockmap` files are still generated on the runner for package-smoke but no longer published: the app has disabled differential downloads since v0.4.7, and older clients fall back to a full download when a blockmap is missing. Releases also no longer attach `install-macos-unsigned.sh`, since release Mac builds are always signed and notarized.
+`.blockmap` files are still generated on the runner for package-smoke but not published: the app has disabled differential downloads, and older clients fall back to a full download when a blockmap is missing. Releases do attach `install-macos-unsigned.sh`: Orion has no Apple Developer account, release Mac builds are unsigned, and users need the script to get past Gatekeeper.
 
 ### Signing secrets
 
