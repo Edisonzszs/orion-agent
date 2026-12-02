@@ -1,19 +1,21 @@
 ---
 title: Computer Use
 nav_title: Computer Use
-description: 在 macOS、Windows 和 Linux 上，让 Claude 读取界面并操作桌面应用。
+description: 在 Windows 和 Linux 上，让 Claude 读取界面并操作桌面应用；macOS 安装包暂不可用。
 order: 7
 ---
 
 # Computer Use
 
-Computer Use 让 Claude 读取界面元素、截图、点击和输入，完成原生笔记、文件管理器、系统设置及第三方桌面软件里的任务。macOS、Windows 和 Linux 都使用原生运行组件，无需安装 Python 或配置虚拟环境。
+Computer Use 让 Claude 读取界面元素、截图、点击和输入，完成原生笔记、文件管理器、系统设置及第三方桌面软件里的任务。Windows 和 Linux 使用内置的原生运行组件，无需安装 Python 或配置虚拟环境。
+
+> **macOS 安装包暂不可用。** Orion Agent 的 macOS 安装包目前无法使用 Computer Use：应用的标识与原生辅助进程的身份校验不匹配，修复前打开「启用」开关也不会起作用。Windows 与 Linux 不受影响。下文里 macOS 的步骤和表格描述的是修复后的行为。
 
 ## 支持与后台操作
 
 | 平台 | 环境要求 | 后台操作的边界 |
 |---|---|---|
-| macOS | macOS 14.4 或更新版本，辅助功能与屏幕录制权限 | 原生引擎把输入发给目标进程，不移动真实鼠标；可以在另一个应用里继续工作 |
+| macOS（安装包暂不可用，见上文） | macOS 14.4 或更新版本，辅助功能与屏幕录制权限 | 原生引擎把输入发给目标进程，不移动真实鼠标；可以在另一个应用里继续工作 |
 | Windows | Windows 10 1809 / Windows Server 2019 或更新版本，已登录用户的交互桌面 | 支持后台语义操作的控件可以读取、点击、设置值。控件自身可能改变焦点，物理输入会使用真实鼠标或键盘 |
 | Linux | 已登录用户的图形会话、AT-SPI 辅助功能服务；推荐 Ubuntu 24.04 或更新版本 | X11 和 Wayland 都能进行受支持的 AT-SPI 后台操作，物理输入、截图与窗口控制受桌面环境限制 |
 

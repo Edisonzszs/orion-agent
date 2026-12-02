@@ -194,7 +194,7 @@ Scanning only binds the platform account; it doesn't authorize everyone who can 
 
 **What you see** — You ask it to click something or control another app, and it says it can't, or simply doesn't move.
 
-**Why** — Computer Use has a chain of prerequisites and won't run unless every link passes. It supports macOS and Windows only — **there is no Linux support**.
+**Why** — Computer Use has a chain of prerequisites and won't run unless every link passes. Windows and Linux use the bundled native component; **the macOS build does not support it yet** (the app's identity does not match the native helper's attestation check; a fix is pending), so "it can't" on a Mac is expected for now.
 
 **What to do** — Open Settings → Computer Use and find the first item that isn't green:
 

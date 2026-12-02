@@ -108,7 +108,7 @@ export const landingContent: Record<LandingLocale, LandingContent> = {
         id: 'computer-use',
         tab: 'Computer Use',
         title: '它有自己的光标。',
-        body: '开启 Computer Use 后，Agent 用独立的虚拟光标操作其他应用，你的鼠标和键盘照常使用。这是 macOS 14.4 及更新版本的原生能力；Windows 使用兼容执行器，会移动真实鼠标。',
+        body: '开启 Computer Use 后，Agent 读取其他应用的界面，替你点击和输入。Windows 和 Linux 使用内置的原生组件：支持后台操作的控件不占用你的鼠标，其余操作会使用真实的鼠标和键盘。macOS 安装包暂不支持。',
         route: '/desktop/computer-use',
         alt: 'Computer Use 设置页：已启用，辅助功能和屏幕录制权限均已授权'
       },
@@ -208,7 +208,7 @@ export const landingContent: Record<LandingLocale, LandingContent> = {
         id: 'computer-use',
         tab: 'Computer Use',
         title: 'It has its own cursor.',
-        body: 'With Computer Use on, the agent works in other apps through its own virtual cursor while your mouse and keyboard stay yours. This is native on macOS 14.4 and later; Windows uses a compatibility executor that moves the physical mouse.',
+        body: 'With Computer Use on, the agent reads other apps\' interfaces and clicks and types for you. Windows and Linux use a bundled native component: controls that support background actions leave your mouse alone, and everything else uses the real mouse and keyboard. Not available in the macOS build yet.',
         route: '/en/desktop/computer-use',
         alt: 'Computer Use settings (Chinese interface): enabled, with Accessibility and Screen Recording granted'
       },
