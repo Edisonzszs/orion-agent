@@ -24,7 +24,7 @@ Orion Agent is a **local-first desktop AI agent workbench** for macOS, Windows, 
 - **MCP, skills & connectors**: visual management with a built-in skill marketplace
 - **Built-in Browser Use**: drive a managed browser profile or the system Chrome from a session
 - **Reachability**: scheduled tasks; IM access (Telegram, Feishu, WeChat, DingTalk, WhatsApp, WeCom, QQ, Slack); phone / tablet access through the phone browser (no separate phone app)
-- **Computer Use**: screens, clicks and typing on your machine after explicit authorization (native helper on macOS, bundled agent-desktop component on Windows / Linux)
+- **Computer Use**: screens, clicks and typing on your machine after explicit authorization (bundled agent-desktop component on Windows / Linux; not available in the macOS build yet — see the [Computer Use docs](docs/en/desktop/computer-use.md))
 - **More**: local voice dictation with an optional personal vocabulary, workspace document preview and annotations, image generation, desktop pet, light and dark themes
 
 ## Install
@@ -58,7 +58,7 @@ Desktop dev mode: `cd desktop && bun install && bun run electron:dev` (see `desk
 
 ## Documentation
 
-Full docs live in [docs/](docs/) (primarily Chinese with English mirrors) — start at [docs/start/index.md](docs/start/index.md).
+Full docs live in [docs/](docs/) (primarily Chinese with English mirrors), also published at [edisonzszs.github.io/orion-agent](https://edisonzszs.github.io/orion-agent/) — start at [docs/start/index.md](docs/start/index.md).
 
 ## Contributors
 
