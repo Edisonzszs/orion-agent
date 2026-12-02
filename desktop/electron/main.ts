@@ -1,11 +1,16 @@
-import { PublicAccessManager } from './services/publicAccess'
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, screen, session, systemPreferences, WebContentsView, webContents } from 'electron'
+import { PublicAccessManager, readPublicAccessControlResponse } from './services/publicAccess'
+import { createPublicAccessDiagnosticWriter } from './services/publicAccessDiagnostics'
+import { configureP2PSessionPermissions, P2P_PARTITION, p2pEndpointUrl, p2pHostWanted, P2PTerminator } from './services/p2pTerminator'
+import type { DesktopPublicAccessConfiguration, DesktopPublicAccessStatus } from '../src/lib/desktopHost/types'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, powerSaveBlocker, screen, session, systemPreferences, WebContentsView, webContents } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import path from 'node:path'
+import { readFileSync } from 'node:fs'
 import { ELECTRON_EVENT_CHANNELS, ELECTRON_INTERNAL_CHANNELS, ELECTRON_IPC_CHANNELS, type ElectronIpcChannel } from './ipc/channels'
 import {
   isElectronIpcChannel,
   isElectronIpcChannelAllowedForPetWindow,
+  isElectronIpcChannelAllowedForUsageWidgetWindow,
   validateElectronIpcPayload,
 } from './ipc/capabilities'
 import { ElectronServerRuntime } from './services/serverRuntime'
@@ -20,16 +25,23 @@ import {
   requestNotificationPermission,
   sendDesktopNotification,
 } from './services/notifications'
+import { createNotificationBadge } from './services/notificationBadge'
 import { installApplicationMenu, installRendererContextMenu } from './services/menu'
 import { saveWorkspaceBrowserPdf } from './services/workspaceBrowserPdf'
 import { workspaceBrowserMenuPosition } from './services/workspaceBrowserMenu'
 import type { WorkspaceBrowserMenuOptions } from '../src/lib/desktopHost/types'
 import { acquireSingleInstanceLock } from './services/singleInstance'
-import { installTray, shouldInstallTray, type TrayController } from './services/tray'
+import { installTray, installUsageMenuBarTray, shouldInstallTray, type TrayController } from './services/tray'
 import { ElectronUpdaterService, updaterSessionProxyConfig } from './services/updater'
 import { createUpdateSmokeUpdaterFromEnv } from './services/updateSmoke'
 import { ElectronTerminalService, type TerminalSpawnInput } from './services/terminal'
 import { ElectronPreviewService, type PreviewBounds } from './services/preview'
+import {
+  ElectronBrowserBridge,
+  type BrowserUseCursorArrivedPayload,
+  type BrowserUseTabReadyPayload,
+  type BrowserUseUserActionPayload,
+} from './services/browserUseBridge'
 import {
   ElectronWorkspaceBrowserService,
   WORKSPACE_BROWSER_PARTITION,
@@ -71,7 +83,11 @@ import {
 } from './services/nativeAppearance'
 import { createRendererUrlMatcher, installMicrophonePermissions } from './services/microphonePermissions'
 import { resolveRendererEntry } from './services/rendererEntry'
-import { installRendererLifecycle } from './services/rendererLifecycle'
+import { installRendererLifecycle, showRendererRecoveryFailure } from './services/rendererLifecycle'
+import type { IdlePowerSettings } from '../src/lib/idlePower'
+import { IdlePowerService, readIdlePowerActivity } from './services/idlePower'
+import { createIdlePowerHost, installIdlePowerLifecycle } from './services/idlePowerHost'
+import { installPreventSleepLifecycle, PreventSleepService, readPreventSleepActivity } from './services/preventSleep'
 import { writeWindowSmokeSnapshot } from './services/windowSmoke'
 import { loadAndRevealMainWindow } from './services/windowStartup'
 import {
@@ -80,6 +96,12 @@ import {
   writePetWindowPosition,
   type PetWindowDragPayload,
 } from './services/petWindow'
+import {
+  UsageWidgetWindowController,
+  readUsageWidgetWindowState,
+  writeUsageWidgetWindowState,
+  type UsageWidgetWindowDragPayload,
+} from './services/usageWidgetWindow'
 import {
   readLocalePreference,
   writeLocalePreference,
@@ -97,12 +119,14 @@ import {
 } from './services/pets'
 import {
   installFullScreenKey,
+  installMacosWindowButtonsSync,
   installWindowLifecycle,
   readWindowState,
   refreshWindowsDragHitTest,
   restoreWindowMaximized,
   saveWindowState,
   showMainWindow,
+  syncMacosWindowButtons,
   windowChromeOptionsForPlatform,
   windowOptionsFromState,
   MIN_WINDOW_HEIGHT,
@@ -110,20 +134,60 @@ import {
 } from './services/windows'
 
 let mainWindow: BrowserWindow | null = null
+let setNotificationBadge: ReturnType<typeof createNotificationBadge> | undefined
 let serverRuntime: ElectronServerRuntime | null = null
 let dataMigration: DataMigration | null = null
 const hostOperations = new Set<Promise<unknown>>()
 let publicAccessManager: PublicAccessManager | null = null
+/** The WebRTC endpoint phones upgrade to; runs only while remote access is wanted (see p2pHostWanted). */
+let p2pTerminator: P2PTerminator | null = null
+let p2pSessionConfigured = false
 let updaterService: ElectronUpdaterService | null = null
 let terminalService: ElectronTerminalService | null = null
 let previewService: ElectronPreviewService | null = null
 let workspaceBrowserService: ElectronWorkspaceBrowserService | null = null
+let browserUseBridge: ElectronBrowserBridge | null = null
 let workspaceBrowserSessionConfigured = false
 let petWindowController: PetWindowController | null = null
+let usageWidgetWindowController: UsageWidgetWindowController | null = null
+let usageMenuBarTrayController: TrayController | null = null
 let isQuitting = false
 let quitCleanupStarted = false
 let quitCleanupFinished = false
 let trayController: TrayController | null = null
+let idlePowerRendererGeneration = 0
+let idlePowerService: IdlePowerService | null = null
+let idlePowerInitialization: Promise<IdlePowerService> | null = null
+async function getIdlePowerService(): Promise<IdlePowerService> {
+  const rendererGeneration = idlePowerRendererGeneration
+  idlePowerInitialization ??= createIdlePowerHost({
+    app, blocker: powerSaveBlocker, monitor: powerMonitor, screen, NotificationClass: Notification,
+    locale: () => readLocalePreference(app) ?? resolveSupportedLocale(app.getPreferredSystemLanguages()),
+    readActivity: signal => {
+      if (isQuitting || dataMigration?.running || areStorageWritesFrozen()) throw new Error('Desktop is unavailable')
+      return readIdlePowerActivity(resolveMainRendererServerAccess(), signal)
+    },
+    onChange: state => {
+      const window = mainWindow
+      if (isQuitting || !window || window.isDestroyed()) return
+      const contents = window.webContents
+      // WebContents is destroyed before its owning window during shutdown.
+      // stop() still emits so live renderers can clear a cancelled countdown.
+      if (!contents.isDestroyed()) contents.send(ELECTRON_EVENT_CHANNELS.powerIdleActionState, state)
+    },
+  }).then(service => { idlePowerService = service; return service }).catch(error => { idlePowerInitialization = null; throw error })
+  const service = await idlePowerInitialization
+  if (isQuitting) { service.dispose(); throw new Error('Application is quitting') }
+  if (rendererGeneration !== idlePowerRendererGeneration) { service.stop(); throw new Error('Desktop window changed') }
+  service.start()
+  return service
+}
+const preventSleepService = new PreventSleepService({
+  blocker: powerSaveBlocker,
+  readActivity: signal => readPreventSleepActivity(resolveMainRendererServerAccess(), signal),
+  onError: () => console.warn('[desktop] failed to refresh prevent-sleep activity'),
+  beforeIdleRelease: () => idlePowerService?.prepareIdleHandoff(),
+})
 
 // Must run before anything logs: a Finder/Dock launch inherits unreadable
 // stdio, and an unguarded write failure there surfaces as a crash dialog.
@@ -149,6 +213,14 @@ function previewPreloadPath() {
 
 function petPreloadPath() {
   return path.join(appRoot(), 'electron-dist', 'pet-preload.cjs')
+}
+
+function usageWidgetPreloadPath() {
+  return path.join(appRoot(), 'electron-dist', 'usage-widget-preload.cjs')
+}
+
+function p2pHostScriptPath() {
+  return path.join(appRoot(), 'electron-dist', 'p2p-host.js')
 }
 
 function previewAgentPath() {
@@ -187,6 +259,23 @@ function resolveStartupWindowBackground(): string {
   return startupWindowBackground(currentAppearance(), nativeTheme.shouldUseDarkColors)
 }
 
+function resolveAppliedUsageWidgetTheme(): 'white' | 'dark' {
+  const current = currentAppearance()
+  if (!current) return nativeTheme.shouldUseDarkColors ? 'dark' : 'white'
+  const isDark = current.followSystem ? nativeTheme.shouldUseDarkColors : current.isDark
+  return isDark ? 'dark' : 'white'
+}
+
+function syncUsageWidgetTheme(
+  target: BrowserWindow | null = usageWidgetWindowController?.getWindow() ?? null,
+) {
+  if (!target || target.isDestroyed() || target.webContents.isDestroyed()) return
+  target.webContents.send(
+    ELECTRON_EVENT_CHANNELS.usageWidgetThemeChanged,
+    resolveAppliedUsageWidgetTheme(),
+  )
+}
+
 /**
  * While the user follows the OS, repaint window backgrounds the moment the OS
  * flips instead of waiting for the renderer to notice and report back — that
@@ -198,6 +287,7 @@ function installSystemAppearanceWatch() {
     if (current && !current.followSystem) return
     const background = startupWindowBackground(current, nativeTheme.shouldUseDarkColors)
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setBackgroundColor(background)
+    syncUsageWidgetTheme()
   })
 }
 
@@ -217,17 +307,65 @@ async function loadRendererEntry(
   }
 }
 
-function getServerRuntime() {
+function getServerRuntime(): ElectronServerRuntime {
   serverRuntime ??= new ElectronServerRuntime({
     onServerUnavailable: () => { void publicAccessManager?.serverUnavailable() },
-    onServerReady: () => { void publicAccessManager?.serverChanged() },
+    onServerReady: () => {
+      void publicAccessManager?.serverChanged()
+      void p2pTerminator?.refresh()
+    },
     desktopRoot: unpackedRoot(),
     appRoot: appRoot(),
     h5DistDir: path.join(unpackedRoot(), 'dist'),
     diagnosticsFile: electronHostDiagnosticsFile(process.env),
     resolveSystemProxy: (url) => session.defaultSession.resolveProxy(url),
+    resolveBrowserBridgeUrl: () => getBrowserUseBridge().start(),
   })
   return serverRuntime
+}
+
+function parseLoopbackUrlPort(rawUrl: string | null | undefined): number | null {
+  if (!rawUrl) return null
+  try {
+    const parsed = new URL(rawUrl)
+    const port = parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80)
+    return Number.isInteger(port) && port > 0 && port <= 65_535 ? port : null
+  } catch {
+    return null
+  }
+}
+
+function collectInternalLoopbackPorts() {
+  const blockedPorts: number[] = []
+  const bridgePort = parseLoopbackUrlPort(browserUseBridge?.getUrl())
+  if (bridgePort) blockedPorts.push(bridgePort)
+  const proxyPort = parseLoopbackUrlPort(serverRuntime?.getSystemProxyBridgeUrl())
+  if (proxyPort) blockedPorts.push(proxyPort)
+  return {
+    serverPort: parseLoopbackUrlPort(serverRuntime?.getActiveServerUrl()),
+    blockedPorts,
+  }
+}
+
+function getBrowserUseBridge(): ElectronBrowserBridge {
+  if (browserUseBridge) return browserUseBridge
+  const browserService = getWorkspaceBrowserService()
+  const bridge = new ElectronBrowserBridge({
+    token: getServerRuntime().getBrowserBridgeToken(),
+    workspaceBrowser: browserService,
+    emitToRenderer: event => {
+      const window = mainWindow
+      if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return false
+      window.webContents.send(ELECTRON_EVENT_CHANNELS.browserUseEvent, event)
+      return true
+    },
+    isRendererVisible: () => Boolean(
+      mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized(),
+    ),
+  })
+  browserService.setCdpEventHandler(event => bridge.pushCdpEvent(event))
+  browserUseBridge = bridge
+  return bridge
 }
 
 function getDataMigration() {
@@ -238,6 +376,9 @@ function getDataMigration() {
       if (mainWindow && !mainWindow.isDestroyed()) saveWindowState(app, mainWindow)
       petWindowController?.dispose()
       petWindowController = null
+      usageWidgetWindowController?.dispose()
+      usageWidgetWindowController = null
+      await p2pTerminator?.dispose()
       await publicAccessManager?.dispose()
       publicAccessManager = null
       setStorageWritesFrozen(true)
@@ -262,13 +403,42 @@ function getDataMigration() {
   return dataMigration
 }
 
+function getP2PTerminator() {
+  p2pTerminator ??= new P2PTerminator({
+    createWindow: options => {
+      if (!p2pSessionConfigured) {
+        configureP2PSessionPermissions(session.fromPartition(P2P_PARTITION))
+        p2pSessionConfigured = true
+      }
+      return new BrowserWindow(options)
+    },
+    hostScript: () => readFileSync(p2pHostScriptPath(), 'utf8'),
+    endpoint: () => {
+      const runtime = getServerRuntime()
+      const serverUrl = runtime.getActiveServerUrl()
+      // The hidden window gets only its own endpoint capability, never the local API token.
+      return serverUrl ? p2pEndpointUrl(serverUrl, runtime.getP2PEndpointToken()) : null
+    },
+  })
+  return p2pTerminator
+}
+
+/** What the settings page reads: the connection, plus the direct-connection host's own state. */
+function publicAccessStatus(status: DesktopPublicAccessStatus): DesktopPublicAccessStatus {
+  return { ...status, p2pState: p2pTerminator?.state ?? 'off' }
+}
+
 function getPublicAccessManager() {
   if (publicAccessManager) return publicAccessManager
   let queue: Promise<unknown> = Promise.resolve()
   publicAccessManager = new PublicAccessManager({
+    desktopRoot: unpackedRoot(),
+    onDiagnostic: createPublicAccessDiagnosticWriter(electronHostDiagnosticsFile(process.env)),
+    onState: status => { void getP2PTerminator().update(p2pHostWanted(status)) },
+    powerSaveBlocker,
     directory: path.join(getAppMode(app).activeConfigDir ?? app.getPath('userData'), PRODUCT_DATA_DIR_NAME, 'public-access'),
     backend: {
-      request<T>(route: string, method: string, body?: unknown): Promise<T> {
+      request<T>(route: string, method: string, body?: unknown, context?: { attemptId: string }): Promise<T> {
         const operation = queue.catch(() => {}).then(async () => {
           const runtime = getServerRuntime()
           // Never boot the sidecar merely to disable an already stopped tunnel.
@@ -276,12 +446,12 @@ function getPublicAccessManager() {
           if (!serverUrl) throw new Error('Server unavailable')
           const response = await fetch(`${serverUrl}/api/public-access${route}`, {
             method,
-            headers: { Authorization: `Bearer ${runtime.getLocalAccessToken()}`, 'Content-Type': 'application/json' },
+            headers: { Authorization: `Bearer ${runtime.getLocalAccessToken()}`, 'Content-Type': 'application/json',
+              ...(context ? { 'X-Orion-Connection-Attempt': context.attemptId } : {}) },
             body: body === undefined ? undefined : JSON.stringify(body),
             signal: AbortSignal.timeout(10_000),
           })
-          if (!response.ok) throw new Error('Public access configuration failed')
-          return await response.json() as T
+          return await readPublicAccessControlResponse<T>(response)
         })
         queue = operation
         return operation
@@ -299,6 +469,14 @@ function resolvePetServerAccess(): PreviewLocalAccess | null {
     : null
 }
 
+function resolveUsageWidgetServerAccess(): PreviewLocalAccess | null {
+  const runtime = getServerRuntime()
+  const serverUrl = runtime.getActiveServerUrl()
+  return serverUrl
+    ? { serverUrl, token: runtime.getUsageWidgetAccessToken() }
+    : null
+}
+
 function resolveMainRendererServerAccess(): PreviewLocalAccess | null {
   const runtime = getServerRuntime()
   const serverUrl = runtime.getActiveServerUrl()
@@ -309,6 +487,7 @@ function resolveMainRendererServerAccess(): PreviewLocalAccess | null {
 
 function getUpdaterService() {
   const smokeUpdater = createUpdateSmokeUpdaterFromEnv(process.env)
+  const diagnosticsFile = electronHostDiagnosticsFile(process.env)
   updaterService ??= new ElectronUpdaterService(smokeUpdater ?? autoUpdater, {
     async apply(proxy) {
       // Update traffic runs on electron-updater's own session partition;
@@ -317,6 +496,9 @@ function getUpdaterService() {
     },
   }, {
     updateConfigPath: !smokeUpdater && app.isPackaged ? path.join(process.resourcesPath, 'app-update.yml') : undefined,
+    log: message => {
+      if (diagnosticsFile) appendHostDiagnostic(diagnosticsFile, `[updater] ${message}`)
+    },
   })
   return updaterService
 }
@@ -389,6 +571,117 @@ function getPetWindowController() {
   return petWindowController
 }
 
+function getUsageWidgetWindowController() {
+  usageWidgetWindowController ??= new UsageWidgetWindowController({
+    createWindow: options => new BrowserWindow(options),
+    getCursorScreenPoint: () => screen.getCursorScreenPoint(),
+    getCurrentWorkArea: () => screen.getDisplayNearestPoint(
+      screen.getCursorScreenPoint(),
+    ).workArea,
+    getWorkAreaForPoint: point => screen.getDisplayNearestPoint(point).workArea,
+    preloadPath: usageWidgetPreloadPath(),
+    platform: process.platform,
+    readState: () => readUsageWidgetWindowState(process.env, app.getPath('home')),
+    writeState: state => writeUsageWidgetWindowState(state, process.env, app.getPath('home')),
+    onCreated: (window) => {
+      configurePreviewSessionPermissions(window.webContents.session)
+      configureLocalServerRequestAuth(
+        window.webContents.session.webRequest,
+        resolveUsageWidgetServerAccess,
+      )
+      installMainWindowNavigationGuards(window.webContents, { openExternal: openExternalUrl })
+      window.webContents.on('did-finish-load', () => {
+        syncUsageWidgetTheme(window)
+      })
+    },
+    load: window => loadRendererEntry(window, { usageWidgetWindow: '1' }),
+    onVisibilityChanged: (visible) => {
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send(ELECTRON_EVENT_CHANNELS.usageWidgetVisibilityChanged, visible)
+      }
+    },
+  })
+  return usageWidgetWindowController
+}
+
+type UsageMenuBarSyncPayload = { enabled: boolean; title?: string; tooltip?: string }
+let pendingUsageMenuBarSync: UsageMenuBarSyncPayload | null = null
+let usageMenuBarSyncLoop: Promise<void> | null = null
+
+async function applyUsageMenuBarSync(payload: UsageMenuBarSyncPayload) {
+  if (process.platform === 'darwin') {
+    if (!payload.enabled) {
+      usageMenuBarTrayController?.dispose()
+      usageMenuBarTrayController = null
+      return
+    }
+    if (!usageMenuBarTrayController) {
+      const created = await installUsageMenuBarTray({
+        app,
+        desktopRoot: appRoot(),
+        toggleUsageWidget: () => {
+          void getUsageWidgetWindowController().toggle()
+        },
+        showMain: () => showMainWindow(mainWindow, app),
+        quit: () => {
+          isQuitting = true
+          app.quit()
+        },
+      }).catch((error) => {
+        console.error('[desktop] failed to create macOS usage menu bar tray', error)
+        return null
+      })
+      if (isQuitting || pendingUsageMenuBarSync?.enabled === false) {
+        created?.dispose()
+        return
+      }
+      usageMenuBarTrayController = created
+    }
+    usageMenuBarTrayController?.setUsageSummary({
+      title: payload.title ?? '',
+      tooltip: payload.tooltip,
+    })
+    return
+  }
+
+  // On Windows/Linux, update the existing system tray tooltip cleanly.
+  if (payload.enabled) {
+    trayController?.setUsageSummary({ tooltip: payload.tooltip })
+  } else {
+    trayController?.setUsageSummary({})
+  }
+}
+
+function syncUsageMenuBar(payload: UsageMenuBarSyncPayload): Promise<void> {
+  pendingUsageMenuBarSync = payload
+  if (!usageMenuBarSyncLoop) {
+    usageMenuBarSyncLoop = (async () => {
+      while (pendingUsageMenuBarSync) {
+        const next = pendingUsageMenuBarSync
+        pendingUsageMenuBarSync = null
+        await applyUsageMenuBarSync(next)
+      }
+    })().finally(() => {
+      usageMenuBarSyncLoop = null
+      if (pendingUsageMenuBarSync) {
+        const next = pendingUsageMenuBarSync
+        pendingUsageMenuBarSync = null
+        void syncUsageMenuBar(next)
+      }
+    })
+  }
+  return usageMenuBarSyncLoop
+}
+
+function broadcastUsageWidgetPreferencesChanged(sender?: BrowserWindow | null) {
+  for (const target of [mainWindow, usageWidgetWindowController?.getWindow() ?? null]) {
+    if (!target || target === sender || target.isDestroyed() || target.webContents.isDestroyed()) {
+      continue
+    }
+    target.webContents.send(ELECTRON_EVENT_CHANNELS.usageWidgetPreferencesChanged)
+  }
+}
+
 const loadCustomPetCatalog = createCustomPetCatalogLoader(() => loadCustomPets({
     inspectImageSize: ({ data }) => nativeImage.createFromBuffer(data).getSize(),
   }))
@@ -412,6 +705,19 @@ function getWorkspaceBrowserService() {
     emit: event => {
       mainWindow?.webContents.send(ELECTRON_EVENT_CHANNELS.workspaceBrowserEvent, event)
     },
+    getAppZoomFactor: () => (
+      mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()
+        ? mainWindow.webContents.getZoomFactor()
+        : 1
+    ),
+    getInternalPorts: () => collectInternalLoopbackPorts(),
+    getProcessMetrics: () => app.getAppMetrics(),
+    getHostProcessId: () => (
+      mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()
+        ? mainWindow.webContents.getOSProcessId()
+        : null
+    ),
+    onDiagnostic: message => appendHostDiagnostic(electronHostDiagnosticsFile(process.env), message),
     writePdf: async ({ data, filename }) => {
       return saveWorkspaceBrowserPdf(data, async () => {
         if (!mainWindow || mainWindow.isDestroyed()) return null
@@ -478,6 +784,9 @@ function registerHandler<T>(
       throw new Error(`Invalid Electron IPC payload for ${channel}`)
     }
     const senderWindow = BrowserWindow.fromWebContents(event.sender)
+    if (channel.startsWith('desktop:power:') && (senderWindow !== mainWindow || event.senderFrame !== event.sender.mainFrame || isQuitting)) {
+      throw new Error('Power settings require the main desktop window')
+    }
     const migrationControl = channel.startsWith('desktop:app-mode:migration:')
     if (migrationControl && (senderWindow !== mainWindow || event.senderFrame !== event.sender.mainFrame)) {
       throw new Error('Data migration requires the main desktop window')
@@ -488,11 +797,20 @@ function registerHandler<T>(
     if (channel.startsWith('desktop:public-access:') && (senderWindow !== mainWindow || event.senderFrame !== event.sender.mainFrame)) {
       throw new Error('Public access management requires the main desktop window')
     }
+    if (channel.startsWith('desktop:browser-use:') && (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame)) {
+      throw new Error('Browser use control requires the main desktop frame')
+    }
     if (
       petWindowController?.owns(senderWindow) &&
       !isElectronIpcChannelAllowedForPetWindow(channel)
     ) {
       throw new Error(`Electron IPC channel ${channel} is not available to the pet window`)
+    }
+    if (
+      usageWidgetWindowController?.owns(senderWindow) &&
+      !isElectronIpcChannelAllowedForUsageWidgetWindow(channel)
+    ) {
+      throw new Error(`Electron IPC channel ${channel} is not available to the usage widget window`)
     }
     if (migrationControl) return handler(event, payload)
     const operation = Promise.resolve().then(() => handler(event, payload))
@@ -528,6 +846,8 @@ async function handleCommandInvoke(payload: unknown): Promise<unknown> {
       return requestNotificationPermission(Notification)
     case 'macos_notification_permission_state':
       return notificationPermissionState(Notification)
+    case 'set_notification_badge':
+      return setNotificationBadge?.(args?.count, args?.description) ?? false
     case 'macos_send_notification':
       return sendDesktopNotification({
         NotificationClass: Notification,
@@ -550,13 +870,24 @@ function registerIpcHandlers() {
     if (getWorkspaceBrowserService().handleMessageFromView(event.sender, raw)) return
     void getPreviewService().sendMessageToRenderer(event.sender, raw, mainWindow?.webContents)
   })
-  registerHandler(ELECTRON_IPC_CHANNELS.publicAccessGetStatus, () => getPublicAccessManager().getStatus())
-  registerHandler(ELECTRON_IPC_CHANNELS.publicAccessSaveCredential, (_event, payload) => getPublicAccessManager().saveCredential(payload as string))
-  registerHandler(ELECTRON_IPC_CHANNELS.publicAccessDeleteCredential, () => getPublicAccessManager().deleteCredential())
-  registerHandler(ELECTRON_IPC_CHANNELS.publicAccessStart, (_event, payload) => getPublicAccessManager().start(payload as number))
-  registerHandler(ELECTRON_IPC_CHANNELS.publicAccessStop, () => getPublicAccessManager().stop())
-  registerHandler(ELECTRON_IPC_CHANNELS.publicAccessSetAutoStart, (_event, payload) => getPublicAccessManager().setAutoStart(payload as boolean))
+  registerHandler(ELECTRON_IPC_CHANNELS.publicAccessGetStatus, () => publicAccessStatus(getPublicAccessManager().getStatus()))
+  registerHandler(ELECTRON_IPC_CHANNELS.publicAccessConfigure, async (_event, payload) => publicAccessStatus(await getPublicAccessManager().configure(payload as DesktopPublicAccessConfiguration)))
+  registerHandler(ELECTRON_IPC_CHANNELS.publicAccessStart, async (_event, payload) => publicAccessStatus(await getPublicAccessManager().start(payload as number)))
+  registerHandler(ELECTRON_IPC_CHANNELS.publicAccessStop, async () => publicAccessStatus(await getPublicAccessManager().stop()))
+  registerHandler(ELECTRON_IPC_CHANNELS.publicAccessSetAutoStart, (_event, payload) => publicAccessStatus(getPublicAccessManager().setAutoStart(payload as boolean)))
+  registerHandler(ELECTRON_IPC_CHANNELS.publicAccessSetP2PEnabled, (_event, payload) => publicAccessStatus(getPublicAccessManager().setP2PEnabled(payload as boolean)))
+  registerHandler(ELECTRON_IPC_CHANNELS.publicAccessSetKeepAwake, (_event, payload) => publicAccessStatus(getPublicAccessManager().setKeepAwake(payload as boolean)))
   registerHandler(ELECTRON_IPC_CHANNELS.appGetVersion, () => app.getVersion())
+  registerHandler(ELECTRON_IPC_CHANNELS.powerGetIdleActionState, async () => (await getIdlePowerService()).getState())
+  registerHandler(ELECTRON_IPC_CHANNELS.powerConfigureIdleAction, async (_event, payload) => (await getIdlePowerService()).configure(payload as IdlePowerSettings))
+  registerHandler(ELECTRON_IPC_CHANNELS.powerCancelIdleAction, async () => { (await getIdlePowerService()).cancel() })
+  registerHandler(ELECTRON_IPC_CHANNELS.powerSetPreventSleepWhileRunning, (event, payload) => {
+    if (currentWindow(event) !== mainWindow || event.senderFrame !== event.sender.mainFrame) {
+      throw new Error('Prevent-sleep settings require the main desktop window')
+    }
+    if (isQuitting) throw new Error('Application is quitting')
+    preventSleepService.setEnabled(payload as boolean)
+  })
   registerHandler(
     ELECTRON_IPC_CHANNELS.appGetLocalePreference,
     () => readLocalePreference(app),
@@ -581,6 +912,10 @@ function registerIpcHandlers() {
   registerHandler(
     ELECTRON_IPC_CHANNELS.runtimeGetPetAccessToken,
     () => getServerRuntime().getPetAccessToken(),
+  )
+  registerHandler(
+    ELECTRON_IPC_CHANNELS.runtimeGetUsageWidgetAccessToken,
+    () => getServerRuntime().getUsageWidgetAccessToken(),
   )
   registerHandler(ELECTRON_IPC_CHANNELS.commandInvoke, (_event, payload) => handleCommandInvoke(payload))
   registerHandler(ELECTRON_IPC_CHANNELS.clipboardReadText, () => clipboard.readText())
@@ -730,17 +1065,75 @@ function registerIpcHandlers() {
   })
   registerHandler(ELECTRON_IPC_CHANNELS.petsFocusSession, (_event, payload) =>
     focusPetSession(String(payload)))
+  registerHandler(ELECTRON_IPC_CHANNELS.usageWidgetShow, async (_event, payload) => {
+    await getUsageWidgetWindowController().show(
+      payload as { compact?: boolean; alwaysOnTop?: boolean } | undefined,
+    )
+  })
+  registerHandler(ELECTRON_IPC_CHANNELS.usageWidgetHide, () => {
+    getUsageWidgetWindowController().hide()
+  })
+  registerHandler(ELECTRON_IPC_CHANNELS.usageWidgetToggle, (_event, payload) =>
+    getUsageWidgetWindowController().toggle(
+      payload as { compact?: boolean; alwaysOnTop?: boolean } | undefined,
+    ))
+  registerHandler(ELECTRON_IPC_CHANNELS.usageWidgetSetCompact, (_event, payload) =>
+    getUsageWidgetWindowController().setCompact(Boolean(payload)))
+  registerHandler(ELECTRON_IPC_CHANNELS.usageWidgetSetAlwaysOnTop, (_event, payload) =>
+    getUsageWidgetWindowController().setAlwaysOnTop(Boolean(payload)))
+  registerHandler(ELECTRON_IPC_CHANNELS.usageWidgetSnapToTop, () =>
+    getUsageWidgetWindowController().snapToTop())
+  registerHandler(ELECTRON_IPC_CHANNELS.usageWidgetDragWindow, (_event, payload) =>
+    getUsageWidgetWindowController().dragWindow(payload as UsageWidgetWindowDragPayload))
+  registerHandler(ELECTRON_IPC_CHANNELS.usageWidgetSyncMenuBar, (_event, payload) =>
+    syncUsageMenuBar(payload as { enabled: boolean; title?: string; tooltip?: string }))
+  registerHandler(ELECTRON_IPC_CHANNELS.usageWidgetFocusMainWindow, () => {
+    showMainWindow(mainWindow, app)
+  })
+  registerHandler(ELECTRON_IPC_CHANNELS.usageWidgetOpenSettings, (_event, payload) => {
+    showMainWindow(mainWindow, app)
+    const destination = payload === 'providers' ? 'settings:providers' : 'settings'
+    mainWindow?.webContents.send(ELECTRON_EVENT_CHANNELS.nativeMenuNavigate, destination)
+  })
+  registerHandler(ELECTRON_IPC_CHANNELS.usageWidgetNotifyPreferencesChanged, (event) => {
+    broadcastUsageWidgetPreferencesChanged(BrowserWindow.fromWebContents(event.sender))
+  })
+  registerHandler(ELECTRON_IPC_CHANNELS.usageWidgetGetTheme, () => resolveAppliedUsageWidgetTheme())
   registerHandler(ELECTRON_IPC_CHANNELS.dialogOpen, (event, payload) =>
     openDialog(currentWindow(event), payload as Parameters<typeof openDialog>[1]))
   registerHandler(ELECTRON_IPC_CHANNELS.dialogSave, (event, payload) =>
     saveDialog(currentWindow(event), payload as Parameters<typeof saveDialog>[1]))
   registerHandler(ELECTRON_IPC_CHANNELS.updateCheck, (_event, payload) =>
     getUpdaterService().checkForUpdates(payload as Parameters<ElectronUpdaterService['checkForUpdates']>[0]))
-  registerHandler(ELECTRON_IPC_CHANNELS.updateDownload, () => getUpdaterService().downloadUpdate(event => {
-    mainWindow?.webContents.send(ELECTRON_EVENT_CHANNELS.updateDownloadEvent, event)
-  }))
+  registerHandler(ELECTRON_IPC_CHANNELS.updateDownload, event => {
+    const sender = event.sender
+    return getUpdaterService().downloadUpdate(
+      payload => {
+        if (!sender.isDestroyed()) {
+          sender.send(ELECTRON_EVENT_CHANNELS.updateDownloadEvent, payload)
+        }
+      },
+      { subscriberKey: `webContents:${sender.id}` },
+    )
+  })
   registerHandler(ELECTRON_IPC_CHANNELS.updateInstall, () => getUpdaterService().stageDownloadedUpdate())
-  registerHandler(ELECTRON_IPC_CHANNELS.updatePrepareInstall, async () => { await publicAccessManager?.stop(); getServerRuntime().stopAll() })
+  registerHandler(ELECTRON_IPC_CHANNELS.updatePrepareInstall, async () => {
+    await publicAccessManager?.stop()
+    // stopAll() hands the runtime's children off without tracking them, so the
+    // before-quit stopAllAndWait() finds nothing left to wait for and the app
+    // can quit, and quitAndInstall start the installer, while the sidecar and
+    // its CLI children are still shutting down. Wait here, before the renderer
+    // asks for the relaunch. If they do not exit, fail the install so the
+    // renderer keeps the update retryable and brings the runtime back.
+    try {
+      await getServerRuntime().stopAllAndWait()
+    } catch (error) {
+      throw new Error(
+        'The local runtime is still shutting down, so the update was not installed. Wait a moment and try again. ' +
+          `(${error instanceof Error ? error.message : String(error)})`,
+      )
+    }
+  })
   registerHandler(ELECTRON_IPC_CHANNELS.updateCancelInstall, () => getUpdaterService().cancelInstall())
   registerHandler(ELECTRON_IPC_CHANNELS.updateRelaunch, () => {
     if (getUpdaterService().hasStagedUpdate()) {
@@ -861,6 +1254,12 @@ function registerIpcHandlers() {
     getWorkspaceBrowserService().printToPdf((payload as { tabId: string }).tabId))
   registerHandler(ELECTRON_IPC_CHANNELS.workspaceBrowserClose, (_event, payload) =>
     getWorkspaceBrowserService().close((payload as { tabId: string }).tabId))
+  registerHandler(ELECTRON_IPC_CHANNELS.browserUseTabReady, (_event, payload) =>
+    getBrowserUseBridge().handleRendererTabReady(payload as BrowserUseTabReadyPayload))
+  registerHandler(ELECTRON_IPC_CHANNELS.browserUseCursorArrived, (_event, payload) =>
+    getBrowserUseBridge().handleRendererCursorArrived(payload as BrowserUseCursorArrivedPayload))
+  registerHandler(ELECTRON_IPC_CHANNELS.browserUseUserAction, (_event, payload) =>
+    getBrowserUseBridge().handleRendererUserAction(payload as BrowserUseUserActionPayload))
   registerHandler(ELECTRON_IPC_CHANNELS.appModeGet, () => getAppMode(app))
   registerHandler(ELECTRON_IPC_CHANNELS.migrationPrepare, (_event, payload) => getDataMigration().prepare((payload as { targetDir: string }).targetDir))
   registerHandler(ELECTRON_IPC_CHANNELS.migrationStart, (_event, payload) => getDataMigration().start((payload as { id: string }).id))
@@ -873,13 +1272,17 @@ function registerIpcHandlers() {
     app.relaunch()
     app.quit()
   })
-  registerHandler(ELECTRON_IPC_CHANNELS.adaptersRestartSidecar, () => getServerRuntime().restartAdaptersSidecars())
+  registerHandler(ELECTRON_IPC_CHANNELS.adaptersRestartSidecar, (_event, payload) => getServerRuntime().restartAdaptersSidecars((payload as { target?: 'wechat' } | undefined)?.target))
   registerHandler(ELECTRON_IPC_CHANNELS.zoomSet, (event, payload) => {
     const window = currentWindow(event)
-    window.webContents.setZoomFactor(normalizeZoomFactor(payload))
-    // Electron pushes the embedder's zoom into every browser guest; app zoom
-    // must not change the pages' own zoom.
-    if (window === mainWindow) workspaceBrowserService?.restorePageZoom()
+    const factor = normalizeZoomFactor(payload)
+    window.webContents.setZoomFactor(factor)
+    if (window === mainWindow) {
+      syncMacosWindowButtons(window, process.platform, factor)
+      // Electron pushes the embedder's zoom into every browser guest; app zoom
+      // must not change the pages' own zoom.
+      workspaceBrowserService?.restorePageZoom()
+    }
   })
   registerHandler(ELECTRON_IPC_CHANNELS.appearanceSetApplied, (_event, payload) => {
     if (!isAppliedAppearance(payload)) return
@@ -889,6 +1292,7 @@ function registerIpcHandlers() {
       // The pet window is deliberately transparent, so it stays out of this.
       windows: () => mainWindow ? [mainWindow] : [],
     })
+    syncUsageWidgetTheme()
   })
 }
 
@@ -946,6 +1350,8 @@ async function createMainWindow() {
     systemPreferences,
   })
   installMainWindowNavigationGuards(mainWindow.webContents, { openExternal: openExternalUrl })
+  installPreventSleepLifecycle(mainWindow.webContents, preventSleepService)
+  installIdlePowerLifecycle(mainWindow.webContents, () => idlePowerService, () => { idlePowerRendererGeneration += 1 })
   await installRendererContextMenu(
     mainWindow,
     () => readLocalePreference(app) ?? resolveSupportedLocale(app.getPreferredSystemLanguages()),
@@ -963,8 +1369,15 @@ async function createMainWindow() {
     shouldQuit: () => isQuitting,
   })
   installFullScreenKey(mainWindow, process.platform)
+  installMacosWindowButtonsSync(mainWindow, process.platform)
 
   const window = mainWindow
+  setNotificationBadge = createNotificationBadge({
+    platform: process.platform, app, window,
+    loadWindowsIcons: () => nativeImage.createFromBuffer(
+      readFileSync(path.join(appRoot(), 'src-tauri', 'icons', 'windows', 'taskbar-badges.png')),
+    ),
+  })
   const diagnosticsFile = electronHostDiagnosticsFile(process.env)
   const recordRendererDiagnostic = (detail: string) => {
     const sanitized = sanitizeHostDiagnostic(detail)
@@ -986,10 +1399,8 @@ async function createMainWindow() {
     },
     onRecoveryExhausted: detail => {
       console.error(`[desktop] Electron renderer recovery exhausted: ${detail}`)
-      dialog.showErrorBox(
-        '界面恢复失败 / Interface Recovery Failed',
-        `桌面界面意外退出或持续无响应，自动恢复未能解决问题。请重启应用；如果问题持续存在，请附上诊断日志反馈。\n\nThe desktop interface exited unexpectedly or remained unresponsive, and automatic recovery did not resolve it. Restart the app and include diagnostics when reporting the problem.\n\n${detail}`,
-      )
+      void showRendererRecoveryFailure({ window, isQuitting: () => isQuitting, dialog, app, detail })
+        .catch(error => recordRendererDiagnostic(`[recovery-dialog-failed] ${String(error)}`))
     },
   })
   writeWindowSmokeSnapshot(mainWindow, 'after-create')
@@ -1032,6 +1443,9 @@ app.whenReady().then(async () => {
     return
   }
   if (validation) process.env.ORION_MIGRATION_VALIDATION = '1'
+  powerMonitor.on('suspend', () => idlePowerService?.stop())
+  powerMonitor.on('resume', () => { if (!isQuitting) idlePowerService?.start() })
+  powerMonitor.on('lock-screen', () => { if (idlePowerService?.getState().countdown) idlePowerService.cancel('user-activity') })
   installSystemAppearanceWatch()
   screen.on('display-metrics-changed', (_event, _display, changedMetrics) => {
     if (changedMetrics.includes('scaleFactor') || changedMetrics.includes('bounds')) {
@@ -1065,13 +1479,15 @@ app.whenReady().then(async () => {
       }
     } else console.error('[desktop] failed to start Electron server sidecar', error)
   }
-  await getPublicAccessManager().restore().catch(() => {})
   await installApplicationMenu(app, () => mainWindow)
   if (shouldInstallTray(process.platform)) {
     trayController = await installTray({
       app,
       desktopRoot: appRoot(),
       show: () => showMainWindow(mainWindow, app),
+      toggleUsageWidget: () => {
+        void getUsageWidgetWindowController().toggle()
+      },
       quit: () => {
         isQuitting = true
         app.quit()
@@ -1095,6 +1511,10 @@ app.whenReady().then(async () => {
     }
     void createMainWindow()
   })
+
+  // A saved tunnel can wait on cloudflared and public network verification.
+  // Finish local startup first so its settings and stop controls stay available.
+  if (!isQuitting) void getPublicAccessManager().restore().catch(() => {})
 })
 
 app.on('window-all-closed', () => {
@@ -1114,12 +1534,16 @@ app.on('before-quit', event => {
   if (quitCleanupStarted) return
   quitCleanupStarted = true
   const cleanupSteps = {
+    preventSleep: () => preventSleepService.dispose(),
+    idlePower: () => idlePowerService?.dispose(),
     window: () => { if (mainWindow) saveWindowState(app, mainWindow) },
     tray: () => { trayController?.dispose() },
+    usageMenuBarTray: () => { usageMenuBarTrayController?.dispose() },
     terminal: () => { terminalService?.killAll() },
     preview: () => { previewService?.close() },
     workspaceBrowser: () => { workspaceBrowserService?.closeAll() },
     pet: () => { petWindowController?.dispose() },
+    usageWidget: () => { usageWidgetWindowController?.dispose() },
   }
   // A destroyed native view or PTY can throw during cleanup. Keep going so a
   // failed resource cannot leave every later quit blocked by cleanupStarted.
@@ -1131,19 +1555,49 @@ app.on('before-quit', event => {
     }
   }
   trayController = null
+  usageMenuBarTrayController = null
   petWindowController = null
+  usageWidgetWindowController = null
   // Keep Electron (and the server's stdout/stderr pipes) alive until the server
   // has waited for its CLI children to finish their graceful cleanup. The CLI
   // owns the launchd-reparented Computer Use helper, so exiting the host first
   // can strand its active turn across an immediate app restart.
   void (async () => {
     try {
+      // Phones get a closed direct connection instead of a dead one. The host
+      // bounds its own goodbye, and the tunnel shuts down meanwhile.
+      const directConnectionsClosed = (async () => {
+        try {
+          await p2pTerminator?.dispose()
+        } catch {
+          console.error('[desktop] direct connection cleanup failed during quit')
+        }
+      })()
       try {
         await publicAccessManager?.dispose()
       } catch {
         // Provider errors may contain credentials. A tunnel cleanup failure
         // must never bypass the sidecar's graceful shutdown.
         console.error('[desktop] public access cleanup failed during quit')
+      }
+      await directConnectionsClosed
+      if (typeof browserUseBridge !== 'undefined' && browserUseBridge) {
+        try {
+          await browserUseBridge.dispose()
+        } catch {
+          console.error('[desktop] browser use bridge cleanup failed during quit')
+        }
+        browserUseBridge = null
+      }
+      if (typeof workspaceBrowserSessionConfigured !== 'undefined' && workspaceBrowserSessionConfigured) {
+        try {
+          await Promise.race([
+            workspaceBrowserSession().cookies.flushStore(),
+            new Promise(resolve => setTimeout(resolve, 1_500)),
+          ])
+        } catch {
+          console.error('[desktop] workspace browser cookie flush failed during quit')
+        }
       }
       await getServerRuntime().stopAllAndWait()
     } catch (error) {

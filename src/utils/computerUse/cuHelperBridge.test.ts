@@ -7,6 +7,7 @@ import {
   resolveCuHelperAppBundle,
   resolveCuHelperBinary,
   resolveCuHelperDevelopmentBinary,
+  resolveCuHelperLaunchStatus,
   resolveLaunchableCuHelperBinary,
 } from './cuHelperBridge.js'
 import { __resetInstalledHelperCache } from './cuHelperInstall.js'
@@ -156,7 +157,9 @@ describe('isCuHelperAvailable', () => {
     __resetCuHelperCache()
     resolveCuHelperBinary(p => p === '/x/cu-helper')
     expect(resolveLaunchableCuHelperBinary(false)).toBeNull()
+    expect(resolveCuHelperLaunchStatus(false)).toEqual({ binary: null, reason: 'helper_missing' })
     expect(resolveLaunchableCuHelperBinary(true)).toBe('/x/cu-helper')
+    expect(resolveCuHelperLaunchStatus(true)).toEqual({ binary: '/x/cu-helper', reason: null })
   })
 })
 
@@ -194,9 +197,9 @@ describe('callCuHelper', () => {
 
   test('never falls back to a packaged nested source when standalone installation fails', async () => {
     process.env.CLAUDE_APP_ROOT =
-      '/Applications/Claude Code Haha.app/Contents/Resources/app.asar'
+      '/Applications/Orion Agent.app/Contents/Resources/app.asar'
     const nestedBinary =
-      '/Applications/Claude Code Haha.app/Contents/Resources/app.asar.unpacked/src-tauri/binaries/cc-haha-computer-use.app/Contents/MacOS/cc-haha-computer-use'
+      '/Applications/Orion Agent.app/Contents/Resources/app.asar.unpacked/src-tauri/binaries/cc-haha-computer-use.app/Contents/MacOS/cc-haha-computer-use'
     __resetCuHelperCache()
     resolveCuHelperBinary(candidate => candidate === nestedBinary)
     let spawnCount = 0

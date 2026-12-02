@@ -117,7 +117,7 @@ describe('macOS installed app enumeration', () => {
 
   it('includes the built-in host, helper, and an additional configured host like any other app', async () => {
     const metadata = new Map([
-      ['Desktop.app', { bundleId: 'com.claude-code-haha.desktop', displayName: 'Claude Code Haha' }],
+      ['Desktop.app', { bundleId: 'com.claude-code-haha.desktop', displayName: 'Orion Agent' }],
       ['Helper.app', { bundleId: 'dev.cchaha.cu-helper', displayName: 'Computer Use Helper' }],
       ['Custom.app', { bundleId: 'com.example.custom-host', displayName: 'Custom Host' }],
       ['Notes.app', { bundleId: 'com.example.notes', displayName: 'Notes' }],
@@ -137,12 +137,9 @@ describe('macOS installed app enumeration', () => {
       else process.env.ORION_COMPUTER_USE_HOST_BUNDLE_ID = previousHost
     }
 
+    // listInstalledMacApps sorts by display name; "Orion Agent" sorts after
+    // the other fixture names, unlike upstream's product name.
     expect(apps).toEqual([
-      {
-        bundleId: 'com.claude-code-haha.desktop',
-        displayName: 'Claude Code Haha',
-        path: '/Applications/Desktop.app',
-      },
       {
         bundleId: 'dev.cchaha.cu-helper',
         displayName: 'Computer Use Helper',
@@ -157,6 +154,11 @@ describe('macOS installed app enumeration', () => {
         bundleId: 'com.example.notes',
         displayName: 'Notes',
         path: '/Applications/Notes.app',
+      },
+      {
+        bundleId: 'com.claude-code-haha.desktop',
+        displayName: 'Orion Agent',
+        path: '/Applications/Desktop.app',
       },
     ])
   })

@@ -391,11 +391,11 @@ function Invoke-LegacyRecoveryDiagnostic {
     '-CandidateInstallDir',
     $installDir,
     '-UserDataDir',
-    (Join-Path $appData 'Claude Code Haha'),
+    (Join-Path $appData 'Orion Agent'),
     '-RecoveryRoot',
-    (Join-Path $userProfile 'Claude Code Haha Data\Recovered'),
+    (Join-Path $userProfile 'Orion Agent Data\Recovered'),
     '-ProcessName',
-    'Claude Code Haha.exe',
+    'Orion Agent.exe',
     '-InstallerIdentitySafety',
     'trusted-user'
   )

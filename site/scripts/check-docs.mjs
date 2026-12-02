@@ -269,6 +269,74 @@ async function checkLocaleRedirect() {
   return problems
 }
 
+/**
+ * 首页文案里写死的文档路由，以及首页元信息和手机 App 入口在各处副本是否一致。
+ * 文档改名会让路由变成死链；Orion 不发布手机 App，设置页的两个入口必须保持关闭，
+ * 首页也不能出现下载链接。
+ */
+async function checkLandingContent(routes) {
+  const problems = []
+  const landingPath = 'site/src/pages/home/landingContent.ts'
+  const appLinksPath = 'desktop/src/pages/settings/mobileAppLinks.ts'
+  const landing = await fs.readFile(path.join(paths.repoDir, landingPath), 'utf8')
+  const appLinks = await fs.readFile(path.join(paths.repoDir, appLinksPath), 'utf8')
+
+  const landingRoutes = [...landing.matchAll(/\broute:\s*'([^']+)'/g)].map((match) => match[1])
+  if (landingRoutes.length === 0) {
+    problems.push(`${landingPath}: 读不出任何 route，首页链接校验失效`)
+  }
+  for (const route of landingRoutes) {
+    if (!routes.has(normalizeRoute(route))) {
+      problems.push(`${landingPath}: 首页链接 ${route} 没有对应的文档页`)
+    }
+  }
+
+  // 首页的标题和描述写在四处：HTML 骨架（中文）、静态路由（/en）、页面运行时、首页文案。
+  // 中文骨架的标题和描述必须出现在运行时和首页文案里；/en 的标题和描述必须与
+  // 运行时的英文标题、首页文案的英文首屏描述一致。
+  const shell = await fs.readFile(path.join(paths.siteDir, 'index.html'), 'utf8')
+  const homePage = await fs.readFile(path.join(paths.siteDir, 'src/pages/home/HomePage.tsx'), 'utf8')
+  const staticOutput = await fs.readFile(path.join(paths.siteDir, 'scripts/prepare-static-output.mjs'), 'utf8')
+  const shellTitle = shell.match(/<title>([^<]+)<\/title>/)?.[1]
+  const shellDescription = shell.match(/<meta name="description" content="([^"]+)">/)?.[1]
+  if (!shellTitle || !shellDescription) {
+    problems.push('site/index.html: 读不出 <title> 或 description，首页元信息防漂移校验失效')
+  } else {
+    if (!homePage.includes(`'${shellTitle}'`)) problems.push(`site/src/pages/home/HomePage.tsx: 中文页标题与 index.html 的「${shellTitle}」不一致`)
+    // 中文两句之间不加空格（与 HomePage 的 join 一致），英文加空格。
+    const heroBlocks = [...landing.matchAll(/description: \['([^']+)', '([^']+)'\],\s*\n\s+desktopAlt/g)]
+    const heroDescriptions = heroBlocks.flatMap((match) => [`${match[1]}${match[2]}`, `${match[1]} ${match[2]}`])
+    if (!heroDescriptions.includes(shellDescription)) problems.push(`${landingPath}: 中文首屏描述与 index.html 的 description 不一致`)
+    const enTitle = homePage.match(/title: locale === 'en' \? '([^']+)'/)?.[1]
+    const enStaticTitle = staticOutput.match(/path: '\/en',\s*title: '([^']+)'/)?.[1]
+    if (!enTitle || !enStaticTitle) {
+      problems.push('读不出 /en 页标题，首页元信息防漂移校验失效')
+    } else if (enTitle !== enStaticTitle) {
+      problems.push(`首页 /en 标题不一致：HomePage.tsx「${enTitle}」≠ prepare-static-output.mjs「${enStaticTitle}」`)
+    }
+    // 英文首屏在文案文件里排在中文之后，取最后一个匹配。
+    const enHeroBlock = heroBlocks.at(-1)
+    const enStaticDescription = staticOutput.match(/path: '\/en',\s*description: '([^']+)'/)?.[1] ?? staticOutput.match(/description: '([^']+)',\s*path: '\/en'/)?.[1]
+    const enHeroDescription = enHeroBlock ? `${enHeroBlock[1]} ${enHeroBlock[2]}` : null
+    if (!enHeroDescription || !enStaticDescription) {
+      problems.push('读不出 /en 首屏描述，首页元信息防漂移校验失效')
+    } else if (enHeroDescription !== enStaticDescription) {
+      problems.push(`首页 /en 首屏描述不一致：landingContent.ts「${enHeroDescription}」≠ prepare-static-output.mjs「${enStaticDescription}」`)
+    }
+  }
+
+  for (const key of ['android', 'testFlight']) {
+    if (!new RegExp(`\\b${key}:\\s*null`).test(appLinks)) {
+      problems.push(`${appLinksPath}: ${key} 入口应为 null（Orion 不发布手机 App）`)
+    }
+  }
+  if (/\bMOBILE_LINKS\b/.test(landing) || /TestFlight|\.apk\b/i.test(landing)) {
+    problems.push(`${landingPath}: 首页不应出现手机 App 下载链接（Orion 不发布手机 App）`)
+  }
+
+  return problems
+}
+
 async function main() {
   const { records } = await generateDocsManifest()
   const readmes = await Promise.all([
@@ -290,6 +358,7 @@ async function main() {
     ...records.map((record) => record.path),
   ])
   const problems = [...await checkLocaleRedirect()]
+  problems.push(...await checkLandingContent(routes))
   problems.push(...await checkReadmeImages(readmes))
   problems.push(...checkAppScreenshotReferences([
     ...readmes,

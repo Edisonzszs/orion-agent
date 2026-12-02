@@ -28,6 +28,7 @@ const {
     scanCcSwitch: vi.fn(),
     importCcSwitch: vi.fn(),
     fetchModels: vi.fn(),
+    discoverAntigravity: vi.fn(),
   },
   chatStoreState: {
     sessions: {} as Record<string, { connectionState: string; chatState: string }>,
@@ -317,10 +318,27 @@ describe('providerStore runtime refresh', () => {
     })
 
     const { useProviderStore } = await import('./providerStore')
+    useProviderStore.setState({ providers: [makeProvider()], activeId: provider.id })
     await useProviderStore.getState().updateProvider(provider.id, { models: provider.models })
 
     expect(settingsSetModelMock).toHaveBeenCalledWith('model-flash')
     expect(settingsFetchAllMock).toHaveBeenCalled()
+  })
+
+  it.each(['name', 'other slot'])('keeps the picker model when saving %s with an unchanged main mapping', async (change) => {
+    const previous = makeProvider()
+    const provider = change === 'name'
+      ? { ...previous, name: 'Renamed provider' }
+      : { ...previous, models: { ...previous.models, haiku: 'new-small' } }
+    providersApiMock.update.mockResolvedValue({ provider })
+    providersApiMock.list.mockResolvedValue({ providers: [provider], activeId: provider.id })
+    const { useProviderStore } = await import('./providerStore')
+    useProviderStore.setState({ providers: [previous], activeId: previous.id })
+
+    await useProviderStore.getState().updateProvider(provider.id, { name: provider.name, models: provider.models })
+
+    expect(settingsSetModelMock).not.toHaveBeenCalled()
+    expect(settingsFetchAllMock).not.toHaveBeenCalled()
   })
 })
 
@@ -380,6 +398,52 @@ describe('providerStore reorderProviders', () => {
     expect(providersApiMock.reorder).toHaveBeenCalledWith(reordered)
     expect(useProviderStore.getState().providerOrder).toEqual(reordered)
     expect(useProviderStore.getState().providers.map((p) => p.id)).toEqual(['b', 'a'])
+  })
+
+  it('keeps the dragged order and active provider after settings refetches the list', async () => {
+    const a = makeProvider({ id: 'a', name: 'A' })
+    const b = makeProvider({ id: 'b', name: 'B' })
+    const draggedOrder = ['openai-official', 'b', 'claude-official', 'a', 'grok-official', 'deepseek-account']
+    providersApiMock.reorder.mockResolvedValue({ providers: [b, a], providerOrder: draggedOrder })
+    providersApiMock.list.mockResolvedValue({ providers: [b, a], activeId: a.id, providerOrder: draggedOrder })
+
+    const { useProviderStore } = await import('./providerStore')
+    useProviderStore.setState({
+      providers: [a, b],
+      providerOrder: ['a', 'b', 'claude-official', 'openai-official', 'grok-official', 'deepseek-account'],
+      activeId: a.id,
+    })
+
+    await useProviderStore.getState().reorderProviders(draggedOrder)
+    expect(providersApiMock.reorder).toHaveBeenCalledWith(draggedOrder)
+    expect(useProviderStore.getState().activeId).toBe(a.id)
+    // Closing and reopening Settings mounts the page and calls fetchProviders again.
+    await useProviderStore.getState().fetchProviders()
+
+    expect(useProviderStore.getState().providerOrder).toEqual(draggedOrder)
+    expect(useProviderStore.getState().providers.map((p) => p.id)).toEqual(['b', 'a'])
+    expect(useProviderStore.getState().activeId).toBe(a.id)
+  })
+
+  it('falls back to saved providers plus built-ins when an older server omits providerOrder', async () => {
+    const a = makeProvider({ id: 'a', name: 'A' })
+    const b = makeProvider({ id: 'b', name: 'B' })
+    providersApiMock.list.mockResolvedValue({ providers: [b, a], activeId: a.id })
+
+    const { useProviderStore } = await import('./providerStore')
+    useProviderStore.setState({
+      providers: [],
+      providerOrder: ['openai-official', 'claude-official', 'grok-official', 'deepseek-account'],
+      activeId: null,
+    })
+
+    await useProviderStore.getState().fetchProviders()
+
+    expect(useProviderStore.getState().providerOrder).toEqual([
+      'b', 'a', 'claude-official', 'openai-official', 'grok-official', 'deepseek-account',
+    ])
+    expect(useProviderStore.getState().providers.map((p) => p.id)).toEqual(['b', 'a'])
+    expect(useProviderStore.getState().activeId).toBe(a.id)
   })
 
   it('rolls back to the previous order when the request fails', async () => {
@@ -518,5 +582,103 @@ describe('providerStore fetchModels', () => {
     })
 
     expect(result).toEqual(expect.objectContaining({ ok: false, errorCode: 'auth-failed' }))
+  })
+})
+
+describe('providerStore Antigravity ACP status', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    window.localStorage.clear()
+    providersApiMock.list.mockResolvedValue({ providers: [], activeId: null })
+  })
+
+  it('pre-warms Antigravity discovery on fetchProviders and caches discovered models for instant cold-start hydration', async () => {
+    const initial = {
+      id: 'antigravity-acp' as const,
+      kind: 'acp' as const,
+      status: 'unchecked' as const,
+      models: [],
+    }
+    const discovered = {
+      id: 'antigravity-acp' as const,
+      kind: 'acp' as const,
+      status: 'ready' as const,
+      models: [
+        { id: 'gemini-3.8-pro', name: 'Gemini 3.8 Pro', supportedReasoningEfforts: ['low', 'high'], defaultReasoningEffort: 'high' },
+        { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', supportedReasoningEfforts: ['low', 'medium', 'high'], defaultReasoningEffort: 'medium' },
+      ],
+      currentModelId: 'gemini-3.8-pro',
+      currentEffortLevel: 'high' as const,
+      version: '1.5.18',
+    }
+    let resolveDiscover: (value: { antigravity: typeof discovered }) => void = () => {}
+    providersApiMock.list.mockResolvedValue({ providers: [], activeId: null, antigravity: initial })
+    providersApiMock.discoverAntigravity.mockReturnValue(
+      new Promise((resolve) => { resolveDiscover = resolve }),
+    )
+
+    const { useProviderStore } = await import('./providerStore')
+    useProviderStore.setState({ antigravity: undefined, antigravityEnabled: true, antigravityDiscovering: false })
+    await useProviderStore.getState().fetchProviders()
+    expect(providersApiMock.discoverAntigravity).toHaveBeenCalledTimes(1)
+    expect(useProviderStore.getState().antigravityDiscovering).toBe(true)
+
+    // Calling discoverAntigravity again while in flight reuses the single pending request.
+    const joined = useProviderStore.getState().discoverAntigravity()
+    expect(providersApiMock.discoverAntigravity).toHaveBeenCalledTimes(1)
+
+    resolveDiscover({ antigravity: discovered })
+    const result = await joined
+    expect(result).toEqual(discovered)
+    expect(useProviderStore.getState().antigravity).toEqual(discovered)
+    expect(useProviderStore.getState().antigravityDiscovering).toBe(false)
+
+    // On a subsequent cold start when /api/providers returns unchecked with empty models,
+    // the cached catalog is hydrated immediately so ModelSelector shows all models right away.
+    let resolveColdRefresh: (value: { antigravity: typeof discovered }) => void = () => {}
+    providersApiMock.discoverAntigravity.mockReturnValue(
+      new Promise((resolve) => { resolveColdRefresh = resolve }),
+    )
+    useProviderStore.setState({ antigravity: undefined, hasLoadedProviders: false })
+    await useProviderStore.getState().fetchProviders()
+    expect(useProviderStore.getState().antigravity?.models).toEqual(discovered.models)
+    expect(useProviderStore.getState().antigravity?.currentModelId).toBe('gemini-3.8-pro')
+    resolveColdRefresh({ antigravity: discovered })
+    await Promise.resolve()
+  })
+
+  it('does not overwrite a fresher discoverAntigravity result with an earlier stale list() response', async () => {
+    let resolveList: (value: unknown) => void = () => {}
+    providersApiMock.list.mockReturnValue(new Promise((resolve) => { resolveList = resolve }))
+    const discovered = {
+      id: 'antigravity-acp' as const,
+      kind: 'acp' as const,
+      status: 'ready' as const,
+      models: [{ id: 'gemini-3.8-pro', name: 'Gemini 3.8 Pro' }],
+    }
+    providersApiMock.discoverAntigravity.mockResolvedValue({ antigravity: discovered })
+
+    const { useProviderStore } = await import('./providerStore')
+    const fetchPromise = useProviderStore.getState().fetchProviders()
+    await useProviderStore.getState().discoverAntigravity()
+    resolveList({
+      providers: [],
+      activeId: null,
+      antigravity: { id: 'antigravity-acp', kind: 'acp', status: 'unchecked', models: [] },
+    })
+    await fetchPromise
+
+    expect(useProviderStore.getState().antigravity).toEqual(discovered)
+  })
+
+  it('persists antigravityEnabled via setAntigravityEnabled', async () => {
+    const { useProviderStore } = await import('./providerStore')
+    useProviderStore.getState().setAntigravityEnabled(false)
+    expect(useProviderStore.getState().antigravityEnabled).toBe(false)
+    expect(window.localStorage.getItem('orion-antigravity-enabled')).toBe('0')
+
+    useProviderStore.getState().setAntigravityEnabled(true)
+    expect(useProviderStore.getState().antigravityEnabled).toBe(true)
+    expect(window.localStorage.getItem('orion-antigravity-enabled')).toBe('1')
   })
 })

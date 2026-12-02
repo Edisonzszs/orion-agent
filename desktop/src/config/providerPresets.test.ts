@@ -96,7 +96,7 @@ describe('bundled provider presets', () => {
     expect(shengsuanyun?.featured).toBeUndefined()
     const selectableIds = selectableProviderPresets(BUNDLED_PROVIDER_PRESETS).map((p) => p.id)
     expect(selectableIds).not.toContain('shengsuanyun')
-    expect(selectableIds).toContain('atlascloud')
+    expect(selectableIds).not.toContain('atlascloud')
     expect(selectableIds).toContain('custom')
   })
 
@@ -126,9 +126,24 @@ describe('bundled provider presets', () => {
       .not.toContain(id)
   })
 
-  it('keeps active sponsors selectable with Modelflare between AruHub and Atlas Cloud', () => {
+  it('keeps active sponsors selectable with AruHub and Modelflare', () => {
     expect(selectableProviderPresets(BUNDLED_PROVIDER_PRESETS).filter((preset) => preset.featured).map((preset) => preset.id))
-      .toEqual(['aruhub', 'modelflare', 'atlascloud'])
+      .toEqual(['aruhub', 'modelflare'])
+  })
+
+  it('retires Atlas Cloud without removing what saved providers resolve from the preset', () => {
+    const preset = BUNDLED_PROVIDER_PRESETS.find((candidate) => candidate.id === 'atlascloud')
+
+    expect(preset?.deprecated).toBe(true)
+    expect(preset?.apiKeyUrl).toBeUndefined()
+    expect(preset?.promoText).toBeUndefined()
+    expect(preset?.featured).toBeUndefined()
+    expect(preset?.baseUrl).toBe('https://api.atlascloud.ai')
+    expect(preset?.apiFormat).toBe('openai_chat')
+    expect(preset?.authStrategy).toBe('api_key')
+    expect(preset?.modelContextWindows?.['deepseek-ai/deepseek-v4-pro']).toBe(1000000)
+    expect(selectableProviderPresets(BUNDLED_PROVIDER_PRESETS).map((candidate) => candidate.id))
+      .not.toContain('atlascloud')
   })
 
   it('updates AruHub to its published Claude 5.5 IDs while keeping the Haiku fallback', () => {
@@ -196,6 +211,39 @@ describe('bundled provider presets', () => {
 
     expect(selectableProviderPresets(BUNDLED_PROVIDER_PRESETS).map((p) => p.id))
       .not.toContain('jiekouai')
+  })
+
+  it('bundles OpenRouter as a direct Anthropic-native aggregation preset', () => {
+    const preset = BUNDLED_PROVIDER_PRESETS.find((candidate) => candidate.id === 'openrouter')
+
+    expect(preset).toMatchObject({
+      name: 'OpenRouter',
+      baseUrl: 'https://openrouter.ai/api',
+      apiFormat: 'anthropic',
+      authStrategy: 'auth_token',
+      needsApiKey: true,
+      websiteUrl: 'https://openrouter.ai',
+      apiKeyUrl: 'https://openrouter.ai/settings/keys',
+      isNew: true,
+      defaultModels: {
+        main: 'anthropic/claude-sonnet-5.5',
+        haiku: 'anthropic/claude-haiku-5.5',
+        sonnet: 'anthropic/claude-sonnet-5.5',
+        opus: 'anthropic/claude-opus-5.5',
+      },
+    })
+    expect(preset?.deprecated).toBeUndefined()
+    // A format rule or upstream header here would silently route the preset
+    // through the local proxy; OpenRouter speaks Anthropic natively at its root.
+    expect(preset?.modelApiFormats).toBeUndefined()
+    expect(preset?.upstreamHeaders).toBeUndefined()
+    expect(preset && presetMatchesBaseUrl(preset, ' HTTPS://OPENROUTER.AI/API/ ')).toBe(true)
+    expect(selectableProviderPresets(BUNDLED_PROVIDER_PRESETS).map((candidate) => candidate.id))
+      .toContain('openrouter')
+    // Every default model is namespaced, so the table has to carry their windows.
+    for (const model of Object.values(preset!.defaultModels)) {
+      expect(preset?.modelContextWindows?.[model], model).toBeGreaterThan(0)
+    }
   })
 
   it('does not bundle the removed TeamoRouter preset', () => {

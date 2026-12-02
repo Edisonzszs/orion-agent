@@ -130,6 +130,8 @@ Function CcHahaCanSkipLegacyRecovery
 
   IfFileExists "$ccHahaPerUserInstallLocation\CLAUDE_CONFIG_DIR\*.*" cc_haha_skip_recovery_done 0
   IfFileExists "$R1\Orion Agent\app-mode.json" cc_haha_mode_dir_orion 0
+  ; Installs from before the Orion rename keep their app-mode file under the
+  ; upstream product directory; the legacy probe must keep that literal.
   IfFileExists "$R1\Claude Code Haha\app-mode.json" cc_haha_mode_dir_legacy 0
   StrCpy $R0 "1"
   Goto cc_haha_skip_recovery_done
@@ -228,7 +230,7 @@ Function CcHahaRecoverLegacy
   ${EndIf}
 
   DetailPrint "Checking registered installations for legacy cc-haha data..."
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\recover-legacy-install-data.ps1" -PerUserInstallDir "$4" -PerMachineInstallDir "$5" -CandidateInstallDir "$9" -UserDataDir "$2\Claude Code Haha" -RecoveryRoot "$3\Claude Code Haha Data\Recovered" -ProcessName "${PRODUCT_FILENAME}.exe" -ActiveConfigDir "$6" -ActiveConfigManaged "$7" -InstallerIdentitySafety "$8"'
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\recover-legacy-install-data.ps1" -PerUserInstallDir "$4" -PerMachineInstallDir "$5" -CandidateInstallDir "$9" -UserDataDir "$2\Orion Agent" -RecoveryRoot "$3\Orion Agent Data\Recovered" -ProcessName "${PRODUCT_FILENAME}.exe" -ActiveConfigDir "$6" -ActiveConfigManaged "$7" -InstallerIdentitySafety "$8"'
   Pop $0
   Pop $1
 FunctionEnd
@@ -294,6 +296,17 @@ FunctionEnd
 !macroend
 !endif
 
+; electron-builder's IS_POWERSHELL_AVAILABLE runs Get-ExecutionPolicy in
+; Windows PowerShell 5.1. When setup inherits a PowerShell 7 PSModulePath (it
+; was started from pwsh, or by an app or tool running in pwsh), 5.1 tries to
+; load PowerShell 7's Microsoft.PowerShell.Security, the command fails, and
+; setup treats PowerShell as unavailable. The tasklist fallback then cannot see
+; executable paths and tells the user to close the running app manually.
+; Removing the variable lets every PowerShell child build its own default path.
+!macro CcHahaUseDefaultPowerShellModulePath
+  System::Call 'kernel32::SetEnvironmentVariable(w "PSModulePath", p 0)'
+!macroend
+
 !macro CcHahaFindInstallProcess _FILE _RETURN
   ${If} $IsPowerShellAvailable == 0
     nsExec::ExecToStack '"$PowerShellPath" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\check-install-processes.ps1" -InstallDir "$INSTDIR" -ProcessName "${_FILE}" -Action Find -InstallerPid "$pid" -InstallerParentPid "$1"'
@@ -312,20 +325,24 @@ FunctionEnd
   ${EndIf}
   ${If} $IsPowerShellAvailable != 0
     Delete "$PLUGINSDIR\orion-processes.csv"
-    !ifdef INSTALL_MODE_PER_ALL_USERS
-      nsExec::Exec '"$CmdPath" /D /C tasklist /FO CSV /NH > "$PLUGINSDIR\orion-processes.csv"'
-    !else
-      nsExec::Exec '"$CmdPath" /D /C tasklist /FI "USERNAME eq %USERNAME%" /FO CSV /NH > "$PLUGINSDIR\orion-processes.csv"'
-    !endif
+    ; No USERNAME filter: it makes tasklist look up the owner of every process,
+    ; and that lookup can block forever, which froze setup and the silent
+    ; uninstaller with no message. Image names are all this fallback matches; a
+    ; same-named process of another user only makes it block setup with the
+    ; close-manually message, the fail-closed direction. The timeout turns any
+    ; other stall into the enumeration-failed message below: nsExec then pushes
+    ; "timeout" (or "error") instead of an exit code, so the result checks must
+    ; stay string tests (== / !=); an integer test reads those words as 0.
+    nsExec::Exec /TIMEOUT=30000 '"$CmdPath" /D /C tasklist /FO CSV /NH > "$PLUGINSDIR\orion-processes.csv"'
     Pop ${_RETURN}
     ${If} ${_RETURN} != 0
       StrCpy $ccHahaProcessDiagnostic "PowerShell unavailable and tasklist process enumeration failed (exit code ${_RETURN}); blocking setup."
       StrCpy ${_RETURN} 0
     ${Else}
-      nsExec::Exec '"$SYSDIR\findstr.exe" /I /L /C:"${_FILE}" /C:"claude-sidecar-x86_64-pc-windows-msvc.exe" /C:"claude-sidecar-aarch64-pc-windows-msvc.exe" /C:"claude-sidecar.exe" /C:"OpenConsole.exe" /C:"winpty-agent.exe" /C:"rg.exe" "$PLUGINSDIR\orion-processes.csv"'
+      nsExec::Exec /TIMEOUT=30000 '"$SYSDIR\findstr.exe" /I /L /C:"${_FILE}" /C:"claude-sidecar-x86_64-pc-windows-msvc.exe" /C:"claude-sidecar-aarch64-pc-windows-msvc.exe" /C:"claude-sidecar.exe" /C:"OpenConsole.exe" /C:"winpty-agent.exe" /C:"rg.exe" "$PLUGINSDIR\orion-processes.csv"'
       Pop ${_RETURN}
       ${If} ${_RETURN} == 0
-        StrCpy $ccHahaProcessDiagnostic "PowerShell unavailable; the main app, a known sidecar, or a bundled terminal/search helper is running with an unknown path. Close it manually."
+        StrCpy $ccHahaProcessDiagnostic "PowerShell unavailable; the main app, a known sidecar, or a bundled terminal/search helper is running with an unknown path, possibly in another user's session. Close it manually."
       ${ElseIf} ${_RETURN} == 1
         StrCpy $ccHahaProcessDiagnostic "PowerShell unavailable; exact-image fallback found no main app, known sidecar, or bundled terminal/search helper. Differently named child processes cannot be attributed without path data."
       ${Else}
@@ -361,6 +378,7 @@ FunctionEnd
 
 !macro customCheckAppRunning
   InitPluginsDir
+  !insertmacro CcHahaUseDefaultPowerShellModulePath
   !insertmacro IS_POWERSHELL_AVAILABLE
   ${If} $IsPowerShellAvailable == 0
     ; `File` aborts setup when a security tool blocks the .ps1 write (#1486);

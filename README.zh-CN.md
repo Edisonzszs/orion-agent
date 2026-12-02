@@ -18,12 +18,14 @@ Orion Agent 是一个**本地优先的桌面 AI 智能体工作台**，支持 ma
 
 - **多会话工作区**：按项目分组、全局搜索（Ctrl/Cmd+K）、分支 / Worktree 启动、会话「轨迹」视图、编辑已发送提示词并重跑
 - **Diff 审查**：逐文件审阅改动、检查点回滚、整轮撤销
-- **模型自选**：Claude / ChatGPT / Grok / DeepSeek / OpenCode / 自定义预设 / 本地 Ollama，支持跨会话模型委派与运行中切换
-- **子智能体与 Agent Teams**：并行协作、任务依赖强制、长任务自动恢复、启动前人工审核
+- **模型自选**：Claude / ChatGPT / Grok / DeepSeek / OpenCode / 自定义预设 / 本地 Ollama，支持跨会话模型委派与运行中切换；内置代理支持 Gemini、Vertex AI、AWS Bedrock Converse、Azure OpenAI 协议
+- **智能体引擎**：Orion 自有引擎，或本机安装的 Antigravity CLI（ACP），可在新建会话的输入框切换
+- **子智能体与 Agent Teams**：并行协作、任务依赖强制、长任务自动恢复、整个团队暂停 / 恢复
 - **MCP、技能与连接器**：图形化管理，内置技能市场
-- **触达通道**：定时任务；IM 接入（Telegram / 飞书 / 微信 / 钉钉 / WhatsApp / 企业微信 / QQ / Slack）；手机 / 平板 H5 远程访问
-- **Computer Use**：授权后截屏、点击、输入，操作本机应用（macOS 原生辅助 / Windows Python 辅助）
-- **更多**：本地语音听写、工作区文档预览与批注、图片生成、桌面宠物、多主题（「素 Porcelain」设计系统）
+- **内置 Browser Use**：在会话里驱动受管理的浏览器配置或系统 Chrome
+- **触达通道**：定时任务；IM 接入（Telegram / 飞书 / 微信 / 钉钉 / WhatsApp / 企业微信 / QQ / Slack）；用手机 / 平板浏览器远程访问（不单独发布手机 App）
+- **Computer Use**：授权后截屏、点击、输入，操作本机应用（macOS 原生辅助 / Windows、Linux 使用内置的 agent-desktop 组件）
+- **更多**：本地语音听写（可加个人词汇表）、工作区文档预览与批注、图片生成、桌面宠物、浅色与深色主题
 
 ## 安装
 
@@ -45,13 +47,14 @@ cp .env.example .env   # 按需填入供应商
 bun run orion          # CLI
 ```
 
-桌面端开发模式：`cd desktop && bun install && bun run electron:dev`（需要先按 `desktop/AGENTS.md` 准备依赖）。构建文档站：`bun run check:docs`。
+桌面端开发模式：`cd desktop && bun install && bun run electron:dev`（需要先按 `desktop/AGENTS.md` 准备依赖）。渲染层构建会从 `mobile/` 导出手机浏览器界面，所以先执行一次 `cd mobile && bun install`。打包时还会构建内置的 agent-desktop 组件，需要 Rust 工具链；Windows 上 `desktop/scripts/build-windows-x64.ps1` 会检查 Visual Studio 2022 Build Tools 与 C++ 桌面开发工作负载。构建文档站：`bun run check:docs`。
 
 ## 数据与隐私
 
 - 数据目录：`~/.claude/orion/`（沿用 Claude Code 标准根目录约定以实现会话与配置互通，Orion 私有数据隔离在该子目录）
 - 无遥测、无崩溃上报、无特性开关服务：相关管道已在代码中移除
 - 会话记录、trace、诊断日志、本地索引全部只存在于本机
+- 可选功能只在你开启时才发起自己的网络请求：经 Cloudflare 隧道的手机连接、手机推送通知（需要你自己的 APNs / FCM 凭据）、Antigravity CLI 版本检查（仅在安装了该 CLI 时）、Magpie 本地网关（仅回环地址）。桌面端只向 Orion 自己的 GitHub Releases 检查更新
 
 ## 文档
 
@@ -63,7 +66,7 @@ Orion Agent 由 [@Edisonzszs](https://github.com/Edisonzszs) 维护；其所基�
 
 ## 致谢与许可
 
-Orion Agent 基于 [cc-haha](https://github.com/NanmiCoder/cc-haha) 改造而来（引擎当前同步到上游 v0.7.5），其引擎源自 Claude Code 源码。向 upstream 作者与社区致谢。
+Orion Agent 基于 [cc-haha](https://github.com/NanmiCoder/cc-haha) 改造而来（引擎当前同步到上游 v0.9.2），其引擎源自 Claude Code 源码。向 upstream 作者与社区致谢。
 
 - 上游 v0.7.1 及之前的代码适用 MIT；其后的新增代码适用 [cc-haha Community Source License 1.0](LICENSE)（允许个人 / 学习 / 内部使用与非商业社区分发，需保留署名）。本仓库当前整体按该许可发布，详见 [LICENSE](LICENSE) 与 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
 - 本项目仅用于内部研究，未做商业用途。
