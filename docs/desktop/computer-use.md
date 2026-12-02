@@ -29,9 +29,9 @@ Windows 的后台文字替换依赖控件提供可设置的值；模拟逐字输
 
 **确认一次后，Computer Use 可以操作这台电脑上的所有受支持应用，不再逐个请求应用授权。** macOS 系统权限、全局开关和目标有效性检查仍然生效。Windows 和 Linux 不会显示 macOS 的权限卡，也不需要「下载 Python」或「安装环境」。
 
-![macOS 设置示例：Computer Use 开关与系统权限](../images/app/zh-CN/settings-computer-use.webp)
+![Windows 设置示例：Computer Use 开关与原生运行时状态](../images/app/zh-CN/settings-computer-use.webp)
 
-上图为 macOS 示例。Windows 和 Linux 页面显示原生运行组件及对应平台的输入限制。
+上图为 Windows 示例，开关还没打开：页面提示 Computer Use 处于关闭状态，下方是原生运行时的检测结果和这个平台的输入限制。macOS 在同一位置显示的是系统权限卡，见下一节。
 
 ### macOS 系统权限
 

@@ -73,6 +73,8 @@ Only when a task is idle *and* nothing is connected does the CLI process stop, a
 
 A phone or tablet browser opens the same interface as the Orion Agent phone app: home lists tasks under Recent and by project, and new tasks, conversations, tool approvals, questions, plan review, Agent Teams (plan review, member progress and run logs), context usage, changes and file preview, scheduled tasks, background activity and this computer's defaults for new tasks all work as in the app. The interface is currently Chinese only.
 
+![The phone browser home: tasks under Recent and by project, with the new-task box at the bottom (Chinese only)](../../images/app/en/h5-sessions.webp)
+
 Compared with the app, a browser has no push notifications, lock-screen live activities or system permission settings, and cannot add or switch to another computer: the page only connects to the computer that served it. **Download file** in the file preview saves the file to the phone instead of the app's share sheet. Voice input needs HTTPS, so it is unavailable on a LAN `http://` address but works over the remote connection. A computer driven by a mouse or trackpad, including a laptop with a touch screen, still gets the desktop interface in a wide window.
 
 Providers and API keys, MCP, skills and plugins, and configuration import remain on the computer. The desktop workspace, embedded terminal, native "open with", Computer Use authorization, and the desktop pet are not part of H5. Remote terminal execution is deferred: the current terminal is owned by Electron and requires a separate device-authorized transport with reconnect and revocation support.
@@ -167,7 +169,7 @@ Phone pairing and access restrictions still apply. Traffic passes through Cloudf
 
 ## IM Adapters
 
-![Settings → IM Adapters: platform tabs and the Slack setup form (Chinese interface)](../../images/app/en/settings-im.webp)
+![Settings → IM Adapters: platform tabs and the Slack setup form](../../images/app/en/settings-im.webp)
 
 **Settings → IM Adapters** supports eight platforms, each connected differently. These are the common setup paths; see the [messaging guide](../im/index.md) for full steps:
 

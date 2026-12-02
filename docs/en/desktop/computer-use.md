@@ -29,9 +29,9 @@ Open **Settings → Computer Use**, check the native runtime status, then turn o
 
 **One confirmation authorizes Computer Use for all supported apps on this computer; there is no separate approval for each app.** macOS system permissions, the global switch, and target-validity checks still apply. Windows and Linux do not show the macOS permission card or require **Download Python** or **Install Environment**.
 
-![macOS example: Computer Use switch and system permissions](../../images/app/en/settings-computer-use.webp)
+![Windows example: the Computer Use switch and the native runtime status](../../images/app/en/settings-computer-use.webp)
 
-The image shows macOS. Windows and Linux display the native runtime status and their platform's input limits.
+The image shows Windows with the switch still off: the page says Computer Use is off, and below it are the native runtime check and this platform's input limits. On macOS the same place holds the system permission card, covered in the next section.
 
 ### macOS system permissions
 
