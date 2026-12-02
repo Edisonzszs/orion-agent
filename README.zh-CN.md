@@ -24,7 +24,7 @@ Orion Agent 是一个**本地优先的桌面 AI 智能体工作台**，支持 ma
 - **MCP、技能与连接器**：图形化管理，内置技能市场
 - **内置 Browser Use**：在会话里驱动受管理的浏览器配置或系统 Chrome
 - **触达通道**：定时任务；IM 接入（Telegram / 飞书 / 微信 / 钉钉 / WhatsApp / 企业微信 / QQ / Slack）；用手机 / 平板浏览器远程访问（不单独发布手机 App）
-- **Computer Use**：授权后截屏、点击、输入，操作本机应用（macOS 原生辅助 / Windows、Linux 使用内置的 agent-desktop 组件）
+- **Computer Use**：授权后截屏、点击、输入，操作本机应用（Windows、Linux 使用内置的 agent-desktop 组件；macOS 安装包暂不可用，原因见 [Computer Use 文档](docs/desktop/computer-use.md)）
 - **更多**：本地语音听写（可加个人词汇表）、工作区文档预览与批注、图片生成、桌面宠物、浅色与深色主题
 
 ## 安装
@@ -58,7 +58,7 @@ bun run orion          # CLI
 
 ## 文档
 
-完整文档见 [docs/](docs/)（中文为主，含英文对照），入门从 [docs/start/index.md](docs/start/index.md) 开始。
+完整文档见 [docs/](docs/)（中文为主，含英文对照），也可以直接在浏览器里阅读：[edisonzszs.github.io/orion-agent](https://edisonzszs.github.io/orion-agent/)。入门从 [docs/start/index.md](docs/start/index.md) 开始。
 
 ## 贡献者
 

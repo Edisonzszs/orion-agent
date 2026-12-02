@@ -1,19 +1,21 @@
 ---
 title: Computer Use
 nav_title: Computer Use
-description: Let Claude read interfaces and operate desktop apps on macOS, Windows, and Linux.
+description: Let Claude read interfaces and operate desktop apps on Windows and Linux; not available in the macOS build yet.
 order: 7
 ---
 
 # Computer Use
 
-Computer Use lets Claude read interface elements, take screenshots, click, and type in native notes, file managers, system settings, and other desktop apps. macOS, Windows, and Linux use native runtime components; no Python installation or virtual environment is required.
+Computer Use lets Claude read interface elements, take screenshots, click, and type in native notes, file managers, system settings, and other desktop apps. Windows and Linux use a bundled native runtime component; no Python installation or virtual environment is required.
+
+> **Not available in the macOS build yet.** Orion Agent's macOS installer cannot use Computer Use at the moment: the app's identity does not match the native helper's attestation check, so the **Enabled** switch has no effect until this is fixed. Windows and Linux are unaffected. The macOS steps and the table row below describe the behavior after the fix.
 
 ## Support and background actions
 
 | Platform | Requirements | Background action limits |
 |---|---|---|
-| macOS | macOS 14.4 or later, Accessibility and Screen Recording permissions | The native engine directs input to the target process without moving the physical pointer; you can keep working in another app |
+| macOS (not available in the build yet, see above) | macOS 14.4 or later, Accessibility and Screen Recording permissions | The native engine directs input to the target process without moving the physical pointer; you can keep working in another app |
 | Windows | Windows 10 1809 / Windows Server 2019 or later, in the signed-in user's interactive desktop | Controls that support background semantic actions can be read, clicked, and assigned values. Controls can change focus themselves. Physical input uses the real mouse or keyboard |
 | Linux | The signed-in user's graphical session and AT-SPI accessibility service; Ubuntu 24.04 or later is recommended | Supported AT-SPI actions work in the background on X11 and Wayland; physical input, capture, and window control depend on the desktop |
 
