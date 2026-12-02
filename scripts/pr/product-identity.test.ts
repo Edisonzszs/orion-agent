@@ -79,7 +79,7 @@ describe('desktop/package.json stays in sync with product.json', () => {
     expect(desktop.author.name).toBe(product.github.owner)
     expect(desktop.build.linux?.maintainer).toBe(`${product.github.owner} <${product.github.owner}@users.noreply.github.com>`)
     expect(desktop.name).toBe('orion-agent-desktop')
-    expect(desktop.version).toBe('0.2.2')
+    expect(desktop.version).toBe('0.3.0')
     expect(desktop.description).toBe('Desktop coding agent workbench for Orion Agent.')
   })
 

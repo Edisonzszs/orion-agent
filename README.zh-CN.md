@@ -34,7 +34,7 @@ Orion Agent 是一个**本地优先的桌面 AI 智能体工作台**，支持 ma
 | 系统 | 包 | 备注 |
 |---|---|---|
 | Windows x64 / ARM64 | `.exe` | 未签名，SmartScreen 提示时选「更多信息 → 仍要运行」 |
-| macOS ARM / Intel | `.dmg` | 未公证，首次打开需右键 →「打开」 |
+| macOS ARM / Intel | `.dmg` | 未签名：把 Release 里的 `install-macos-unsigned.sh` 和 DMG 放在同一文件夹，运行 `bash install-macos-unsigned.sh` |
 | Linux x64 / ARM64 | `.AppImage` / `.deb` / `.rpm` | — |
 
 首次启动后在 **设置 → 模型服务商** 配置模型（支持官方账号登录与第三方 API），新建会话即可使用。

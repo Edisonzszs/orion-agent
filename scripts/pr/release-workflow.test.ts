@@ -780,10 +780,11 @@ describe('release desktop workflow', () => {
     expect(publishJob).toContain('artifacts/release-assets/**/*.deb')
     expect(publishJob).toContain('artifacts/release-assets/**/*.rpm')
     expect(publishJob).toContain('artifacts/update-metadata-standard/*.yml')
-    // Not release assets: differential updates are disabled, and releases are
-    // always Developer ID signed, so users never need the unsigned installer.
+    // Blockmaps are not release assets: differential updates are disabled.
+    // The unsigned macOS installer is one: Orion has no Apple Developer
+    // account, so every release DMG is unsigned and users need the script.
     expect(publishJob).not.toContain('*.blockmap')
-    expect(publishJob).not.toContain('install-macos-unsigned.sh')
+    expect(publishJob).toContain('desktop/scripts/install-macos-unsigned.sh')
     expect(publishJob).toContain('draft: true')
     expect(publishJob).toContain('Publish GitHub release after complete upload')
     expect(publishJob).toContain("if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.draft == false)")

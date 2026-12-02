@@ -1022,6 +1022,8 @@ jobs:
           draft: true
           prerelease: false
           fail_on_unmatched_files: true
+          # Orion's macOS builds are not Developer ID signed: without this
+          # script Gatekeeper refuses every release DMG.
           files: |
             artifacts/release-assets/**/*.dmg
             artifacts/release-assets/**/*.zip
@@ -1030,6 +1032,7 @@ jobs:
             artifacts/release-assets/**/*.deb
             artifacts/release-assets/**/*.rpm
             artifacts/update-metadata-standard/*.yml
+            desktop/scripts/install-macos-unsigned.sh
 
       - name: Publish GitHub release after complete upload
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.draft == false)
