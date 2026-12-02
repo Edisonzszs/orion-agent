@@ -345,7 +345,7 @@ Release workflow 先在各平台 matrix 里生成 `latest*.yml`，把同名 meta
 - Mac zip 名里，Apple 芯片的必须含 `arm64`，Intel 的不能含 `arm64`；否则 Apple 芯片的机器会被「更新」成 Intel 版。
 - 两个 Windows 安装包共用一份 `latest.yml`，updater 按名字里的 `x64` / `arm64` 选包；少了这两个词，ARM 设备会装上 x64 版。
 
-`.blockmap` 只在构建机上生成给 package-smoke 检查，不再发布：应用从 v0.4.7 起关闭了差分下载，更早的客户端找不到 blockmap 会自动改为完整下载。Release 也不再附 `install-macos-unsigned.sh`，正式版本的 Mac 包总是签名并公证过的。
+`.blockmap` 只在构建机上生成给 package-smoke 检查，不再发布：应用已关闭差分下载，更早的客户端找不到 blockmap 会自动改为完整下载。Release 会附上 `install-macos-unsigned.sh`：Orion 没有 Apple 开发者账号，正式版本的 Mac 包不签名，用户要靠这个脚本过 Gatekeeper。
 
 ### 签名 Secrets
 

@@ -34,7 +34,7 @@ Grab the installer for your platform from [Releases](https://github.com/Edisonzs
 | OS | Package | Note |
 |---|---|---|
 | Windows x64 / ARM64 | `.exe` | unsigned — choose "More info → Run anyway" on SmartScreen |
-| macOS ARM / Intel | `.dmg` | unsigned — right-click → Open on first launch |
+| macOS ARM / Intel | `.dmg` | unsigned — put `install-macos-unsigned.sh` from the same Release next to the DMG and run `bash install-macos-unsigned.sh` |
 | Linux x64 / ARM64 | `.AppImage` / `.deb` / `.rpm` | — |
 
 On first launch, configure a provider in **Settings → Providers** (official account login or third-party API) and start a session.
