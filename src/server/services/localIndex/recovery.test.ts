@@ -21,7 +21,7 @@ import {
 const tempDirs: string[] = []
 
 async function createTempDir(): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), 'orion-local-index-recovery-'))
+  const directory = await mkdtemp(join(tmpdir(), 'local-index-recovery-'))
   tempDirs.push(directory)
   return directory
 }

@@ -40,7 +40,7 @@ import {
   saveCurrentProjectConfig,
 } from './utils/config.js'
 import {
-  getContextWindowForModel,
+  getEffectiveModelContextWindow,
   getModelMaxOutputTokens,
 } from './utils/context.js'
 import { isFastModeEnabled } from './utils/fastMode.js'
@@ -138,7 +138,7 @@ export function getStoredSessionCosts(
         model,
         {
           ...usage,
-          contextWindow: getContextWindowForModel(model, getSdkBetas()),
+          contextWindow: getEffectiveModelContextWindow(model, getSdkBetas()),
           maxOutputTokens: getModelMaxOutputTokens(model).default,
         },
       ]),
@@ -284,11 +284,18 @@ ${modelUsageDisplay}`,
 }
 
 export function getSessionUsageSnapshot(): SessionUsageSnapshot {
+  // Prefer request-only API duration over retry-inclusive duration so 429/529
+  // backoff sleeps do not artificially depress reported tokens/sec. Fall back
+  // to totalAPIDuration when restoring legacy snapshots without that field.
+  const apiDurationWithoutRetries = getTotalAPIDurationWithoutRetries()
   return {
     totalCostUSD: getTotalCostUSD(),
     costDisplay: formatCost(getTotalCostUSD()),
     hasUnknownModelCost: hasUnknownModelCost(),
-    totalAPIDuration: getTotalAPIDuration(),
+    totalAPIDuration:
+      apiDurationWithoutRetries > 0
+        ? apiDurationWithoutRetries
+        : getTotalAPIDuration(),
     totalDecodeDuration: getTotalDecodeDuration(),
     totalTtftDuration: getTotalTtftDuration(),
     totalDuration: getTotalDuration(),
@@ -342,7 +349,7 @@ function addToTotalModelUsage(
   modelUsage.webSearchRequests +=
     usage.server_tool_use?.web_search_requests ?? 0
   modelUsage.costUSD += cost
-  modelUsage.contextWindow = getContextWindowForModel(model, getSdkBetas())
+  modelUsage.contextWindow = getEffectiveModelContextWindow(model, getSdkBetas())
   modelUsage.maxOutputTokens = getModelMaxOutputTokens(model).default
   return modelUsage
 }

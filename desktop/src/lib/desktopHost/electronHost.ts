@@ -62,11 +62,12 @@ export function createElectronHost(bridge: ElectronHostBridge): DesktopHost {
   return {
     publicAccess: {
       getStatus: () => invoke(ELECTRON_IPC_CHANNELS.publicAccessGetStatus),
-      saveCredential: token => invoke(ELECTRON_IPC_CHANNELS.publicAccessSaveCredential, token),
-      deleteCredential: () => invoke(ELECTRON_IPC_CHANNELS.publicAccessDeleteCredential),
+      configure: configuration => invoke(ELECTRON_IPC_CHANNELS.publicAccessConfigure, configuration),
       start: consentVersion => invoke(ELECTRON_IPC_CHANNELS.publicAccessStart, consentVersion),
       stop: () => invoke(ELECTRON_IPC_CHANNELS.publicAccessStop),
       setAutoStart: enabled => invoke(ELECTRON_IPC_CHANNELS.publicAccessSetAutoStart, enabled),
+      setP2PEnabled: enabled => invoke(ELECTRON_IPC_CHANNELS.publicAccessSetP2PEnabled, enabled),
+      setKeepAwake: enabled => invoke(ELECTRON_IPC_CHANNELS.publicAccessSetKeepAwake, enabled),
     },
     kind: 'electron',
     isDesktop: true,
@@ -96,6 +97,13 @@ export function createElectronHost(bridge: ElectronHostBridge): DesktopHost {
     },
     commands: {
       invoke: (command, args) => invoke(ELECTRON_IPC_CHANNELS.commandInvoke, { command, args }),
+    },
+    power: {
+      getIdleActionState: () => invoke(ELECTRON_IPC_CHANNELS.powerGetIdleActionState),
+      configureIdleAction: settings => invoke(ELECTRON_IPC_CHANNELS.powerConfigureIdleAction, settings),
+      cancelIdleAction: () => invoke(ELECTRON_IPC_CHANNELS.powerCancelIdleAction),
+      onIdleActionState: handler => subscribe(ELECTRON_EVENT_CHANNELS.powerIdleActionState, handler),
+      setPreventSleepWhileRunning: enabled => invoke(ELECTRON_IPC_CHANNELS.powerSetPreventSleepWhileRunning, enabled),
     },
     clipboard: {
       readText: () => invoke(ELECTRON_IPC_CHANNELS.clipboardReadText),
@@ -141,6 +149,27 @@ export function createElectronHost(bridge: ElectronHostBridge): DesktopHost {
       onVisibilityChanged: handler => subscribe(ELECTRON_EVENT_CHANNELS.petVisibilityChanged, handler),
       onPanelPlacementChanged: handler =>
         subscribe(ELECTRON_EVENT_CHANNELS.petPanelPlacementChanged, handler),
+    },
+    usageWidget: {
+      show: options => invoke(ELECTRON_IPC_CHANNELS.usageWidgetShow, options),
+      hide: () => invoke(ELECTRON_IPC_CHANNELS.usageWidgetHide),
+      toggle: options => invoke(ELECTRON_IPC_CHANNELS.usageWidgetToggle, options),
+      setCompact: compact => invoke(ELECTRON_IPC_CHANNELS.usageWidgetSetCompact, compact),
+      setAlwaysOnTop: alwaysOnTop => invoke(ELECTRON_IPC_CHANNELS.usageWidgetSetAlwaysOnTop, alwaysOnTop),
+      snapToTop: () => invoke(ELECTRON_IPC_CHANNELS.usageWidgetSnapToTop),
+      dragWindow: payload => invoke(ELECTRON_IPC_CHANNELS.usageWidgetDragWindow, payload),
+      syncMenuBar: payload => invoke(ELECTRON_IPC_CHANNELS.usageWidgetSyncMenuBar, payload),
+      focusMainWindow: () => invoke(ELECTRON_IPC_CHANNELS.usageWidgetFocusMainWindow),
+      openSettings: tab => invoke(ELECTRON_IPC_CHANNELS.usageWidgetOpenSettings, tab),
+      notifyPreferencesChanged: () =>
+        invoke(ELECTRON_IPC_CHANNELS.usageWidgetNotifyPreferencesChanged),
+      getTheme: () => invoke(ELECTRON_IPC_CHANNELS.usageWidgetGetTheme),
+      onVisibilityChanged: handler =>
+        subscribe(ELECTRON_EVENT_CHANNELS.usageWidgetVisibilityChanged, handler),
+      onPreferencesChanged: handler =>
+        subscribe(ELECTRON_EVENT_CHANNELS.usageWidgetPreferencesChanged, () => handler()),
+      onThemeChanged: handler =>
+        subscribe(ELECTRON_EVENT_CHANNELS.usageWidgetThemeChanged, handler),
     },
     dialogs: {
       open: options => invoke(ELECTRON_IPC_CHANNELS.dialogOpen, options),
@@ -198,6 +227,7 @@ export function createElectronHost(bridge: ElectronHostBridge): DesktopHost {
       showMenu: (tabId, options) => invoke(ELECTRON_IPC_CHANNELS.workspaceBrowserShowMenu, { ...options, tabId }),
       create: (tabId, options) => invoke(ELECTRON_IPC_CHANNELS.workspaceBrowserCreate, {
         tabId,
+        ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
         storageId: options.storageId,
         webContentsId: options.webContentsId,
         ...(options.url === undefined ? {} : { url: options.url }),
@@ -224,6 +254,12 @@ export function createElectronHost(bridge: ElectronHostBridge): DesktopHost {
       close: tabId => invoke(ELECTRON_IPC_CHANNELS.workspaceBrowserClose, { tabId }),
       onEvent: handler => subscribe(ELECTRON_EVENT_CHANNELS.workspaceBrowserEvent, handler),
     },
+    browserUse: {
+      reportTabReady: payload => invoke(ELECTRON_IPC_CHANNELS.browserUseTabReady, payload),
+      reportCursorArrived: payload => invoke(ELECTRON_IPC_CHANNELS.browserUseCursorArrived, payload),
+      sendUserAction: payload => invoke(ELECTRON_IPC_CHANNELS.browserUseUserAction, payload),
+      onEvent: handler => subscribe(ELECTRON_EVENT_CHANNELS.browserUseEvent, handler),
+    },
     appMode: {
       get: () => invoke(ELECTRON_IPC_CHANNELS.appModeGet),
       set: config => invoke(ELECTRON_IPC_CHANNELS.appModeSet, config),
@@ -238,7 +274,7 @@ export function createElectronHost(bridge: ElectronHostBridge): DesktopHost {
       },
     },
     adapters: {
-      restartSidecar: () => invoke(ELECTRON_IPC_CHANNELS.adaptersRestartSidecar),
+      restartSidecar: (target) => invoke(ELECTRON_IPC_CHANNELS.adaptersRestartSidecar, target ? { target } : undefined),
     },
     zoom: {
       set: level => invoke(ELECTRON_IPC_CHANNELS.zoomSet, level),

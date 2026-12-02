@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { UIAttachment, UIMessage } from '../../types/chat'
 import { withAgentTeamRequest } from '../../lib/agentTeamRequest'
+import { withBrowserUseRequest } from '../../lib/browserUseRequest'
 import { useCapabilityCatalogStore } from '../../stores/capabilityCatalogStore'
 import { formatWorkspaceReferencePrompt, type WorkspaceChatReference } from '../../stores/workspaceChatContextStore'
 import {
@@ -307,7 +308,10 @@ describe('capability pills in edit and resend', () => {
       attachments: [],
       sessionReferences: [],
       agentTeam: true,
-      mentions: [{ label: '@frontend-design', modelText: SKILL }],
+      mentions: [{
+        kind: 'skill', id: 'frontend-design', label: 'frontend-design', modelText: SKILL,
+        path: '', isDirectory: false, tokenOrdinal: 0,
+      }],
     })
 
     const payload = buildUserMessageResendPayload({ ...draft, text: '@frontend-design 做个官网' }, labels)
@@ -319,6 +323,24 @@ describe('capability pills in edit and resend', () => {
     const draft = createUserMessageEditDraft({ content: `${SKILL} 做个落地页`, modelContent: withAgentTeamRequest(`${SKILL} 做个落地页`) })
     const payload = buildUserMessageResendPayload({ ...draft, text: '做个落地页', agentTeam: false }, labels)
     expect(payload?.content).toBe('做个落地页')
+  })
+
+  it('restores the Browser Use pill target, lets the user change or remove it, and resends cleanly', () => {
+    const modelContent = withBrowserUseRequest('打开 modeldial.com', 'workspace')
+    const draft = createUserMessageEditDraft({ content: '打开 modeldial.com', modelContent })
+    expect(draft).toEqual({
+      text: '打开 modeldial.com',
+      attachments: [],
+      sessionReferences: [],
+      browserUse: 'workspace',
+    })
+
+    const switched = buildUserMessageResendPayload({ ...draft, browserUse: 'chrome' }, labels)
+    expect(switched?.content).toBe(withBrowserUseRequest('打开 modeldial.com', 'chrome'))
+    expect(switched?.options.displayContent).toBe('打开 modeldial.com')
+
+    const removed = buildUserMessageResendPayload({ ...draft, browserUse: undefined }, labels)
+    expect(removed?.content).toBe('打开 modeldial.com')
   })
 
   it('edits a pill under the name the composer showed and still sends its identity', () => {
@@ -339,5 +361,20 @@ describe('capability pills in edit and resend', () => {
     expect(draft.text).toBe('@frontend-design 做个落地页')
     expect(draft.agentTeam).toBeUndefined()
     expect(buildUserMessageResendPayload(draft, labels)?.content).toBe(`${SKILL} 做个落地页`)
+  })
+
+  it('tells a pill from literal text that spells the same token, in both directions', () => {
+    // The user typed "@frontend-design" by hand, then picked the real pill.
+    const draft = createUserMessageEditDraft({ content: `写 @frontend-design 文档，然后 ${SKILL} 做页面` })
+    expect(draft.text).toBe('写 @frontend-design 文档，然后 @frontend-design 做页面')
+    expect(draft.mentions).toEqual([expect.objectContaining({ id: 'frontend-design', tokenOrdinal: 1 })])
+    expect(buildUserMessageResendPayload(draft, labels)?.content)
+      .toBe(`写 @frontend-design 文档，然后 ${SKILL} 做页面`)
+  })
+
+  it('sends the model text of the pill the editor kept, wherever the user moved it', () => {
+    const draft = createUserMessageEditDraft({ content: `${SKILL} 做个落地页` })
+    const moved = { ...draft, text: '做个落地页 @frontend-design', mentions: [{ ...draft.mentions![0]!, tokenOrdinal: 0 }] }
+    expect(buildUserMessageResendPayload(moved, labels)?.content).toBe(`做个落地页 ${SKILL}`)
   })
 })

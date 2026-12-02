@@ -7,11 +7,15 @@ import { modelsApi } from '@/api/models'
 import { SettingsGroup, SettingsRow, SettingsSection, SettingsSwitchRow } from '@/components/settings/SettingsSection'
 import { SelectField, type SelectFieldProps } from '@/components/ui/SelectField'
 import type { ChatSendBehavior, ThemeMode, UserSettings, EffortLevel } from '@/types/settings'
+import { SettingsHelpTopic } from './SettingsHelpTopic'
+
+type H5AppearanceOption = 'system' | ThemeMode
 
 export function H5GeneralSettings() {
   const t = useTranslation()
   const settings = useSettingsStore()
   const theme = useUIStore((state) => state.theme)
+  const followSystemTheme = useUIStore((state) => state.followSystemTheme)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const save = async (patch: Partial<UserSettings>) => {
@@ -33,10 +37,11 @@ export function H5GeneralSettings() {
   const languages: { value: Locale, label: string }[] = [
     { value: 'en', label: 'English' }, { value: 'zh', label: '简体中文' }, { value: 'zh-TW', label: '繁體中文' }, { value: 'jp', label: '日本語' }, { value: 'kr', label: '한국어' },
   ]
-  const themes: { value: ThemeMode, label: string }[] = [
-    { value: 'white', label: t('settings.general.appearance.white') }, { value: 'paper', label: t('settings.general.appearance.paper') },
-    { value: 'warm-classic', label: t('settings.general.appearance.warmClassic') }, { value: 'celadon', label: t('settings.general.appearance.celadon') },
-    { value: 'dark', label: t('settings.general.appearance.dark') }, { value: 'ink-blue', label: t('settings.general.appearance.inkBlue') },
+  const appearanceValue: H5AppearanceOption = followSystemTheme ? 'system' : theme
+  const themes: { value: H5AppearanceOption, label: string }[] = [
+    { value: 'system', label: t('settings.general.appearance.followSystem') },
+    { value: 'white', label: t('settings.general.appearance.white') },
+    { value: 'dark', label: t('settings.general.appearance.dark') },
   ]
   const effortLabels = {
     low: t('settings.general.effort.low'), medium: t('settings.general.effort.medium'), high: t('settings.general.effort.high'),
@@ -63,7 +68,18 @@ export function H5GeneralSettings() {
     {failed && <p role="alert" className="mb-4 text-[13px] text-[var(--color-error)]">{t('publicAccess.genericError')}</p>}
     <SettingsSection className="mt-0" title={t('settings.general.appearanceTitle')} description={t('h5Settings.browserOnly')}>
       <SettingsGroup>
-        {select<ThemeMode>(t('settings.general.appearanceTitle'), { value: theme, options: themes, onChange: (value) => { useUIStore.getState().setFollowSystemTheme(false); void settings.setTheme(value) } })}
+        {select<H5AppearanceOption>(t('settings.general.appearanceTitle'), {
+          value: appearanceValue,
+          options: themes,
+          onChange: (value) => {
+            if (value === 'system') {
+              useUIStore.getState().setFollowSystemTheme(true)
+              return
+            }
+            useUIStore.getState().setFollowSystemTheme(false)
+            void settings.setTheme(value)
+          },
+        })}
         {select<Locale>(t('settings.general.languageTitle'), { value: settings.locale, options: languages, onChange: settings.setLocale })}
       </SettingsGroup>
     </SettingsSection>
@@ -73,8 +89,8 @@ export function H5GeneralSettings() {
         {select(t('settings.general.outputStyleTitle'), { disabled: busy, value: settings.outputStyle || 'default', options: styles, onChange: (outputStyle) => void save({ outputStyle }) })}
         {select<EffortLevel>(t('h5Settings.effort'), { disabled: busy || !effortOptions.length, value: selectedEffort, options: effortOptions.map((value) => ({ value, label: effortLabels[value] })), onChange: (value) => void effort(value) })}
         {select<ChatSendBehavior>(t('h5Settings.sendBehavior'), { disabled: busy, value: settings.chatSendBehavior, options: [{ value: 'enter', label: t('h5Settings.enter') }, { value: 'modifierEnter', label: t('h5Settings.modifierEnter') }], onChange: (chatSendBehavior) => void save({ chatSendBehavior }) })}
-        <SettingsSwitchRow disabled={busy} checked={settings.thinkingEnabled} title={t('settings.general.thinkingEnabled')} description={t('settings.general.thinkingDescription')} onChange={(alwaysThinkingEnabled) => void save({ alwaysThinkingEnabled })} />
-        <SettingsSwitchRow disabled={busy} checked={settings.workflowKeywordTriggerEnabled} title={t('settings.general.workflowKeywordEnabled')} description={t('settings.general.workflowKeywordDescription')} onChange={(workflowKeywordTriggerEnabled) => void save({ workflowKeywordTriggerEnabled })} />
+        <SettingsSwitchRow disabled={busy} checked={settings.thinkingEnabled} title={t('settings.general.thinkingEnabled')} description={t('settings.general.thinkingDescription')} help={<SettingsHelpTopic topic="thinking" />} onChange={(alwaysThinkingEnabled) => void save({ alwaysThinkingEnabled })} />
+        <SettingsSwitchRow disabled={busy} checked={settings.workflowKeywordTriggerEnabled} title={t('settings.general.workflowKeywordEnabled')} description={t('settings.general.workflowKeywordDescription')} help={<SettingsHelpTopic topic="ultracode" />} onChange={(workflowKeywordTriggerEnabled) => void save({ workflowKeywordTriggerEnabled })} />
       </SettingsGroup>
     </SettingsSection>
   </div>

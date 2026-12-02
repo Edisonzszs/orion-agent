@@ -25,7 +25,7 @@ const SKIPPED_DIRECTORIES = new Set(['node_modules', '.git', 'dist', 'build', 'c
 // `product.json` is a file root: it is the brand single source imported by
 // `src/constants/orionProduct.ts` (and the desktop readers), so edits to it must
 // create real check-selection edges instead of showing up as unresolved specifiers.
-export const GRAPH_SOURCE_ROOTS = ['src', 'desktop/src', 'desktop/electron', 'desktop/sidecars', 'adapters', 'scripts', 'preload.ts', 'product.json'] as const
+export const GRAPH_SOURCE_ROOTS = ['src', 'desktop/src', 'desktop/electron', 'desktop/sidecars', 'adapters', 'mobile/src', 'mobile/modules', 'mobile/plugins', 'mobile/scripts', 'mobile/app.config.ts', 'scripts', 'preload.ts', 'product.json'] as const
 
 /**
  * Matches `import ... from 'x'`, `export ... from 'x'`, bare `import 'x'`,
@@ -236,6 +236,7 @@ export const WIDE_NET_FALLBACK_FILES = [
   'desktop/src/stores/chatStore.ts',
   'desktop/electron/main.ts',
   'adapters/index.ts',
+  'mobile/src/app/index.tsx',
 ]
 
 export function dependentsOf(

@@ -1,7 +1,21 @@
+import { getDisclosure } from '@/lib/disclosureMemory'
+import { resolveUnreadCompletion } from '@/lib/unreadCompletion'
+import { ScheduledTaskCard } from '@/components/tasks/ScheduledTaskCard'
+import { ScheduledTaskTrigger } from '@/components/tasks/ScheduledTaskTrigger'
+import { parseScheduledTaskResult } from '@/lib/scheduledTask'
 import { openSideChat } from '@/lib/workspace/openSideChat'
-import { useRef, useEffect, useMemo, memo, useState, useCallback, useDeferredValue, useLayoutEffect, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { ConversationImageGalleryContext } from '@/components/chat/conversationImageGallery'
+import { resolveConversationImages } from '@/components/chat/conversationImages'
+import { isImageGenerationToolName } from '@/components/chat/imageGenerationTools'
+import { isBrowserUseToolName } from './toolCallPresentation'
+import { hasToolResultImageBlock } from '@/lib/toolResultContent'
+import { getServerBaseUrl } from '@/lib/desktopRuntime'
+import { useWorkspaceContentStore } from '@/stores/workspaceContentStore'
+import { ANTIGRAVITY_ACP_PROVIDER_ID } from '@/constants/antigravityAcp'
+import { useSessionRuntimeStore } from '@/stores/sessionRuntimeStore'
+import { Component, useRef, useEffect, useMemo, memo, useState, useCallback, useDeferredValue, useLayoutEffect, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { createPortal, flushSync } from 'react-dom'
-import { ArrowDown, BookMarked, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleStop, FileStack, LoaderCircle, Settings, Target, Undo2, XCircle } from 'lucide-react'
+import { ArrowDown, BookMarked, ChevronDown, ChevronRight, FileStack, LoaderCircle, Settings, Target, Undo2 } from 'lucide-react'
 import { ApiError } from '../../api/client'
 import { sessionsApi, type SessionRewindMode, type SessionTurnCheckpoint, type WorkspaceChangedFile } from '../../api/sessions'
 import { listPendingPermissions, useChatStore } from '../../stores/chatStore'
@@ -11,6 +25,7 @@ import { useWorkspaceChatContextStore } from '../../stores/workspaceChatContextS
 import { useWorkspaceStore, type WorkspaceOrigin } from '../../stores/workspaceStore'
 import { SETTINGS_TAB_ID, useTabStore } from '../../stores/tabStore'
 import { teamTaskWindowsForSnapshot, useTeamStore } from '../../stores/teamStore'
+import { interruptedTeamNameOf, useTeamPlanStore } from '../../stores/teamPlanStore'
 import { useUIStore } from '../../stores/uiStore'
 import { useChatAppearanceStore } from '../../stores/chatAppearanceStore'
 import { t as translateNow, useTranslation } from '../../i18n'
@@ -25,12 +40,19 @@ import {
   type OpenAgentRunPayload,
   type ResolveAgentActivityTarget,
 } from './ToolCallGroup'
-import type { ActivityStep } from './activityGroupModel'
+import { SessionBrowserTakeoverBanner } from './BrowserActivityCard'
+import {
+  classifyTurnToolErrors,
+  type ActivityStep,
+  type ToolErrorSeverity,
+} from './activityGroupModel'
 import { ToolResultBlock } from './ToolResultBlock'
 import { PermissionDialog } from './PermissionDialog'
+import { MagpieConnectionHint, isCliApiErrorText } from './MagpieConnectionHint'
 import { AskUserQuestion } from './AskUserQuestion'
 import { RenderItemBoundary } from './RenderItemBoundary'
 import { StreamingIndicator } from './StreamingIndicator'
+import { BackgroundTasksIndicator } from './BackgroundTasksIndicator'
 import { InlineTaskSummary } from './InlineTaskSummary'
 import { CurrentTurnChangeCard } from './CurrentTurnChangeCard'
 import { describeRewindResult, getApiErrorMessage, rewindToTurnCheckpoint } from './turnRewind'
@@ -40,6 +62,7 @@ import { WorkspaceChangesFallback } from '@/components/chat/WorkspaceChangesFall
 import { AgentTeamsInlineCard } from '../agentTeams/AgentTeamsSummary'
 import { MEMBER_AVATARS, memberAccentColor } from '../agentTeams/agentTeamsAvatars'
 import {
+  endedPhase,
   getMemberAvatarKey,
   resolveTeamMemberIdentity,
   snapshotWithHistoricalMembers,
@@ -53,7 +76,7 @@ import {
 import type { AgentTaskNotification, BackgroundAgentTask, UIMessage } from '../../types/chat'
 import type { TeamDetail, TeamWorkbenchSnapshot } from '../../types/team'
 import { formatTokenCount } from '../../lib/formatTokenCount'
-import { formatDurationMs, hasRunningBackgroundTasks as hasAnyRunningBackgroundTasks } from '../../lib/backgroundTasks'
+import { hasRunningBackgroundTasks as hasAnyRunningBackgroundTasks } from '../../lib/backgroundTasks'
 import { buildTurnCompletionByMessageId, type TurnCompletion } from '../../lib/turnCompletion'
 import type { TurnOutputEvidence } from '../../lib/assistantOutputTargets'
 import { isTouchH5Document } from '../../lib/touchH5'
@@ -82,7 +105,6 @@ type ToolCall = Extract<UIMessage, { type: 'tool_use' }>
 type ToolResult = Extract<UIMessage, { type: 'tool_result' }>
 type MemoryEvent = Extract<UIMessage, { type: 'memory_event' }>
 type GoalEvent = Extract<UIMessage, { type: 'goal_event' }>
-type BackgroundTaskEvent = Extract<UIMessage, { type: 'background_task' }>
 type CompactSummaryEvent = Extract<UIMessage, { type: 'compact_summary' }>
 
 type RenderItem =
@@ -103,6 +125,8 @@ type RenderItem =
       teamName: string
       startedAt: number
       endedAt?: number
+      /** Its lead deleted it, which it does once the work is done. */
+      deletedByLead?: boolean
       coordinationToolCalls: ToolCall[]
     }
 
@@ -122,6 +146,8 @@ type RewindTurnTarget = {
   messageId: string
   /** The prompt's own transcript id; a live prompt has none until history reloads. */
   transcriptMessageId?: string
+  /** The CLI never acknowledged this prompt, so the transcript may not hold it. */
+  awaitingReplay?: boolean
   userMessageIndex: number
   content: string
   expectedContent: string
@@ -243,7 +269,7 @@ function ChatSelectionMenu({
   return createPortal(
     <div ref={popoverRef} role="toolbar" aria-label={t('chat.selectionActions')}
       onMouseDown={event => { if (event.button === 0 && !event.ctrlKey) event.preventDefault() }}
-      className="fixed z-[var(--z-popover)] inline-flex max-w-[calc(100vw-24px)] items-center rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-container-lowest)] p-1 shadow-[var(--shadow-overlay)]"
+      className="dropdown-glass popover-motion fixed z-[var(--z-popover)] inline-flex max-w-[calc(100vw-24px)] items-center rounded-[var(--radius-xl)] p-[5px]"
       style={{ left: selection.x, top: selection.y }}>
       <Button variant="ghost" onClick={onAdd}>{t('chat.addSelectionToChat')}</Button>
       {onSideChat && <Button variant="ghost" onClick={onSideChat}>{t('chat.askSelectionInSideChat')}</Button>}
@@ -329,9 +355,9 @@ function CompactStatusDivider({ message, state }: { message?: CompactSummaryEven
           className="group inline-flex min-h-8 max-w-[min(78vw,520px)] items-center gap-2 rounded-[var(--radius-md)] px-2.5 py-1 text-[13px] font-semibold text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text-primary)] disabled:cursor-default disabled:hover:text-[var(--color-text-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
         >
           {state === 'compacting' ? (
-            <LoaderCircle size={16} strokeWidth={2.1} className="shrink-0 animate-spin text-[var(--color-text-tertiary)]" aria-hidden="true" />
+            <LoaderCircle size={16} strokeWidth={1.75} className="shrink-0 animate-spin text-[var(--color-text-tertiary)]" aria-hidden="true" />
           ) : (
-            <FileStack size={16} strokeWidth={2.05} className="shrink-0 text-[var(--color-text-tertiary)]" aria-hidden="true" />
+            <FileStack size={16} strokeWidth={1.75} className="shrink-0 text-[var(--color-text-tertiary)]" aria-hidden="true" />
           )}
           <span className="min-w-0 truncate font-medium text-[var(--color-text-primary)]">
             {title}
@@ -362,7 +388,7 @@ function CompactStatusDivider({ message, state }: { message?: CompactSummaryEven
 
 function GoalEventCard({ message }: { message: GoalEvent }) {
   const t = useTranslation()
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState(false)
   const titleKey = `chat.goalEvent.${message.action === 'status' ? 'statusTitle' : message.action}` as TranslationKey
   const title = t(titleKey) === titleKey ? t('chat.goalEvent.message') : t(titleKey)
   const metaDetails = [
@@ -375,7 +401,7 @@ function GoalEventCard({ message }: { message: GoalEvent }) {
     <div className="mb-2">
       <div
         data-testid="goal-event-card"
-        className="overflow-hidden rounded-[var(--radius-lg)] border border-[var(--color-memory-border)] bg-[var(--color-memory-surface)]"
+        className="overflow-hidden rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-container-lowest)]"
       >
         <button
           type="button"
@@ -383,11 +409,11 @@ function GoalEventCard({ message }: { message: GoalEvent }) {
           className="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-[var(--color-surface-hover)]"
         >
           {expanded ? (
-            <ChevronDown size={15} className="shrink-0 text-[var(--color-text-tertiary)]" aria-hidden="true" />
+            <ChevronDown size={15} strokeWidth={1.75} className="shrink-0 text-[var(--color-text-tertiary)]" aria-hidden="true" />
           ) : (
-            <ChevronRight size={15} className="shrink-0 text-[var(--color-text-tertiary)]" aria-hidden="true" />
+            <ChevronRight size={15} strokeWidth={1.75} className="shrink-0 text-[var(--color-text-tertiary)]" aria-hidden="true" />
           )}
-          <Target size={15} className="shrink-0 text-[var(--color-memory-accent)]" strokeWidth={2.25} aria-hidden="true" />
+          <Target size={15} className="shrink-0 text-[var(--color-memory-accent)]" strokeWidth={1.75} aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--color-text-primary)]">
             {title}
           </span>
@@ -440,7 +466,7 @@ function GoalContinuationDivider({ message }: { message: GoalEvent }) {
       <div className="flex w-full items-center gap-3">
         <div className="h-px flex-1 bg-[var(--color-border)]" aria-hidden="true" />
         <div className="inline-flex min-h-8 max-w-[min(78vw,620px)] items-center gap-2 rounded-[var(--radius-md)] px-2.5 py-1 text-[13px] font-medium text-[var(--color-text-secondary)]">
-          <Target size={16} strokeWidth={2.1} className="shrink-0 text-[var(--color-memory-accent)]" aria-hidden="true" />
+          <Target size={16} strokeWidth={1.75} className="shrink-0 text-[var(--color-memory-accent)]" aria-hidden="true" />
           <span className="shrink-0 font-semibold text-[var(--color-text-primary)]">
             {t('chat.goalEvent.continuing')}
           </span>
@@ -454,86 +480,6 @@ function GoalContinuationDivider({ message }: { message: GoalEvent }) {
       </div>
     </section>
   )
-}
-
-function BackgroundTaskEventCard({ message }: { message: BackgroundTaskEvent }) {
-  const t = useTranslation()
-  const { task } = message
-  const isRunning = task.status === 'running'
-  const isFailed = task.status === 'failed'
-  const isStopped = task.status === 'stopped'
-  const duration = formatDurationMs(task.usage?.durationMs, t)
-  const detail = task.summary || task.lastToolName || task.description || task.outputFile || task.taskId
-  const label = getBackgroundTaskLabel(task.taskType, t)
-
-  return (
-    <div className="mb-2">
-      <div
-        data-testid="background-task-event-card"
-        data-status={task.status}
-        className="flex min-w-0 items-start gap-2 rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-container-low)] px-3 py-2"
-      >
-        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center">
-          {isRunning ? (
-            <LoaderCircle size={15} strokeWidth={1.75} className="animate-spin text-[var(--color-info)]" aria-hidden="true" />
-          ) : isFailed ? (
-            <XCircle size={15} strokeWidth={2.25} className="text-[var(--color-error)]" aria-hidden="true" />
-          ) : isStopped ? (
-            <CircleStop size={15} strokeWidth={2.25} className="text-[var(--color-text-tertiary)]" aria-hidden="true" />
-          ) : (
-            <CheckCircle2 size={15} strokeWidth={2.25} className="text-[var(--color-success)]" aria-hidden="true" />
-          )}
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <Bot size={14} strokeWidth={2.25} className="shrink-0 text-[var(--color-text-tertiary)]" aria-hidden="true" />
-            <span className="shrink-0 text-[12px] font-medium text-[var(--color-text-primary)]">
-              {label}
-            </span>
-            <span className="shrink-0 text-[11px] text-[var(--color-text-tertiary)]">
-              {t(`chat.backgroundAgents.status.${task.status}`)}
-            </span>
-            {task.usage?.totalTokens ? (
-              <span className="hidden shrink-0 text-[11px] text-[var(--color-text-tertiary)] sm:inline">
-                {t('chat.backgroundAgents.tokens', { count: formatTokenCount(task.usage.totalTokens) })}
-              </span>
-            ) : null}
-            {duration ? (
-              <span className="hidden shrink-0 text-[11px] text-[var(--color-text-tertiary)] sm:inline">
-                {duration}
-              </span>
-            ) : null}
-          </div>
-          <div className="mt-0.5 truncate text-[12px] leading-5 text-[var(--color-text-secondary)]">
-            {detail}
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function isAgentBackgroundTaskMessage(message: UIMessage): boolean {
-  if (message.type !== 'background_task') return false
-  if (
-    message.task.taskType === 'local_agent' ||
-    message.task.taskType === 'remote_agent' ||
-    message.task.taskType === 'dream'
-  ) {
-    return true
-  }
-  return /^Agent (?:(?:"[^"]+" )?(completed|was stopped)|(?:"[^"]+" )?failed(?::|$))/.test(
-    message.task.summary ?? '',
-  )
-}
-
-function getBackgroundTaskLabel(
-  taskType: string | undefined,
-  t: (key: TranslationKey, params?: Record<string, string | number>) => string,
-): string {
-  if (taskType === 'local_bash') return t('chat.backgroundTasks.command')
-  if (taskType === 'local_workflow') return t('chat.backgroundTasks.workflow')
-  return t('chat.backgroundTasks.task')
 }
 
 function SelectableChatMessage({
@@ -912,19 +858,26 @@ export function buildRenderModel(
       id: `group-${toolCalls[0]!.id}`,
     })
   }
-  const appendRootToolCall = (toolCall: ToolCall) => {
+  const appendRootToolCall = (toolCall: ToolCall, result: ToolResult | undefined) => {
     const nextIsAgent = toolCall.toolName === 'Agent'
+    // Keep returned pictures with their source row when surrounding activity folds.
+    // Browser Use cards render their own screenshot thumbnail, so a BrowserSnapshot
+    // returning an image block must not split the surrounding browser run.
+    const separateImageRow = !nextIsAgent && !isImageGenerationToolName(toolCall.toolName)
+      && !isBrowserUseToolName(toolCall.toolName)
+      && hasToolResultImageBlock(result?.content)
     // Agent runs render as their own dispatch cards, so they never mix with
     // ordinary steps — including the thinking that preceded the dispatch.
     const pendingIsAgentGroup = pendingToolCount > 0 && pendingAgentCount === pendingToolCount
     const pendingBlocksAgent = nextIsAgent && pendingSteps.length > pendingAgentCount
 
-    if (pendingBlocksAgent || (pendingToolCount > 0 && pendingIsAgentGroup !== nextIsAgent)) {
+    if (separateImageRow || pendingBlocksAgent || (pendingToolCount > 0 && pendingIsAgentGroup !== nextIsAgent)) {
       flushGroup()
     }
     pendingSteps.push({ kind: 'tool', toolCall })
     pendingToolCount += 1
     if (nextIsAgent) pendingAgentCount += 1
+    if (separateImageRow) flushGroup()
   }
   const appendThinking = (message: Extract<UIMessage, { type: 'thinking' }>) => {
     if (pendingToolCount > 0 && pendingAgentCount === pendingToolCount) flushGroup()
@@ -1001,7 +954,13 @@ export function buildRenderModel(
     if (msg.type === 'assistant_text' && !msg.content.trim()) {
       continue
     }
-    if (isAgentBackgroundTaskMessage(msg)) {
+    // Activity owns task lifecycle/status, including failures and stops. Keep
+    // the records for task details and trajectory, but do not turn internal
+    // wake-ups into conversation rows or split a contiguous tool activity run.
+    if (
+      msg.type === 'background_task' ||
+      (msg.type === 'system' && msg.backgroundContinueTaskIds !== undefined)
+    ) {
       continue
     }
 
@@ -1019,6 +978,11 @@ export function buildRenderModel(
         continue
       }
       const toolResult = toolResultMap.get(msg.toolUseId)
+      if (toolResult && parseScheduledTaskResult(msg.toolName, toolResult.content, toolResult.isError)) {
+        flushGroup()
+        items.push({ kind: 'message', message: msg })
+        continue
+      }
       let summarizedTeamDelete = false
       if (options.hideTeamCoordinationTools) {
         if (msg.toolName === 'TeamCreate' && lifecycleToolSucceeded(toolResult)) {
@@ -1034,6 +998,7 @@ export function buildRenderModel(
           const deletedTeamCard = ensureTeamCardForCoordination(msg, toolResult)
           if (deletedTeamCard) {
             deletedTeamCard.endedAt = msg.timestamp
+            deletedTeamCard.deletedByLead = true
             deletedTeamCard.coordinationToolCalls.push(msg)
             summarizedTeamDelete = true
           }
@@ -1101,6 +1066,10 @@ export function buildRenderModel(
         canSummarizeCoordinationResult(toolResult)
       ) {
         flushGroup()
+        // A lead leads one team at a time, so a new team means the previous
+        // one ended, even when the host ended it (a cancelled or ended plan)
+        // and no TeamDelete call here says so.
+        if (activeTeamCard && activeTeamCard.endedAt === undefined) activeTeamCard.endedAt = msg.timestamp
         activeTeamCard = {
           kind: 'team_card',
           id: `team-card-${msg.id}`,
@@ -1135,18 +1104,10 @@ export function buildRenderModel(
         flushGroup()
         items.push({ kind: 'message', message: msg })
       } else {
-        appendRootToolCall(msg)
+        appendRootToolCall(msg, toolResult)
       }
     } else if (msg.type === 'thinking') {
       appendThinking(msg)
-    } else if (msg.type === 'background_task' && msg.task.status === 'completed') {
-      // The activity panel already lists every background task — agent-like ones
-      // under SubAgents, the rest under Background Tasks — with live status and a
-      // way into the full run. A card here repeating a finished one just buries
-      // the conversation under status reports, and a long team session emits
-      // dozens. Anything that did NOT finish cleanly still gets a card: a failure
-      // or a stop changes what the turn means, and the panel can be closed.
-      continue
     } else {
       flushGroup()
       items.push({ kind: 'message', message: msg })
@@ -1233,7 +1194,6 @@ function isTurnResponseMessage(message: UIMessage) {
     message.type === 'assistant_text' ||
     message.type === 'tool_use' ||
     message.type === 'tool_result' ||
-    (message.type === 'background_task' && !isAgentBackgroundTaskMessage(message)) ||
     message.type === 'error' ||
     message.type === 'task_summary'
   )
@@ -1281,21 +1241,20 @@ function getBranchableMessageTargets(messages: UIMessage[]): Map<string, Brancha
   return branchableTargets
 }
 
-export function getCompletedTurnTargets(messages: UIMessage[]): RewindTurnTarget[] {
+function collectTurnTargets(messages: UIMessage[]): Array<{ target: RewindTurnTarget; answered: boolean }> {
   let userMessageIndex = -1
-  const completedTurns: RewindTurnTarget[] = []
+  const turns: Array<{ target: RewindTurnTarget; answered: boolean }> = []
   let currentTarget: RewindTurnTarget | null = null
   let hasResponseForCurrentTarget = false
 
   for (const message of messages) {
     if (message.type === 'user_text' && !message.pending) {
-      if (currentTarget && hasResponseForCurrentTarget) {
-        completedTurns.push(currentTarget)
-      }
+      if (currentTarget) turns.push({ target: currentTarget, answered: hasResponseForCurrentTarget })
       userMessageIndex += 1
       currentTarget = {
         messageId: message.id,
         ...(message.transcriptMessageId ? { transcriptMessageId: message.transcriptMessageId } : {}),
+        ...(message.awaitingReplay ? { awaitingReplay: true } : {}),
         userMessageIndex,
         content: message.content,
         expectedContent: message.modelContent ?? message.content,
@@ -1310,16 +1269,50 @@ export function getCompletedTurnTargets(messages: UIMessage[]): RewindTurnTarget
     }
   }
 
-  if (currentTarget && hasResponseForCurrentTarget) {
-    completedTurns.push(currentTarget)
-  }
+  if (currentTarget) turns.push({ target: currentTarget, answered: hasResponseForCurrentTarget })
+  return turns
+}
 
-  return completedTurns
+export function getCompletedTurnTargets(messages: UIMessage[]): RewindTurnTarget[] {
+  return collectTurnTargets(messages).filter((turn) => turn.answered).map((turn) => turn.target)
+}
+
+/**
+ * Prompts that never got a reply — a stop landed before the model answered.
+ * The model has no output to protect there, so these stay editable even though
+ * the server lists no checkpoint for a turn without a response.
+ */
+export function getUnansweredTurnTargets(
+  messages: UIMessage[],
+): Array<{ target: RewindTurnTarget; latest: boolean }> {
+  const turns = collectTurnTargets(messages)
+  return turns.flatMap((turn, index) =>
+    turn.answered ? [] : [{ target: turn.target, latest: index === turns.length - 1 }])
 }
 
 export function getLatestCompletedTurnTarget(messages: UIMessage[]): RewindTurnTarget | null {
   const completedTurns = getCompletedTurnTargets(messages)
   return completedTurns.length > 0 ? completedTurns[completedTurns.length - 1] ?? null : null
+}
+
+function rebindTurnChangeCards(cards: TurnChangeCardModel[], messages: UIMessage[]): TurnChangeCardModel[] {
+  if (cards.length === 0) return cards
+  const recordedRows = new Map<string, string>()
+  const liveRows = new Set<string>()
+  for (const message of messages) {
+    if (message.type !== 'user_text' || message.pending) continue
+    recordedRows.set(message.transcriptMessageId ?? message.id, message.id)
+    if (!message.transcriptMessageId) liveRows.add(message.id)
+  }
+  // 重连可能用落盘 ID 替换本地行；保留原绑定或按落盘 ID 重挂，不用序号或文案猜测。
+  const rebound = cards.flatMap((card) => {
+    const originalId = card.target.messageId
+    const messageId = recordedRows.get(card.checkpoint.target.targetUserMessageId) ??
+      (liveRows.has(originalId) ? originalId : undefined)
+    if (messageId === undefined) return []
+    return messageId === originalId ? [card] : [{ ...card, target: { ...card.target, messageId } }]
+  })
+  return rebound.length === cards.length && rebound.every((card, index) => card === cards[index]) ? cards : rebound
 }
 
 function buildTurnCardInsertionMap(
@@ -1611,6 +1604,7 @@ function MemoryEventCard({ message }: { message: MemoryEvent }) {
 
 type MessageListProps = {
   sessionId?: string | null
+  visible?: boolean
   compact?: boolean
   mobileLayout?: boolean
   /**
@@ -1669,20 +1663,7 @@ const CONVERSATION_NAVIGATION_COMPACT_MIN_WIDTH_PX = 560
 const STREAMING_ASSISTANT_NAVIGATION_KEY = 'streaming-assistant-message'
 const EMPTY_MESSAGES: UIMessage[] = []
 const EMPTY_AGENT_TASK_NOTIFICATIONS: Record<string, AgentTaskNotification> = {}
-const CHAT_SCROLL_AREA_CLASS = [
-  'chat-scroll-area',
-  '[scrollbar-width:auto]',
-  '[scrollbar-color:color-mix(in_srgb,var(--color-outline)_72%,transparent)_transparent]',
-  '[&::-webkit-scrollbar]:w-2.5',
-  '[&::-webkit-scrollbar-track]:bg-transparent',
-  '[&::-webkit-scrollbar-thumb]:rounded-full',
-  '[&::-webkit-scrollbar-thumb]:border-[3px]',
-  '[&::-webkit-scrollbar-thumb]:border-transparent',
-  '[&::-webkit-scrollbar-thumb]:bg-[color-mix(in_srgb,var(--color-outline)_74%,transparent)]',
-  '[&::-webkit-scrollbar-thumb]:bg-clip-content',
-  '[&::-webkit-scrollbar-thumb:hover]:border-2',
-  '[&::-webkit-scrollbar-thumb:hover]:bg-[color-mix(in_srgb,var(--color-outline)_90%,transparent)]',
-].join(' ')
+const CHAT_SCROLL_AREA_CLASS = 'chat-scroll-area topbar-scroll-fade scrollbar-autohide'
 const CHAT_RENDER_ITEM_CLASS = [
   'chat-render-item',
 ].join(' ')
@@ -1710,9 +1691,43 @@ export function isRenderItemFullyVisibleInChatScroller(renderItem: HTMLElement) 
     itemRect.right <= scrollerRect.right
 }
 
+type SessionScrollAnchor = {
+  itemKey: string
+  // CSS pixels relative to the scroller, including a partially clipped row.
+  offset: number
+}
+
 type SessionScrollSnapshot = {
   scrollTop: number
   wasAtBottom: boolean
+  anchor?: SessionScrollAnchor
+}
+
+type ScrollSnapshotBoundaryProps = {
+  sessionId: string | null | undefined
+  onLeave: () => void
+  children: ReactNode
+}
+
+// Read the outgoing DOM before React replaces it. A scroll event snapshot can
+// be stale after async layout; hook cleanups on updates run after DOM mutations.
+class ScrollSnapshotBoundary extends Component<ScrollSnapshotBoundaryProps> {
+  getSnapshotBeforeUpdate(previous: ScrollSnapshotBoundaryProps) {
+    if (previous.sessionId !== this.props.sessionId) previous.onLeave()
+    return null
+  }
+
+  componentDidUpdate() {
+    // React requires this lifecycle when getSnapshotBeforeUpdate is used.
+  }
+
+  componentWillUnmount() {
+    this.props.onLeave()
+  }
+
+  render() {
+    return this.props.children
+  }
 }
 
 type VirtualViewport = {
@@ -1765,9 +1780,19 @@ function rememberSessionScroll(sessionId: string, element: HTMLElement, wasAtBot
     }
   }
 
+  const containerTop = element.getBoundingClientRect().top
+  const firstVisibleRow = !wasAtBottom && [...element.querySelectorAll<HTMLElement>('[data-chat-render-item-key]')]
+    .find((row) => {
+      const rect = row.getBoundingClientRect()
+      return rect.height > 0 && rect.bottom > containerTop && rect.top < containerTop + element.clientHeight
+    })
   sessionScrollSnapshots.set(sessionId, {
     scrollTop: element.scrollTop,
     wasAtBottom,
+    anchor: firstVisibleRow ? {
+      itemKey: firstVisibleRow.dataset.chatRenderItemKey!,
+      offset: firstVisibleRow.getBoundingClientRect().top - containerTop,
+    } : undefined,
   })
 }
 
@@ -2021,7 +2046,7 @@ function estimateMessageHeight(message: UIMessage): number {
     case 'assistant_text':
       return estimateTextHeight(message.content, 44)
     case 'thinking':
-      return estimateTextHeight(message.content, 40)
+      return 30
     case 'tool_use':
       return clampNumber(92 + Math.ceil(getMessageContentWeight(message) / 120) * 18, 72, 2200)
     case 'tool_result':
@@ -2046,7 +2071,7 @@ function estimateMessageHeight(message: UIMessage): number {
  *  A group only renders its rows while it is still running, and a running group
  *  sits at the scroll anchor where items are mounted and measured — so estimates
  *  are only ever consulted for the settled, collapsed form, which is this line. */
-const ACTIVITY_GROUP_COLLAPSED_HEIGHT = 34
+const ACTIVITY_GROUP_COLLAPSED_HEIGHT = 28
 /** Avatar row plus two text lines, plus the turn's padding-bottom. */
 const TEAM_CARD_HEIGHT = 86
 /** Collapsed coordination disclosure below the card adds one compact row. */
@@ -2094,6 +2119,70 @@ function getMessageMetricSignature(message: UIMessage): string {
     case 'task_summary':
       return `${message.type}:${message.tasks.length}:${message.tasks.map((task) => task.id).join(',')}`
   }
+}
+
+/**
+ * Move measured heights from rows that disappeared to rows that appeared with
+ * the same reload signature, in order. Rows that kept their key are untouched.
+ *
+ * A transcript reload after a reply, or a checkpoint refresh, can hand the same
+ * messages back under new ids. Heights are keyed by id, so those rows would
+ * fall back to estimates, and in a tool-heavy session the estimates run far
+ * above the collapsed rows that were measured: the same scrollTop then lands
+ * many turns above the tail (#1652, #1662).
+ */
+export function carryMeasuredHeightsToRenamedItems(
+  heights: Map<string, number>,
+  previousKeys: string[],
+  previousSignatures: string[],
+  nextKeys: string[],
+  nextSignatures: string[],
+): number {
+  if (previousKeys.length === 0 || previousKeys === nextKeys) return 0
+  const nextKeySet = new Set(nextKeys)
+  const orphanedHeightsBySignature = new Map<string, number[]>()
+  previousKeys.forEach((key, index) => {
+    if (nextKeySet.has(key)) return
+    const height = heights.get(key)
+    const signature = previousSignatures[index]
+    if (height === undefined || signature === undefined) return
+    const queue = orphanedHeightsBySignature.get(signature)
+    if (queue) queue.push(height)
+    else orphanedHeightsBySignature.set(signature, [height])
+  })
+  if (orphanedHeightsBySignature.size === 0) return 0
+
+  const previousKeySet = new Set(previousKeys)
+  let carried = 0
+  nextKeys.forEach((key, index) => {
+    if (previousKeySet.has(key) || heights.has(key)) return
+    const height = orphanedHeightsBySignature.get(nextSignatures[index] ?? '')?.shift()
+    if (height === undefined) return
+    heights.set(key, height)
+    carried += 1
+  })
+  return carried
+}
+
+// Metric signatures summarize lengths for cheap estimates, not row identity:
+// equal-length Markdown can have different geometry. Include disclosure state
+// because renamed thinking/result rows may remount collapsed after being open.
+function getRenderItemReloadSignature(item: RenderItem): string {
+  if (item.kind !== 'message') return JSON.stringify(item)
+  const message = item.message
+  const expanded = message.type === 'thinking' || message.type === 'tool_result'
+    ? getDisclosure(message.id) ?? false
+    : false
+  return JSON.stringify([{ ...message, id: undefined, timestamp: undefined }, expanded])
+}
+
+function haveSameRenderItemKeys(previous: string[], next: string[]): boolean {
+  if (previous === next) return true
+  if (previous.length !== next.length) return false
+  for (let index = 0; index < next.length; index += 1) {
+    if (previous[index] !== next[index]) return false
+  }
+  return true
 }
 
 function getRenderItemMetricSignature(item: RenderItem): string {
@@ -2190,6 +2279,7 @@ function buildVirtualTranscriptWindow(
   measuredHeights: Map<string, number>,
   viewport: VirtualViewport,
   overscanPx: number,
+  anchor?: SessionScrollAnchor | null,
 ): VirtualTranscriptWindow {
   const offsets = buildVirtualItemOffsets(itemKeys, metrics, measuredHeights)
   const totalHeight = offsets[renderItems.length] ?? 0
@@ -2206,7 +2296,13 @@ function buildVirtualTranscriptWindow(
 
   const viewportHeight = viewport.viewportHeight || VIRTUAL_DEFAULT_VIEWPORT_HEIGHT
   const maxScrollTop = Math.max(0, totalHeight - viewportHeight)
-  const scrollTop = clampNumber(viewport.scrollTop, 0, maxScrollTop)
+  const anchorIndex = anchor ? itemKeys.indexOf(anchor.itemKey) : -1
+  // Keep the saved row mounted even if its async content is temporarily shorter
+  // than the saved intra-row offset. DOM alignment below owns the final pixels.
+  const anchorTop = anchorIndex >= 0
+    ? offsets[anchorIndex]! + Math.min(-anchor!.offset, offsets[anchorIndex + 1]! - offsets[anchorIndex]! - 1)
+    : viewport.scrollTop
+  const scrollTop = clampNumber(anchorTop, 0, maxScrollTop)
   const windowTop = Math.max(0, scrollTop - overscanPx)
   const windowBottom = Math.min(totalHeight, scrollTop + viewportHeight + overscanPx)
   const startIndex = findVirtualStartIndex(offsets, windowTop)
@@ -2334,6 +2430,7 @@ const MeasuredRenderItem = memo(function MeasuredRenderItem({
 
 export function MessageList({
   sessionId,
+  visible = true,
   compact = false,
   mobileLayout = false,
   decisionsInComposer = false,
@@ -2350,6 +2447,9 @@ export function MessageList({
   )
   const sessionState = useChatStore((s) =>
     resolvedSessionId ? s.sessions[resolvedSessionId] : undefined,
+  )
+  const unreadCompletion = useChatStore((s) =>
+    resolvedSessionId ? s.unreadCompletions.get(resolvedSessionId) : undefined,
   )
   const branchSession = useSessionStore((s) => s.branchSession)
   const reloadHistory = useChatStore((s) => s.reloadHistory)
@@ -2374,6 +2474,7 @@ export function MessageList({
   const activeTeamStartedAt = useTeamStore((s) => (
     resolvedSessionId ? s.activeTeamStartedAtBySession[resolvedSessionId] : undefined
   ))
+  const interruptedTeamName = useTeamPlanStore(interruptedTeamNameOf(resolvedSessionId))
   const teamSnapshot = useMemo(() => {
     const snapshots = teamWorkbench?.snapshots
     return snapshots?.length
@@ -2395,7 +2496,8 @@ export function MessageList({
   }, [teamSnapshot])
   const addToast = useUIStore((s) => s.addToast)
   const messages = sessionState?.messages ?? EMPTY_MESSAGES
-  const checkpointHistoryReady = sessionState?.historyStatus === 'ready' && sessionState?.historyHydrated === true
+  const checkpointHistoryHydrated = sessionState?.historyHydrated === true
+  const checkpointHistoryReady = checkpointHistoryHydrated && sessionState?.historyStatus === 'ready'
   const chatState = sessionState?.chatState ?? 'idle'
   const isPreparingTurn = Boolean(sessionState?.isPreparingTurn)
   const historyMutationEpoch = sessionState?.historyMutationEpoch ?? 0
@@ -2437,13 +2539,15 @@ export function MessageList({
   const messageListRef = useRef<HTMLDivElement>(null)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const scrollContentRef = useRef<HTMLDivElement>(null)
-  const [initialVirtualItemHeights] = useState(() =>
-    resolvedSessionId ? getHeightsForSession(resolvedSessionId, appearanceSignature) : new Map<string, number>(),
-  )
-  const virtualItemHeightsRef = useRef(initialVirtualItemHeights)
-  const virtualItemMetricCacheRef = useRef<Map<string, VirtualRenderItemMetric>>(
-    resolvedSessionId ? getMetricsForSession(resolvedSessionId) : new Map<string, VirtualRenderItemMetric>(),
-  )
+  // Select session caches during render, before child layout effects measure.
+  // Rebinding a shared ref in the parent effect writes the new rows into the
+  // outgoing session's cache and loses their initial measurements.
+  const virtualItemHeights = useMemo(() => resolvedSessionId
+    ? getHeightsForSession(resolvedSessionId)
+    : new Map<string, number>(), [resolvedSessionId])
+  const virtualItemMetricCache = useMemo(() => resolvedSessionId
+    ? getMetricsForSession(resolvedSessionId)
+    : new Map<string, VirtualRenderItemMetric>(), [resolvedSessionId])
   const liveFollowFrameRef = useRef<number | null>(null)
   const navigationHighlightTimerRef = useRef<number | null>(null)
   const workspaceOriginRestoreFrameRef = useRef<number | null>(null)
@@ -2453,6 +2557,8 @@ export function MessageList({
   const lastAutoScrollAtRef = useRef(0)
   const lastContentResizeFollowHeightRef = useRef<number | null>(null)
   const shouldAutoScrollRef = useRef(true)
+  const restoringBottomRef = useRef(false)
+  const restoringScrollAnchorRef = useRef<SessionScrollAnchor | null>(null)
   const isProgrammaticScrollingRef = useRef(false)
   const ignoreProgrammaticScrollUntilRef = useRef(0)
   const ignoreProgrammaticScrollTopRef = useRef<number | null>(null)
@@ -2467,19 +2573,12 @@ export function MessageList({
     streamingToolInput,
   })
   const t = useTranslation()
-  // Keep disclosure choices across virtualized row remounts and later turns.
+  // 展开状态按会话和落盘检查点保存，不随消息行 ID 变化。
   const [expandedChangeCards, setExpandedChangeCards] = useState<Record<string, boolean>>({})
-  const [turnChangeCards, setTurnChangeCards] = useState<TurnChangeCardModel[]>([])
-  const [turnChangeLoadError, setTurnChangeLoadError] = useState<string | null>(null)
-  const [workspaceChangesFallback, setWorkspaceChangesFallback] = useState<{
-    sessionId: string
-    files: WorkspaceChangedFile[] | null
-  } | null>(null)
   const [turnActionErrors, setTurnActionErrors] = useState<Record<string, string>>({})
-  const [isLoadingTurnChangeCards, setIsLoadingTurnChangeCards] = useState(false)
   const [branchingMessageId, setBranchingMessageId] = useState<string | null>(null)
   const [rewindingTurnId, setRewindingTurnId] = useState<string | null>(null)
-  const [turnUndoConfirmTargetId, setTurnUndoConfirmTargetId] = useState<string | null>(null)
+  const [turnUndoConfirmTarget, setTurnUndoConfirmTarget] = useState<{ sessionId: string; checkpointId: string } | null>(null)
   const [isAwayFromLatest, setIsAwayFromLatest] = useState(false)
   const [virtualViewport, setVirtualViewport] = useState<VirtualViewport>({
     scrollTop: SCROLL_BOTTOM_SENTINEL,
@@ -2501,6 +2600,11 @@ export function MessageList({
     Boolean(sessionState?.activeToolUseId) ||
     Boolean(sessionState?.activeToolName)
   const isLean = useSessionStore(state => state.sessions.some(session => session.id === resolvedSessionId && session.agentProfile === 'lean'))
+  const isAntigravityRuntime = useSessionRuntimeStore(state => Boolean(resolvedSessionId && state.selections[resolvedSessionId]?.providerId === ANTIGRAVITY_ACP_PROVIDER_ID))
+  const isAntigravitySession = useSessionStore(state => state.sessions.some(session => session.id === resolvedSessionId && session.runtimeProviderId === ANTIGRAVITY_ACP_PROVIDER_ID))
+  const isAntigravity = isAntigravityRuntime || isAntigravitySession
+  const supportsTurnFileChanges = !isDirectAgentSession
+  const supportsTurnRewind = !isDirectAgentSession && !isAntigravity
   const branchActionsDisabled = isLean || isDirectAgentSession || turnInProgress || hasRunningBackgroundTasks
   const hasCompactingDivider = messages.some((message) =>
     message.type === 'compact_summary' && message.phase === 'compacting')
@@ -2560,6 +2664,8 @@ export function MessageList({
   }, [])
 
   const scrollToBottom = useCallback(() => {
+    restoringScrollAnchorRef.current = null
+    restoringBottomRef.current = true
     shouldAutoScrollRef.current = true
     isProgrammaticScrollingRef.current = true
     ignoreProgrammaticScrollUntilRef.current = performance.now() + 250
@@ -2622,20 +2728,35 @@ export function MessageList({
     })
   }, [resolvedSessionId])
 
+  const releaseBottomRestoration = useCallback(() => {
+    restoringBottomRef.current = false
+    // A reader action can arrive between ResizeObserver and its queued frame.
+    // Cancel only idle restoration; live output keeps its existing follow rules.
+    if (!shouldFollowContentResize && liveFollowFrameRef.current !== null) {
+      cancelAnimationFrame(liveFollowFrameRef.current)
+      liveFollowFrameRef.current = null
+    }
+  }, [shouldFollowContentResize])
+
   const flushMeasuredHeightVersion = useCallback(() => {
     setMeasuredItemsVersion((version) => version + 1)
   }, [])
 
   const handleVirtualItemHeightChange = useCallback((itemKey: string, height: number, initial = false) => {
     const measuredHeight = clampNumber(height, VIRTUAL_MIN_ITEM_HEIGHT, VIRTUAL_MAX_ITEM_HEIGHT)
-    const previousHeight = virtualItemHeightsRef.current.get(itemKey)
+    const previousHeight = virtualItemHeights.get(itemKey)
     if (
       previousHeight !== undefined &&
       Math.abs(previousHeight - measuredHeight) <= RESIZE_OBSERVER_JITTER_MAX_DELTA_PX
     ) return
 
-    virtualItemHeightsRef.current.set(itemKey, measuredHeight)
-    if (hasPendingPermissionCard && shouldAutoScrollRef.current) {
+    virtualItemHeights.set(itemKey, measuredHeight)
+    // A row changing height while the reader follows the tail moves the bottom.
+    // Re-pin whatever caused it (a permission card, a reloaded transcript
+    // measuring in after the reply, a tool result settling), not only live
+    // output: content-resize follow is otherwise off in idle reading sessions.
+    // Growth the reader just asked for by opening a block stays theirs (#1177).
+    if (shouldAutoScrollRef.current && performance.now() >= disclosureLayoutUntilRef.current) {
       requestLiveFollow()
     }
 
@@ -2643,13 +2764,19 @@ export function MessageList({
     // offsets and restore the reading anchor in the same frame as the new height.
     if (initial) flushMeasuredHeightVersion()
     else flushSync(flushMeasuredHeightVersion)
-  }, [flushMeasuredHeightVersion, hasPendingPermissionCard, requestLiveFollow])
+  }, [flushMeasuredHeightVersion, requestLiveFollow, virtualItemHeights])
 
   const updateAutoScrollState = useCallback(() => {
     // Ignore scroll events triggered by our own programmatic scrolling to
     // prevent the jump-to-latest button from flickering during auto-scroll.
     const container = scrollContainerRef.current
     if (!container) return
+    if (restoringScrollAnchorRef.current) {
+      // Native anchoring/scroll clamping can emit scroll during remeasurement.
+      // Only an explicit reader action ends restoration, not a timer or resize.
+      syncVirtualViewportFromContainer(container)
+      return
+    }
     const matchesProgrammaticScrollTop =
       ignoreProgrammaticScrollTopRef.current !== null &&
       Math.abs(container.scrollTop - ignoreProgrammaticScrollTopRef.current) < 1
@@ -2668,12 +2795,13 @@ export function MessageList({
     }
     syncVirtualViewportFromContainer(container)
     const isAtBottom = isNearScrollBottom(container)
-    const isPermissionLayoutShift =
-      hasPendingPermissionCard &&
+    const isFollowingLayoutShift =
       shouldAutoScrollRef.current &&
       !isAtBottom &&
-      performance.now() >= userScrollIntentUntilRef.current
-    if (isPermissionLayoutShift) return
+      (restoringBottomRef.current || (
+        hasPendingPermissionCard && performance.now() >= userScrollIntentUntilRef.current
+      ))
+    if (isFollowingLayoutShift) return
 
     shouldAutoScrollRef.current = isAtBottom
     setIsAwayFromLatest(!isAtBottom)
@@ -2699,6 +2827,8 @@ export function MessageList({
     const target = event.target
     if (!(target instanceof Element) || !target.closest(CHAT_DISCLOSURE_SELECTOR)) return
 
+    releaseBottomRestoration()
+    restoringScrollAnchorRef.current = null
     disclosureLayoutUntilRef.current = performance.now() + DISCLOSURE_FOLLOW_SUPPRESS_MS
 
     // Suppression only covers the resize frame. Once the block is open the
@@ -2716,11 +2846,13 @@ export function MessageList({
       setIsAwayFromLatest(!atBottom)
       syncVirtualViewportFromContainer(container)
     })
-  }, [syncVirtualViewportFromContainer])
+  }, [releaseBottomRestoration, syncVirtualViewportFromContainer])
 
   const markUserScrollIntent = useCallback(() => {
+    releaseBottomRestoration()
+    restoringScrollAnchorRef.current = null
     userScrollIntentUntilRef.current = performance.now() + USER_SCROLL_INTENT_WINDOW_MS
-  }, [])
+  }, [releaseBottomRestoration])
 
   const handleWheelScrollIntent = useCallback((event: { deltaY: number }) => {
     markUserScrollIntent()
@@ -2753,15 +2885,12 @@ export function MessageList({
   useLayoutEffect(() => {
     if (lastSessionIdRef.current !== resolvedSessionId) {
       const snapshot = resolvedSessionId ? sessionScrollSnapshots.get(resolvedSessionId) : undefined
+      restoringScrollAnchorRef.current = snapshot?.wasAtBottom ? null : snapshot?.anchor ?? null
       shouldAutoScrollRef.current = snapshot?.wasAtBottom ?? true
+      restoringBottomRef.current = shouldAutoScrollRef.current
       lastSessionIdRef.current = resolvedSessionId
       setProgrammaticNavigationItemId(null)
-      virtualItemHeightsRef.current = resolvedSessionId
-        ? getHeightsForSession(resolvedSessionId, appearanceSignature)
-        : new Map<string, number>()
-      virtualItemMetricCacheRef.current = resolvedSessionId
-        ? getMetricsForSession(resolvedSessionId)
-        : new Map<string, VirtualRenderItemMetric>()
+      if (resolvedSessionId) getHeightsForSession(resolvedSessionId, appearanceSignature)
       lastContentResizeFollowHeightRef.current = null
       if (liveFollowFrameRef.current !== null) {
         cancelAnimationFrame(liveFollowFrameRef.current)
@@ -2771,9 +2900,11 @@ export function MessageList({
 
       const container = scrollContainerRef.current
       if (container && snapshot && !snapshot.wasAtBottom) {
-        ignoreProgrammaticScrollUntilRef.current = performance.now() + 250
-        ignoreProgrammaticScrollTopRef.current = snapshot.scrollTop
-        setScrollTopWithoutLayoutRead(container, snapshot.scrollTop)
+        if (!snapshot.anchor) {
+          ignoreProgrammaticScrollUntilRef.current = performance.now() + 250
+          ignoreProgrammaticScrollTopRef.current = snapshot.scrollTop
+          setScrollTopWithoutLayoutRead(container, snapshot.scrollTop)
+        }
         setVirtualViewport((current) => ({
           scrollTop: snapshot.scrollTop,
           viewportHeight: container.clientHeight || current.viewportHeight || VIRTUAL_DEFAULT_VIEWPORT_HEIGHT,
@@ -2872,7 +3003,16 @@ export function MessageList({
         }
         lastContentResizeFollowHeightRef.current = nextHeight
       }
-      if (!shouldFollowContentResize) return
+      if (restoringScrollAnchorRef.current) {
+        // Non-virtual rows can settle after the switch's layout effect too.
+        // Reapply the saved reading anchor before paint, as measured rows do.
+        flushSync(flushMeasuredHeightVersion)
+        return
+      }
+      // Short lists have no measured-row callback. Keep a restored tail pinned
+      // through late layout, until the reader interacts with the transcript.
+      // Idle disclosures can fetch more content long after their click frame.
+      if (!shouldFollowContentResize && !restoringBottomRef.current) return
       if (!shouldAutoScrollRef.current) return
       // The reader just opened something: the growth is theirs, not the model's.
       if (performance.now() < disclosureLayoutUntilRef.current) return
@@ -2881,7 +3021,7 @@ export function MessageList({
     observer.observe(content)
 
     return () => observer.disconnect()
-  }, [requestLiveFollow, shouldFollowContentResize])
+  }, [flushMeasuredHeightVersion, requestLiveFollow, shouldFollowContentResize])
 
   // Touch-H5 only: the visual-viewport fit (touchH5.ts) shrinks the scroll
   // container when the soft keyboard opens. If the user was reading the tail,
@@ -2944,14 +3084,57 @@ export function MessageList({
     () => buildTurnCompletionByMessageId(deferredMessages, { turnActive: chatState !== 'idle' }),
     [deferredMessages, chatState],
   )
-  const latestCompletedTurnId =
-    completedTurnTargets.length > 0
-      ? completedTurnTargets[completedTurnTargets.length - 1]?.messageId ?? null
-      : null
-  const visibleTurnChangeCards = hasRunningBackgroundTasks ? EMPTY_TURN_CHANGE_CARDS : turnChangeCards
+  const latestTurnCompletionMessageId = useMemo(() => {
+    for (let i = renderItems.length - 1; i >= 0; i -= 1) {
+      const candidate = renderItems[i]
+      if (candidate?.kind === 'message' && turnCompletionByMessageId.has(candidate.message.id)) {
+        return candidate.message.id
+      }
+    }
+    return null
+  }, [renderItems, turnCompletionByMessageId])
+  const waitingForReconnect = sessionState?.connectionState === 'reconnecting' || sessionState?.awaitingReconnectSync === true
+  const turnCheckpointQueryPaused = !checkpointHistoryReady || !supportsTurnFileChanges || turnInProgress ||
+    hasRunningBackgroundTasks || waitingForReconnect || sessionState?.awaitingStopIdle === true
+  const historyWindowed = sessionState?.historyWindowed === true
+  const turnTargetsCurrent = deferredMessages === messages
+  const checkpointRequest = useMemo(() => {
+    if (!resolvedSessionId || turnCheckpointQueryPaused || !turnTargetsCurrent || completedTurnTargets.length === 0) return null
+    return { sessionId: resolvedSessionId, historyMutationEpoch, historyWindowed, targets: completedTurnTargets }
+  }, [completedTurnTargets, historyMutationEpoch, historyWindowed, resolvedSessionId, turnCheckpointQueryPaused, turnTargetsCurrent])
+  const [checkpointResult, setCheckpointResult] = useState<({ request: NonNullable<typeof checkpointRequest> } & (
+    | { kind: 'ready'; cards: TurnChangeCardModel[] }
+    | { kind: 'over-budget'; files: WorkspaceChangedFile[] | null; truncated: boolean }
+    | { kind: 'error'; message: string }
+  )) | null>(null)
+  // 上次结果可以继续阅读；只有当前请求的结果才可以用于撤销。
+  const currentCheckpointResult = checkpointResult?.request === checkpointRequest ? checkpointResult : null
+  const turnUndoBlocked = !supportsTurnRewind || currentCheckpointResult?.kind !== 'ready'
+  const turnChangeLoadError = currentCheckpointResult?.kind === 'error' ? currentCheckpointResult.message : null
+  const workspaceChangesFallback = currentCheckpointResult?.kind === 'over-budget' ? currentCheckpointResult : null
+  // 断线会重置 historyHydrated，但不会清空正在显示的行；沿用这些行的只读卡片。
+  const canRetainTurnCards = supportsTurnFileChanges && (!turnTargetsCurrent || completedTurnTargets.length > 0)
+  const turnChangeCards = useMemo(() => {
+    if (!canRetainTurnCards || checkpointResult?.kind !== 'ready' || checkpointResult.request.sessionId !== resolvedSessionId) {
+      return EMPTY_TURN_CHANGE_CARDS
+    }
+    return turnTargetsCurrent && checkpointResult.request.targets === completedTurnTargets
+      ? checkpointResult.cards
+      : rebindTurnChangeCards(checkpointResult.cards, messages)
+  }, [canRetainTurnCards, checkpointResult, completedTurnTargets, messages, resolvedSessionId, turnTargetsCurrent])
+  const getConversationImages = useCallback(() => resolvedSessionId ? resolveConversationImages(
+    useChatStore.getState().sessions[resolvedSessionId]?.messages ?? EMPTY_MESSAGES,
+    {
+      sessionId: resolvedSessionId,
+      baseUrl: getServerBaseUrl(),
+      workDir: useWorkspaceContentStore.getState().statusBySession[resolvedSessionId]?.workDir,
+      imageLabel: t('assistantOutputs.kind.image'),
+      changedFilesByTurnId: new Map(turnChangeCards.map((card) => [card.target.messageId, card.checkpoint.code.filesChanged])),
+    },
+  ) : [], [resolvedSessionId, t, turnChangeCards])
   const turnCardsByRenderIndex = useMemo(
-    () => buildTurnCardInsertionMap(renderItems, visibleTurnChangeCards),
-    [renderItems, visibleTurnChangeCards],
+    () => buildTurnCardInsertionMap(renderItems, turnChangeCards),
+    [renderItems, turnChangeCards],
   )
   const changedFilesByRenderIndex = useMemo(
     () => buildChangedFilesByRenderIndex(renderItems, turnChangeCards),
@@ -2964,20 +3147,31 @@ export function MessageList({
     () => buildTurnOutputOwnerIndexes(renderItems, turnChangeCards),
     [renderItems, turnChangeCards],
   )
+  const toolErrorSeverityMap = useMemo(
+    () => classifyTurnToolErrors(messages, toolResultMap, { turnActive: chatState !== 'idle' }),
+    [chatState, messages, toolResultMap],
+  )
   const hasTrailingStreamingItem = streamingText.trim().length > 0
   const turnRailPositions = useMemo(
     () => buildTurnRailPositions(renderItems, { hasTrailingStreamingItem }),
     [renderItems, hasTrailingStreamingItem],
   )
   const streamingRailPosition = trailingStreamingRailPosition(turnRailPositions)
-  // The rail is the progress indicator: whichever segment the turn is currently
-  // working in carries the running state, so it sits next to the work it
-  // describes instead of in a separate strip somewhere else on screen.
+  const tailRenderItem = renderItems[renderItems.length - 1]
+  const hasLiveActivityStrip =
+    chatState !== 'idle' &&
+    !hasTrailingStreamingItem &&
+    tailRenderItem?.kind === 'tool_group' &&
+    !(tailRenderItem.toolCalls.length > 0 && tailRenderItem.toolCalls.every((toolCall) => toolCall.toolName === 'Agent'))
+  // Keep one calm live indicator: when the tail activity group already renders
+  // its live shimmer strip, don't stack a second competing status line beneath it.
   const showsTurnStatusLine = hasApiRetry
     || hasStreamingFallback
     || isPreparingTurn
-    || chatState === 'tool_executing'
-    || (chatState === 'thinking' && !activeThinkingId)
+    || (!hasLiveActivityStrip && (
+      chatState === 'tool_executing' ||
+      (chatState === 'thinking' && !activeThinkingId)
+    ))
   const renderItemKeys = useMemo(
     () => renderItems.map(getRenderItemKey),
     [renderItems],
@@ -3005,11 +3199,43 @@ export function MessageList({
   useLayoutEffect(() => {
     committedGroupKeys.current = { sessionId: resolvedSessionId, byTool: groupMountKeys.byTool }
   }, [groupMountKeys, resolvedSessionId])
+  const committedChangeCardRows = useRef<{
+    sessionId: typeof resolvedSessionId
+    hosts: Map<string, { itemKey: string; mountKey: string }>
+  }>({ sessionId: resolvedSessionId, hosts: new Map() })
+  const changeCardMounts = useMemo(() => {
+    const hosts = new Map<string, { itemKey: string; mountKey: string }>()
+    const aliases = new Map<string, string>()
+    if (turnCardsByRenderIndex.size === 0) return { hosts, aliases }
+    const previous = committedChangeCardRows.current
+    const used = new Set([...renderItemKeys, ...groupMountKeys.keys.values()])
+    for (const [index, cards] of turnCardsByRenderIndex) {
+      const item = renderItems[index]!
+      if (item.kind !== 'message' || item.message.type !== 'assistant_text') continue
+      const card = cards.find(card => card.checkpoint.code.available)
+      if (!card) continue
+      const checkpointId = card.checkpoint.target.targetUserMessageId
+      const itemKey = renderItemKeys[index]!
+      const prior = previous.sessionId === resolvedSessionId ? previous.hosts.get(checkpointId) : undefined
+      // 旧答复行已经被替换时，让同一检查点的卡片留在原 DOM，保住浏览器的滚动锚点。
+      const retained = prior && (prior.itemKey === itemKey || !used.has(prior.itemKey)) && !used.has(prior.mountKey)
+      const mountKey = retained ? prior.mountKey : itemKey
+      if (retained) {
+        used.add(mountKey)
+        aliases.set(itemKey, mountKey)
+      }
+      hosts.set(checkpointId, { itemKey, mountKey })
+    }
+    return { hosts, aliases }
+  }, [groupMountKeys, renderItemKeys, renderItems, resolvedSessionId, turnCardsByRenderIndex])
+  useLayoutEffect(() => {
+    committedChangeCardRows.current = { sessionId: resolvedSessionId, hosts: changeCardMounts.hosts }
+  }, [changeCardMounts, resolvedSessionId])
   const renderItemMetrics = useMemo(
     () => renderItems.map((item, index) => {
       const key = renderItemKeys[index]!
       const signature = getRenderItemMetricSignature(item)
-      const cached = virtualItemMetricCacheRef.current.get(key)
+      const cached = virtualItemMetricCache.get(key)
       if (cached?.signature === signature) return cached
 
       const metric = {
@@ -3017,11 +3243,49 @@ export function MessageList({
         contentWeight: getRenderItemContentWeight(item),
         estimatedHeight: estimateRenderItemHeight(item),
       }
-      virtualItemMetricCacheRef.current.set(key, metric)
+      virtualItemMetricCache.set(key, metric)
       return metric
     }),
-    [renderItemKeys, renderItems],
+    [renderItemKeys, renderItems, virtualItemMetricCache],
   )
+  // Compare against the last committed list, so an interrupted render cannot
+  // become the source of measured geometry for a later history reload.
+  const previousRenderItemsRef = useRef<{
+    sessionId: string | null | undefined
+    keys: string[]
+    items: RenderItem[]
+  }>({ sessionId: resolvedSessionId, keys: [], items: [] })
+  useMemo(() => {
+    const previous = previousRenderItemsRef.current
+    if (previous.sessionId !== resolvedSessionId || haveSameRenderItemKeys(previous.keys, renderItemKeys)) return
+    carryMeasuredHeightsToRenamedItems(
+      virtualItemHeights,
+      previous.keys,
+      previous.items.map(getRenderItemReloadSignature),
+      renderItemKeys,
+      renderItems.map(getRenderItemReloadSignature),
+    )
+  }, [renderItemKeys, renderItems, resolvedSessionId, virtualItemHeights])
+  useLayoutEffect(() => {
+    previousRenderItemsRef.current = { sessionId: resolvedSessionId, keys: renderItemKeys, items: renderItems }
+  }, [renderItemKeys, renderItems, resolvedSessionId])
+  // A history reload or checkpoint refresh after a reply rewrites the rows while
+  // the chat is idle, where neither the streaming follow nor the message-count
+  // follow runs. A reader who was at the bottom stays there.
+  const lastFollowedRenderItemKeysRef = useRef<{
+    sessionId: string | null | undefined
+    keys: string[]
+  }>({ sessionId: resolvedSessionId, keys: renderItemKeys })
+  useEffect(() => {
+    const previous = lastFollowedRenderItemKeysRef.current
+    lastFollowedRenderItemKeysRef.current = { sessionId: resolvedSessionId, keys: renderItemKeys }
+    // Same rows under the same keys (a streaming delta, a status tick) are
+    // followed by the live paths above; only rows added, removed or renamed
+    // need this one.
+    if (previous.sessionId !== resolvedSessionId || haveSameRenderItemKeys(previous.keys, renderItemKeys)) return
+    if (!shouldAutoScrollRef.current) return
+    requestLiveFollow()
+  }, [renderItemKeys, requestLiveFollow, resolvedSessionId])
   const conversationNavigationItems = useMemo(() => {
     const sources = renderItems.flatMap((item, renderIndex) => item.kind === 'message'
       ? [{
@@ -3033,17 +3297,84 @@ export function MessageList({
 
     return buildConversationNavigationItems(sources)
   }, [renderItems])
+  const scrollAnchor = lastSessionIdRef.current !== resolvedSessionId
+    ? (resolvedSessionId ? sessionScrollSnapshots.get(resolvedSessionId)?.anchor : null)
+    : restoringScrollAnchorRef.current
   const virtualTranscriptWindow = useMemo(
     () => buildVirtualTranscriptWindow(
       renderItems,
       renderItemKeys,
       renderItemMetrics,
-      virtualItemHeightsRef.current,
+      virtualItemHeights,
       virtualViewport,
       VIRTUAL_OVERSCAN_PX,
+      scrollAnchor,
     ),
-    [measuredItemsVersion, renderItemKeys, renderItemMetrics, renderItems, virtualViewport],
+    [measuredItemsVersion, renderItemKeys, renderItemMetrics, renderItems, scrollAnchor, virtualItemHeights, virtualViewport],
   )
+
+  const unreadReplyId = useMemo(
+    () => visible && unreadCompletion ? resolveUnreadCompletion(messages, unreadCompletion)?.id : undefined,
+    [visible, messages, unreadCompletion],
+  )
+  useEffect(() => {
+    if (!unreadReplyId || !unreadCompletion || !resolvedSessionId || typeof IntersectionObserver === 'undefined') return
+    const reply = Array.from(scrollContentRef.current?.querySelectorAll<HTMLElement>('[data-chat-render-item-key]') ?? [])
+      .find(element => element.dataset.chatRenderItemKey === unreadReplyId)
+      ?.querySelector('[data-chat-selectable-message="assistant"]')
+    if (!reply) return
+
+    // Hidden tabs and the trajectory view keep their transcripts mounted. Only
+    // acknowledge a reply once its row enters the focused window's viewport.
+    let active = true
+    const observer = new IntersectionObserver(entries => {
+      const entry = entries[entries.length - 1]
+      if (active && entry?.isIntersecting && entry.intersectionRect.height > 0 && entry.intersectionRect.width > 0 &&
+        document.visibilityState === 'visible' && document.hasFocus()) {
+        useChatStore.getState().markSessionCompletionRead(resolvedSessionId, unreadCompletion)
+      }
+    }, { threshold: [0, 0.001] })
+    const observeAgain = () => {
+      observer.disconnect()
+      observer.takeRecords()
+      observer.observe(reply)
+    }
+    observer.observe(reply)
+    window.addEventListener('focus', observeAgain)
+    document.addEventListener('visibilitychange', observeAgain)
+    return () => {
+      active = false
+      observer.disconnect()
+      window.removeEventListener('focus', observeAgain)
+      document.removeEventListener('visibilitychange', observeAgain)
+    }
+  }, [unreadCompletion, unreadReplyId, resolvedSessionId, virtualTranscriptWindow.items])
+
+  useLayoutEffect(() => {
+    const anchor = restoringScrollAnchorRef.current
+    const container = scrollContainerRef.current
+    if (!container || !resolvedSessionId || container.clientHeight <= 0) return
+    if (!anchor) {
+      // A large scrollbar jump mounts a different window after its scroll event.
+      // Capture that committed DOM, not the old rows still mounted in onScroll.
+      if (!shouldAutoScrollRef.current) rememberSessionScroll(resolvedSessionId, container, false)
+      return
+    }
+    const row = [...container.querySelectorAll<HTMLElement>('[data-chat-render-item-key]')]
+      .find((node) => node.dataset.chatRenderItemKey === anchor.itemKey)
+    if (!row || row.getBoundingClientRect().height <= 0) return
+    const correction = row.getBoundingClientRect().top - container.getBoundingClientRect().top - anchor.offset
+    if (Math.abs(correction) >= 1) {
+      setScrollTopWithoutLayoutRead(container, container.scrollTop + correction)
+    }
+    ignoreProgrammaticScrollTopRef.current = container.scrollTop
+    // Do not enqueue a layout update on an already aligned render. The render
+    // model can refresh without a geometry change (e.g. checkpoint hydration).
+    if (Math.abs(virtualViewport.scrollTop - container.scrollTop) >= 1 || virtualViewport.viewportHeight !== container.clientHeight) {
+      syncVirtualViewportFromContainer(container)
+    }
+    sessionScrollSnapshots.set(resolvedSessionId, { scrollTop: container.scrollTop, wasAtBottom: false, anchor })
+  }, [measuredItemsVersion, resolvedSessionId, syncVirtualViewportFromContainer, virtualTranscriptWindow, virtualViewport])
 
   useLayoutEffect(() => {
     if (previousAppearanceSignature.current === appearanceSignature) return
@@ -3059,12 +3390,12 @@ export function MessageList({
     const oldScrollTop = virtualViewport.scrollTop
     let anchorIndex = 0
     while (anchorIndex + 1 < renderItemKeys.length && oldOffsets[anchorIndex + 1]! <= oldScrollTop) anchorIndex += 1
-    virtualItemHeightsRef.current.clear()
+    virtualItemHeights.clear()
     for (const node of container.querySelectorAll<HTMLElement>('[data-virtual-message-item]')) {
       const height = node.getBoundingClientRect().height
-      if (height > 0) virtualItemHeightsRef.current.set(node.dataset.virtualMessageItem!, clampNumber(height, VIRTUAL_MIN_ITEM_HEIGHT, VIRTUAL_MAX_ITEM_HEIGHT))
+      if (height > 0) virtualItemHeights.set(node.dataset.virtualMessageItem!, clampNumber(height, VIRTUAL_MIN_ITEM_HEIGHT, VIRTUAL_MAX_ITEM_HEIGHT))
     }
-    const offsets = buildVirtualItemOffsets(renderItemKeys, renderItemMetrics, virtualItemHeightsRef.current)
+    const offsets = buildVirtualItemOffsets(renderItemKeys, renderItemMetrics, virtualItemHeights)
     const intraRowOffset = Math.max(0, oldScrollTop - (oldOffsets[anchorIndex] ?? 0))
     const rowHeight = (offsets[anchorIndex + 1] ?? 0) - (offsets[anchorIndex] ?? 0)
     const nextScrollTop = shouldAutoScrollRef.current
@@ -3075,7 +3406,7 @@ export function MessageList({
     pendingAppearanceScrollTop.current = nextScrollTop
     setVirtualViewport((current) => ({ ...current, scrollTop: nextScrollTop }))
     setMeasuredItemsVersion((version) => version + 1)
-  }, [appearanceSignature, renderItemKeys, renderItemMetrics, resolvedSessionId, virtualTranscriptWindow, virtualViewport.scrollTop])
+  }, [appearanceSignature, renderItemKeys, renderItemMetrics, resolvedSessionId, virtualItemHeights, virtualTranscriptWindow, virtualViewport.scrollTop])
 
   useLayoutEffect(() => {
     const target = pendingAppearanceScrollTop.current
@@ -3130,9 +3461,14 @@ export function MessageList({
             ? 'px-7 py-4'
             : 'px-6 py-4'
   const confirmTurnCard = useMemo(
-    () => visibleTurnChangeCards.find((card) => card.target.messageId === turnUndoConfirmTargetId) ?? null,
-    [turnUndoConfirmTargetId, visibleTurnChangeCards],
+    () => turnUndoConfirmTarget?.sessionId === resolvedSessionId
+      ? turnChangeCards.find((card) => card.checkpoint.target.targetUserMessageId === turnUndoConfirmTarget?.checkpointId) ?? null
+      : null,
+    [resolvedSessionId, turnUndoConfirmTarget, turnChangeCards],
   )
+  useEffect(() => {
+    if (turnUndoConfirmTarget && !confirmTurnCard) setTurnUndoConfirmTarget(null)
+  }, [confirmTurnCard, turnUndoConfirmTarget])
   // Undo is not reversible, so the dialog — not just the card — has to say which
   // changes it will leave behind when the checkpoint could not cover them all.
   const confirmUnverifiedSources = confirmTurnCard?.checkpoint.unverifiedChangeSources ?? []
@@ -3163,114 +3499,83 @@ export function MessageList({
   useEffect(() => {
     const liveKeys = new Set(renderItemKeys)
     let removed = false
-    for (const key of virtualItemHeightsRef.current.keys()) {
+    for (const key of virtualItemHeights.keys()) {
       if (!liveKeys.has(key)) {
-        virtualItemHeightsRef.current.delete(key)
+        virtualItemHeights.delete(key)
         removed = true
       }
     }
-    for (const key of virtualItemMetricCacheRef.current.keys()) {
+    for (const key of virtualItemMetricCache.keys()) {
       if (!liveKeys.has(key)) {
-        virtualItemMetricCacheRef.current.delete(key)
+        virtualItemMetricCache.delete(key)
       }
     }
     if (removed) setMeasuredItemsVersion((version) => version + 1)
-  }, [renderItemKeys])
+  }, [renderItemKeys, virtualItemHeights, virtualItemMetricCache])
 
   useEffect(() => {
-    if (!resolvedSessionId || !checkpointHistoryReady || completedTurnTargets.length === 0 || isDirectAgentSession) {
-      setTurnChangeCards([])
-      setTurnChangeLoadError(null)
-      setWorkspaceChangesFallback(null)
-      setIsLoadingTurnChangeCards(false)
+    if (!canRetainTurnCards) {
+      setCheckpointResult(null)
       return
     }
+    if (!checkpointRequest) return
 
-    if (hasRunningBackgroundTasks) {
-      setTurnChangeLoadError(null)
-      setWorkspaceChangesFallback(null)
-      setIsLoadingTurnChangeCards(false)
-      return
-    }
-
-    if (chatState !== 'idle') {
-      setTurnChangeLoadError(null)
-      setWorkspaceChangesFallback(null)
-      setIsLoadingTurnChangeCards(false)
-      return
-    }
-
-    let cancelled = false
+    const { sessionId, targets, historyWindowed } = checkpointRequest
     const controller = new AbortController()
-    setIsLoadingTurnChangeCards(true)
-    setTurnChangeLoadError(null)
-    setWorkspaceChangesFallback(null)
-
-    // Keep the bounded workspace evidence even if full turn previews exceed
-    // their budget. These files describe the current workspace, not a turn.
+    // 全量检查点超限时，有界的工作区状态仍可作为当前文件列表，但不归属任何回合。
     Promise.allSettled([
-      sessionsApi.getTurnCheckpoints(resolvedSessionId, { signal: controller.signal }),
-      sessionsApi.getWorkspaceStatus(resolvedSessionId, controller.signal),
+      sessionsApi.getTurnCheckpoints(sessionId, { signal: controller.signal }),
+      sessionsApi.getWorkspaceStatus(sessionId, controller.signal),
     ])
-      .then(([checkpointResult, workspaceResult]) => {
-        if (cancelled) return
-        const workspaceStatus = workspaceResult.status === 'fulfilled' ? workspaceResult.value : null
-        if (checkpointResult.status === 'rejected') {
-          setTurnChangeCards([])
-          if (isCheckpointPreviewBudgetError(checkpointResult.reason)) {
+      .then(([checkpointResponse, workspaceResponse]) => {
+        if (controller.signal.aborted) return
+        const workspaceStatus = workspaceResponse.status === 'fulfilled' ? workspaceResponse.value : null
+        if (checkpointResponse.status === 'rejected') {
+          if (isCheckpointPreviewBudgetError(checkpointResponse.reason)) {
             const files = workspaceStatus?.state === 'ok' &&
               Array.isArray(workspaceStatus.changedFiles) &&
               workspaceStatus.changedFiles.every((file) => typeof file?.path === 'string' && file.path.trim().length > 0)
               ? workspaceStatus.changedFiles
               : null
-            setWorkspaceChangesFallback({ sessionId: resolvedSessionId, files })
+            setCheckpointResult({
+              request: checkpointRequest,
+              kind: 'over-budget',
+              files,
+              truncated: files !== null && workspaceStatus?.truncated === true,
+            })
           } else {
-            setTurnChangeLoadError(getApiErrorMessage(checkpointResult.reason))
+            setCheckpointResult({ request: checkpointRequest, kind: 'error', message: getApiErrorMessage(checkpointResponse.reason) })
           }
           return
         }
-        const targetByMessageId = new Map(
-          completedTurnTargets.map((target) => [target.messageId, target] as const),
-        )
-        const targetByUserMessageIndex = new Map(
-          completedTurnTargets.map((target) => [target.userMessageIndex, target] as const),
-        )
-
-        const nextCards = normalizeTurnCheckpoints(checkpointResult.value).flatMap((checkpoint) => {
-            const target =
-              targetByMessageId.get(checkpoint.target.targetUserMessageId) ??
-              (sessionState?.historyWindowed ? undefined : targetByUserMessageIndex.get(checkpoint.target.userMessageIndex))
-            if (!target) {
-              return []
-            }
-            return [{
-              target,
-              checkpoint,
-              workDir: checkpoint.workDir ?? workspaceStatus?.workDir ?? null,
-              isLatest: target.messageId === latestCompletedTurnId,
-            }]
-          })
-        setTurnChangeCards(nextCards)
+        const targetsById = new Map(targets.map((target) => [target.transcriptMessageId ?? target.messageId, target]))
+        const liveTargetsByIndex = new Map(targets
+          .filter((target) => !target.transcriptMessageId)
+          .map((target) => [target.userMessageIndex, target]))
+        const cards = normalizeTurnCheckpoints(checkpointResponse.value).flatMap((checkpoint) => {
+          const target = targetsById.get(checkpoint.target.targetUserMessageId) ??
+            (historyWindowed ? undefined : liveTargetsByIndex.get(checkpoint.target.userMessageIndex))
+          if (!target) return []
+          return [{
+            target,
+            checkpoint,
+            workDir: checkpoint.workDir ?? workspaceStatus?.workDir ?? null,
+            isLatest: target === targets.at(-1),
+          }]
+        })
+        setCheckpointResult({ request: checkpointRequest, kind: 'ready', cards })
       })
       .catch((error) => {
-        if (cancelled) return
-        setTurnChangeCards([])
-        setTurnChangeLoadError(getApiErrorMessage(error))
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setIsLoadingTurnChangeCards(false)
+        if (!controller.signal.aborted) {
+          setCheckpointResult({ request: checkpointRequest, kind: 'error', message: getApiErrorMessage(error) })
         }
       })
 
-    return () => {
-      cancelled = true
-      controller.abort()
-    }
-  }, [chatState, completedTurnTargets, hasRunningBackgroundTasks, historyMutationEpoch, isDirectAgentSession, latestCompletedTurnId, resolvedSessionId, checkpointHistoryReady])
+    return () => controller.abort()
+  }, [canRetainTurnCards, checkpointRequest])
 
   const handleUndoCurrentTurn = useCallback(async (mode: SessionRewindMode = 'both') => {
-    if (!resolvedSessionId || !confirmTurnCard || rewindingTurnId || hasRunningBackgroundTasks) return
+    if (!resolvedSessionId || !confirmTurnCard || rewindingTurnId || turnUndoBlocked) return
 
     const target = confirmTurnCard.target
     setRewindingTurnId(target.messageId)
@@ -3294,25 +3599,25 @@ export function MessageList({
       })
       addToast(describeRewindResult(result, mode, t))
 
-      setTurnUndoConfirmTargetId(null)
+      setTurnUndoConfirmTarget(null)
     } catch (error) {
       setTurnActionErrors((current) => ({
         ...current,
         [target.messageId]: getApiErrorMessage(error),
       }))
-      setTurnUndoConfirmTargetId(null)
+      setTurnUndoConfirmTarget(null)
     } finally {
       setRewindingTurnId(null)
     }
   }, [
     addToast,
     confirmTurnCard,
-    hasRunningBackgroundTasks,
     queueComposerPrefill,
     reloadHistory,
     resolvedSessionId,
     rewindingTurnId,
     t,
+    turnUndoBlocked,
   ])
 
   // Rolling the conversation back never depends on the checkpoint, so it stays
@@ -3321,13 +3626,14 @@ export function MessageList({
   const confirmActions: ActionDialogAction[] = [
     {
       label: t('common.cancel'),
-      onClick: () => setTurnUndoConfirmTargetId(null),
+      onClick: () => setTurnUndoConfirmTarget(null),
       variant: 'secondary',
     },
     {
       label: t('chat.turnChangesUndoConversationOnly'),
       onClick: () => { void handleUndoCurrentTurn('conversation') },
       variant: confirmCanRestoreCode ? 'secondary' : 'danger',
+      disabled: turnUndoBlocked,
       loading: Boolean(rewindingTurnId),
     },
     ...(confirmCanRestoreCode
@@ -3337,6 +3643,7 @@ export function MessageList({
             : t('chat.turnChangesHistoricalConfirmUndo'),
           onClick: () => { void handleUndoCurrentTurn('both') },
           variant: 'danger' as const,
+          disabled: turnUndoBlocked,
           loading: Boolean(rewindingTurnId),
         }]
       : []),
@@ -3387,15 +3694,19 @@ export function MessageList({
     () => new Set(completedTurnTargets.map((target) => target.messageId)),
     [completedTurnTargets],
   )
-  const checkpointPreviewOverBudget = workspaceChangesFallback !== null &&
-    workspaceChangesFallback.sessionId === resolvedSessionId
+  const unansweredTurnTargets = useMemo(
+    () => getUnansweredTurnTargets(deferredMessages),
+    [deferredMessages],
+  )
+  const checkpointPreviewOverBudget = workspaceChangesFallback !== null
   // Past the preview budget the server lists no checkpoints at all, but one
   // rewind still resolves a prompt by its transcript id, so those prompts stay
   // editable. This mode tells the user file undo is unavailable, so the edit
   // rolls back the conversation only.
-  const editTurnCards = useMemo<EditableTurnCard[]>(
-    () => checkpointPreviewOverBudget
-      ? completedTurnTargets.flatMap((target) => target.transcriptMessageId
+  const completedEditCards = useMemo<EditableTurnCard[]>(
+    () => {
+      if (!checkpointPreviewOverBudget) return turnUndoBlocked ? EMPTY_TURN_CHANGE_CARDS : turnChangeCards
+      return completedTurnTargets.flatMap((target) => target.transcriptMessageId
         ? [{
             target: { messageId: target.messageId, expectedContent: target.expectedContent },
             checkpoint: {
@@ -3404,15 +3715,40 @@ export function MessageList({
             conversationOnly: true,
           }]
         : [])
-      : visibleTurnChangeCards,
-    [checkpointPreviewOverBudget, completedTurnTargets, visibleTurnChangeCards],
+    },
+    [checkpointPreviewOverBudget, completedTurnTargets, turnChangeCards, turnUndoBlocked],
+  )
+  // A prompt stopped before any reply has no checkpoint but nothing to restore
+  // either, so it rewinds the conversation only. One the CLI never
+  // acknowledged is not in the transcript at all: it is dropped locally.
+  // The prompt still being answered is not a stopped one.
+  const unansweredEditCards = useMemo<EditableTurnCard[]>(
+    () => unansweredTurnTargets.flatMap<EditableTurnCard>(({ target, latest }) => {
+      if (latest && turnInProgress) return []
+      const cardTarget = { messageId: target.messageId, expectedContent: target.expectedContent }
+      if (target.transcriptMessageId) {
+        return [{
+          target: cardTarget,
+          checkpoint: {
+            target: { targetUserMessageId: target.transcriptMessageId, userMessageIndex: target.userMessageIndex },
+          },
+          conversationOnly: true,
+        }]
+      }
+      return latest && target.awaitingReplay ? [{ target: cardTarget, unconfirmed: true as const }] : []
+    }),
+    [turnInProgress, unansweredTurnTargets],
+  )
+  const editTurnCards = useMemo(
+    () => unansweredEditCards.length === 0 ? completedEditCards : [...completedEditCards, ...unansweredEditCards],
+    [completedEditCards, unansweredEditCards],
   )
   const editBlockedReason = turnInProgress
     ? t('chat.editMessageWaitForTurn')
     : hasRunningBackgroundTasks
       ? t('chat.editMessageWaitForBackgroundTasks')
       : null
-  const editPendingReason = !checkpointHistoryReady || isLoadingTurnChangeCards
+  const editPendingReason = !currentCheckpointResult
     ? t('chat.editMessageCheckingCheckpoints')
     : turnChangeLoadError !== null
       ? t('chat.editMessageCheckpointsUnavailable')
@@ -3425,7 +3761,7 @@ export function MessageList({
     completedMessageIds: completedTurnMessageIds,
     blockedReason: editBlockedReason,
     pendingReason: editPendingReason,
-    disabled: isDirectAgentSession || isSideChatSession || Boolean(turnUndoConfirmTargetId),
+    disabled: isAntigravity || isDirectAgentSession || isSideChatSession || Boolean(confirmTurnCard),
     rewindingTurnId,
     setRewindingTurnId,
     t,
@@ -3448,6 +3784,7 @@ export function MessageList({
     if (!container) return
 
     const viewportHeight = container.clientHeight || virtualViewport.viewportHeight || VIRTUAL_DEFAULT_VIEWPORT_HEIGHT
+    restoringScrollAnchorRef.current = null
     userScrollIntentUntilRef.current = 0
     setProgrammaticNavigationItemId(item.id)
     setHighlightedNavigationItemKey(item.renderItemKey)
@@ -3537,6 +3874,7 @@ export function MessageList({
       Math.max(0, virtualTranscriptWindow.totalHeight - viewportHeight),
     )
 
+    restoringScrollAnchorRef.current = null
     setActiveConversationFindMatch(match)
     shouldAutoScrollRef.current = false
     setIsAwayFromLatest(true)
@@ -3653,6 +3991,7 @@ export function MessageList({
     const container = scrollContainerRef.current
     const content = scrollContentRef.current
     if (!container || !content || !resolvedSessionId) return
+    restoringScrollAnchorRef.current = null
 
     const renderItem = [...content.querySelectorAll<HTMLElement>('[data-chat-render-item-key]')]
       .find((node) => node.dataset.chatRenderItemKey === origin.sourceTurnKey)
@@ -3750,6 +4089,7 @@ export function MessageList({
               steps={item.steps}
               resultMap={toolResultMap}
               childToolCallsByParent={childToolCallsByParent}
+              errorSeverityByToolUseId={toolErrorSeverityMap}
               agentTaskNotifications={agentTaskNotifications}
               agentTaskStatuses={agentTaskStatuses}
               activeThinkingId={activeThinkingId}
@@ -3759,8 +4099,7 @@ export function MessageList({
               }
               // Only the tail of a live turn can still grow. Everything above it
               // is finished, whatever any individual tool's state looks like this
-              // instant — which is why this, and not `isStreaming`, decides
-              // whether a run stands open.
+              // instant.
               isLive={chatState !== 'idle' && index === renderItems.length - 1 && !hasTrailingStreamingItem}
               disclosureKey={getRenderItemKey(item)}
               revealToolUseId={navigationToolUseIdFor(item)}
@@ -3774,12 +4113,18 @@ export function MessageList({
                 window.endedAt !== undefined &&
                 item.startedAt <= window.endedAt
               )) ? 'completed' : 'forming'
+              // An ended team's tasks say how it ended. Without its record, a
+              // team its lead deleted is taken as done, and one the host
+              // removed (a cancelled or ended plan) only as ended.
+              const ended = cardSnapshot ? endedPhase(cardSnapshot) : item.deletedByLead ? 'completed' : 'ended'
               return (
               <AgentTeamsInlineCard
                 snapshot={cardSnapshot}
                 teamName={item.teamName}
                 fallbackPhase={fallbackPhase}
-                phaseOverride={item.endedAt !== undefined ? 'completed' : undefined}
+                phaseOverride={item.endedAt !== undefined
+                  ? ended
+                  : cardSnapshot && !cardSnapshot.deletedAt && cardSnapshot.team.name === interruptedTeamName ? 'interrupted' : undefined}
                 onOpen={cardSnapshot
                   ? () => openTeamWorkbench(resolvedSessionId, cardSnapshot.team.name)
                   : undefined}
@@ -3800,12 +4145,26 @@ export function MessageList({
                   ? toolResultByToolUseId.get(item.message.toolUseId) ?? null
                   : null
               }
+              toolErrorSeverity={
+                item.message.type === 'tool_use'
+                  ? toolErrorSeverityMap.get(item.message.toolUseId)
+                  : undefined
+              }
               branchAction={branchActionByMessageId.get(item.message.id)}
               editAction={editActionByMessageId.get(item.message.id)}
               turnChangedFiles={changedFilesByRenderIndex.get(index)?.changedFiles}
               turnOutputEvidence={changedFilesByRenderIndex.get(index) ?? (turnEvidenceUnavailable ? UNKNOWN_TURN_OUTPUT_EVIDENCE : undefined)}
               isTurnOutputOwner={turnOutputOwnerIndexes.has(index)}
               turnCompletion={turnCompletionByMessageId.get(item.message.id)}
+              isLatestTurn={item.message.id === latestTurnCompletionMessageId}
+              consecutiveUserBefore={
+                item.message.type === 'user_text' && !item.message.teammateFrom && !item.message.scheduledTask
+                && isPlainUserRenderItem(renderItems[index - 1])
+              }
+              consecutiveUserAfter={
+                item.message.type === 'user_text' && !item.message.teammateFrom && !item.message.scheduledTask
+                && isPlainUserRenderItem(renderItems[index + 1])
+              }
               supersededAskUserQuestionIds={supersededAskUserQuestionIds}
               decisionsInComposer={decisionsInComposer}
               navigationHighlighted={
@@ -3818,22 +4177,26 @@ export function MessageList({
 
 
         {resolvedSessionId && cardsForItem.map((card) => {
+          const checkpointId = card.checkpoint.target.targetUserMessageId
+          const disclosureKey = JSON.stringify([resolvedSessionId, checkpointId])
           const error = turnActionErrors[card.target.messageId] ?? null
           const openUndoDialog = () => {
-            setTurnUndoConfirmTargetId(card.target.messageId)
+            if (!turnUndoBlocked) setTurnUndoConfirmTarget({ sessionId: resolvedSessionId, checkpointId })
           }
           if (!card.checkpoint.code.available) {
+            if (!supportsTurnRewind) return null
             return (
               <div
-                key={`conversation-rewind-${card.target.messageId}`}
+                key={`conversation-rewind-${checkpointId}`}
                 className="mt-1 flex flex-wrap items-center gap-2 px-1"
               >
                 <Button
                   variant="ghost"
                   size="sm"
                   loading={rewindingTurnId === card.target.messageId}
+                  disabled={turnUndoBlocked}
                   onClick={openUndoDialog}
-                  icon={<Undo2 size={13} strokeWidth={2} aria-hidden="true" />}
+                  icon={<Undo2 size={13} strokeWidth={1.75} aria-hidden="true" />}
                 >
                   {t('chat.conversationRewindAction')}
                 </Button>
@@ -3847,17 +4210,19 @@ export function MessageList({
           }
           return (
             <CurrentTurnChangeCard
-              key={`turn-change-${card.target.messageId}`}
+              key={`turn-change-${checkpointId}`}
               sessionId={resolvedSessionId}
-              expanded={expandedChangeCards[`${resolvedSessionId}:${card.target.messageId}`] ?? false}
+              expanded={expandedChangeCards[disclosureKey] ?? false}
               onExpandedChange={(expanded) => setExpandedChangeCards((current) => ({
                 ...current,
-                [`${resolvedSessionId}:${card.target.messageId}`]: expanded,
+                [disclosureKey]: expanded,
               }))}
               checkpoint={card.checkpoint}
               workDir={card.workDir}
               error={error}
               isUndoing={rewindingTurnId === card.target.messageId}
+              undoDisabled={turnUndoBlocked}
+              showUndo={supportsTurnRewind}
               isLatest={card.isLatest}
               onUndo={openUndoDialog}
             />
@@ -3868,6 +4233,15 @@ export function MessageList({
   }
 
   return (
+    <ScrollSnapshotBoundary sessionId={resolvedSessionId} onLeave={() => {
+      const container = scrollContainerRef.current
+      if (resolvedSessionId && container && container.clientHeight > 0) {
+        rememberSessionScroll(resolvedSessionId, container, shouldAutoScrollRef.current)
+      }
+    }}>
+    <ConversationImageGalleryContext.Provider
+      value={getConversationImages}
+    >
     <div ref={messageListRef} data-testid="message-list" className="relative min-h-0 flex-1">
       <div
         ref={scrollContainerRef}
@@ -3879,10 +4253,17 @@ export function MessageList({
         onWheel={handleWheelScrollIntent}
         onPointerDown={markUserScrollIntent}
         onTouchStart={markUserScrollIntent}
+        onFocusCapture={markUserScrollIntent}
         onKeyDown={handleKeyDownScrollIntent}
         className={`${CHAT_SCROLL_AREA_CLASS} h-full overflow-y-auto ${chatScrollPaddingClass}`}
       >
         <div
+          // A malformed/replayed history can contain duplicate row identities.
+          // React can leave those rows outside its tracked child list; replace
+          // the transcript as a unit on session changes so none can follow the
+          // user into another session. Keep the scroller outside this boundary
+          // so its outgoing scroll snapshot is still captured before the swap.
+          key={resolvedSessionId}
           ref={scrollContentRef}
           // The reading measure holds whether or not a right-hand panel is
           // open — `compact` only tightens padding. Dropping to `max-w-full`
@@ -3914,9 +4295,12 @@ export function MessageList({
 
           {virtualTranscriptWindow.items.map(({ item, index }) => {
             const itemKey = getRenderItemKey(item)
-            const mountKey = groupMountKeys.keys.get(itemKey) ?? itemKey
+            const mountKey = changeCardMounts.aliases.get(itemKey) ?? groupMountKeys.keys.get(itemKey) ?? itemKey
             const content = renderTranscriptItem(item, index)
             const railPosition = turnRailPositions[index] ?? 'none'
+            // The prompt editor opens its slash and @ menus upward, past the
+            // row's own box; paint containment would cut them off.
+            const paintContained = !(item.kind === 'message' && editActionByMessageId.get(item.message.id)?.editing)
 
             return virtualTranscriptWindow.enabled ? (
               <MeasuredRenderItem
@@ -3933,7 +4317,7 @@ export function MessageList({
                 key={mountKey}
                 data-chat-render-item-key={itemKey}
                 data-turn-rail={railPosition}
-                className={`${CHAT_RENDER_ITEM_CLASS} chat-render-item--cv ${turnRailClass(railPosition)} ${highlightedNavigationItemKey === itemKey ? 'chat-render-item--navigation-target' : ''}`}
+                className={`${CHAT_RENDER_ITEM_CLASS} ${paintContained ? 'chat-render-item--cv ' : ''}${turnRailClass(railPosition)} ${highlightedNavigationItemKey === itemKey ? 'chat-render-item--navigation-target' : ''}`}
               >
                 {content}
               </div>
@@ -3973,18 +4357,29 @@ export function MessageList({
             </div>
           )}
 
-          {!isLoadingTurnChangeCards && visibleTurnChangeCards.length === 0 && turnChangeLoadError && (
+          {resolvedSessionId && hasRunningBackgroundTasks && (
+            <BackgroundTasksIndicator
+              sessionId={resolvedSessionId}
+              backgroundTasks={backgroundAgentTasks}
+              messages={messages}
+              onOpenAgentRun={onOpenAgentRun}
+            />
+          )}
+
+          {turnChangeLoadError && (
             <div className="mx-auto mb-5 w-full max-w-[var(--chat-content-max-width)] rounded-[var(--radius-md)] bg-[var(--color-error-container)] px-3.5 py-2.5 text-xs text-[var(--color-on-error-container)]">
               {turnChangeLoadError}
             </div>
           )}
 
-          {!isLoadingTurnChangeCards && chatState === 'idle' && !hasRunningBackgroundTasks &&
-            workspaceChangesFallback?.sessionId === resolvedSessionId ? (
+          <SessionBrowserTakeoverBanner sessionId={resolvedSessionId} />
+
+          {workspaceChangesFallback ? (
               <WorkspaceChangesFallback
-                key={workspaceChangesFallback.sessionId}
-                sessionId={workspaceChangesFallback.sessionId}
+                key={workspaceChangesFallback.request.sessionId}
+                sessionId={workspaceChangesFallback.request.sessionId}
                 files={workspaceChangesFallback.files}
+                truncated={workspaceChangesFallback.truncated}
               />
             ) : null}
 
@@ -4008,10 +4403,11 @@ export function MessageList({
           onClick={handleJumpToLatest}
           title={t('chat.jumpToLatest')}
           aria-label={t('chat.jumpToLatest')}
-          // `glass-panel` is unlayered CSS, so it wins over the variant's
-          // layered background/border utilities without a tailwind-merge.
-          className="glass-panel absolute bottom-4 right-5 z-20 rounded-full text-[13px] font-medium hover:-translate-y-px motion-reduce:hover:translate-y-0"
-          icon={<ArrowDown size={15} aria-hidden="true" />}
+          // `dropdown-glass` sits after `.v6c-raised` in `@layer components`,
+          // so its frosted rest surface wins while `@layer utilities` hover and
+          // `focus-visible:ring-2` stay active on keyboard focus.
+          className="dropdown-glass popover-motion absolute bottom-4 right-5 z-[var(--z-sticky)] rounded-[var(--radius-control)] text-[13px] font-medium hover:-translate-y-px motion-reduce:hover:translate-y-0"
+          icon={<ArrowDown size={15} strokeWidth={1.75} aria-hidden="true" />}
         >
           {t('chat.jumpToLatest')}
         </Button>
@@ -4021,7 +4417,7 @@ export function MessageList({
         open={Boolean(confirmTurnCard)}
         onClose={() => {
           if (!rewindingTurnId) {
-            setTurnUndoConfirmTargetId(null)
+            setTurnUndoConfirmTarget(null)
           }
         }}
         title={confirmTurnCard?.isLatest
@@ -4042,6 +4438,18 @@ export function MessageList({
         loading={editResendDialog.loading}
       />
     </div>
+    </ConversationImageGalleryContext.Provider>
+    </ScrollSnapshotBoundary>
+  )
+}
+
+function isPlainUserRenderItem(item: RenderItem | undefined): boolean {
+  return Boolean(
+    item &&
+    item.kind === 'message' &&
+    item.message.type === 'user_text' &&
+    !item.message.teammateFrom &&
+    !item.message.scheduledTask,
   )
 }
 
@@ -4052,12 +4460,16 @@ export const MessageBlock = memo(function MessageBlock({
   activeThinkingId,
   agentTaskNotifications,
   toolResult,
+  toolErrorSeverity,
   branchAction,
   editAction,
   turnChangedFiles,
   turnOutputEvidence,
   isTurnOutputOwner,
   turnCompletion,
+  isLatestTurn = true,
+  consecutiveUserBefore = false,
+  consecutiveUserAfter = false,
   supersededAskUserQuestionIds,
   decisionsInComposer = false,
   navigationHighlighted = false,
@@ -4068,6 +4480,7 @@ export const MessageBlock = memo(function MessageBlock({
   activeThinkingId: string | null
   agentTaskNotifications: Record<string, AgentTaskNotification>
   toolResult?: { content: unknown; isError: boolean } | null
+  toolErrorSeverity?: ToolErrorSeverity
   branchAction?: {
     label: string
     loading?: boolean
@@ -4078,6 +4491,9 @@ export const MessageBlock = memo(function MessageBlock({
   turnOutputEvidence?: TurnOutputEvidence
   isTurnOutputOwner?: boolean
   turnCompletion?: TurnCompletion
+  isLatestTurn?: boolean
+  consecutiveUserBefore?: boolean
+  consecutiveUserAfter?: boolean
   supersededAskUserQuestionIds?: ReadonlySet<string>
   decisionsInComposer?: boolean
   /** A "locate in chat" jump landed on this tool call. */
@@ -4099,6 +4515,7 @@ export const MessageBlock = memo(function MessageBlock({
 
   switch (message.type) {
     case 'user_text':
+      if (message.scheduledTask) return <ScheduledTaskTrigger trigger={message.scheduledTask} />
       return (
         <SelectableChatMessage
           sessionId={sessionId}
@@ -4120,6 +4537,8 @@ export const MessageBlock = memo(function MessageBlock({
             teammateAvatarSrc={teammateVisual?.avatarSrc}
             teammateAvatarKey={teammateVisual?.avatarKey}
             teammateAccent={teammateVisual?.accent}
+            consecutiveBefore={consecutiveUserBefore}
+            consecutiveAfter={consecutiveUserAfter}
           />
         </SelectableChatMessage>
       )
@@ -4139,14 +4558,20 @@ export const MessageBlock = memo(function MessageBlock({
             turnOutputEvidence={turnOutputEvidence}
             isTurnOutputOwner={isTurnOutputOwner}
             turnCompletion={turnCompletion}
+            isLatestTurn={isLatestTurn}
           />
+          {isCliApiErrorText(message.content) && (
+            <MagpieConnectionHint sessionId={sessionId} errorText={message.content} />
+          )}
         </SelectableChatMessage>
       )
     case 'thinking':
       // No wrapper padding: the row's own `-mx-2 … px-2` already lands its text
       // on the column's left edge, the same as one inside a run.
       return <ThinkingBlock content={message.content} isActive={message.id === activeThinkingId} disclosureKey={message.id} />
-    case 'tool_use':
+    case 'tool_use': {
+      const scheduledResult = toolResult && parseScheduledTaskResult(message.toolName, toolResult.content, toolResult.isError)
+      if (scheduledResult) return <ScheduledTaskCard result={scheduledResult} />
       if (message.toolName === 'AskUserQuestion' && !message.isPending) {
         return (
           <AskUserQuestion
@@ -4169,6 +4594,7 @@ export const MessageBlock = memo(function MessageBlock({
           toolName={message.toolName}
           input={message.input}
           result={toolResult}
+          errorSeverity={toolErrorSeverity}
           isPending={message.isPending}
           status={message.status}
           partialInput={message.partialInput}
@@ -4182,6 +4608,7 @@ export const MessageBlock = memo(function MessageBlock({
           }
         />
       )
+    }
     case 'tool_result':
       return (
         <ToolResultBlock
@@ -4200,6 +4627,10 @@ export const MessageBlock = memo(function MessageBlock({
           input={message.input}
           description={message.description}
           displayName={message.displayName}
+          antigravityToolName={message.antigravityToolName}
+          subagentName={message.subagentName}
+          supportsAllowAlways={message.supportsAllowAlways}
+          allowAlwaysLabel={message.allowAlwaysLabel}
           markerWhenPending={decisionsInComposer}
         />
       )
@@ -4230,6 +4661,7 @@ export const MessageBlock = memo(function MessageBlock({
               {message.message}
             </div>
           )}
+          <MagpieConnectionHint sessionId={sessionId} errorText={message.message} />
         </div>
       )
     }
@@ -4244,7 +4676,7 @@ export const MessageBlock = memo(function MessageBlock({
         ? <GoalContinuationDivider message={message} />
         : <GoalEventCard message={message} />
     case 'background_task':
-      return <BackgroundTaskEventCard message={message} />
+      return null
     case 'system':
       return (
         <div className="mb-3 text-center text-xs text-[var(--color-text-tertiary)]">

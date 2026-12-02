@@ -39,11 +39,12 @@ const defaultPermissionState: NotificationPermissionState = 'default'
 export const browserHost: DesktopHost = {
   publicAccess: {
     async getStatus() { return unsupported('Public access management') },
-    async saveCredential() { return unsupported('Public access management') },
-    async deleteCredential() { return unsupported('Public access management') },
+    async configure() { return unsupported('Public access management') },
     async start() { return unsupported('Public access management') },
     async stop() { return unsupported('Public access management') },
     async setAutoStart() { return unsupported('Public access management') },
+    async setP2PEnabled() { return unsupported('Public access management') },
+    async setKeepAwake() { return unsupported('Public access management') },
   },
   kind: 'browser',
   isDesktop: false,
@@ -76,6 +77,15 @@ export const browserHost: DesktopHost = {
   commands: {
     async invoke() {
       unsupported('Native commands')
+    },
+  },
+  power: {
+    async getIdleActionState() { return unsupported('Power actions') },
+    async configureIdleAction() { return unsupported('Power actions') },
+    async cancelIdleAction() { return unsupported('Power actions') },
+    async onIdleActionState() { return noopUnlisten },
+    async setPreventSleepWhileRunning() {
+      unsupported('Preventing system sleep')
     },
   },
   clipboard: {
@@ -171,6 +181,55 @@ export const browserHost: DesktopHost = {
       return noopUnlisten
     },
     async onVisibilityChanged() {
+      return noopUnlisten
+    },
+  },
+  usageWidget: {
+    async show() {
+      unsupported('Showing the floating usage widget')
+    },
+    async hide() {
+      unsupported('Hiding the floating usage widget')
+    },
+    async toggle() {
+      return false
+    },
+    async setCompact() {
+      return { compact: false, alwaysOnTop: true, snappedTop: false }
+    },
+    async setAlwaysOnTop() {
+      return { compact: false, alwaysOnTop: true, snappedTop: false }
+    },
+    async snapToTop() {
+      return { compact: true, alwaysOnTop: true, snappedTop: true }
+    },
+    async dragWindow() {
+      return { compact: false, alwaysOnTop: true, snappedTop: false }
+    },
+    async syncMenuBar() {
+      return
+    },
+    async focusMainWindow() {
+      unsupported('Focusing the main desktop window')
+    },
+    async openSettings() {
+      unsupported('Opening desktop settings')
+    },
+    async notifyPreferencesChanged() {
+      return
+    },
+    async getTheme() {
+      return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
+        ? 'dark'
+        : 'white'
+    },
+    async onVisibilityChanged() {
+      return noopUnlisten
+    },
+    async onPreferencesChanged() {
+      return noopUnlisten
+    },
+    async onThemeChanged() {
       return noopUnlisten
     },
   },
@@ -326,6 +385,14 @@ export const browserHost: DesktopHost = {
     async printToPdf() {},
     async showMenu() { return null },
     async close() {},
+    async onEvent(): Promise<DesktopHostUnlisten> {
+      return noopUnlisten
+    },
+  },
+  browserUse: {
+    async reportTabReady() {},
+    async reportCursorArrived() {},
+    async sendUserAction() {},
     async onEvent(): Promise<DesktopHostUnlisten> {
       return noopUnlisten
     },

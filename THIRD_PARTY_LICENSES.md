@@ -10,6 +10,21 @@ This project includes code and binaries from the following open source projects.
   - Code up to commit `755a18ed` (≈ v0.7.1, 2026-10-14) — **MIT** (the perpetual grant this repository's v0.1.0 baseline was built on)
   - Code added from `755a18ed` through v0.7.5 — **cc-haha Community Source License 1.0**, carried in `LICENSE.upstream` in this repository. It permits personal, research, and internal use plus non-commercial community redistribution with attribution; commercial use requires written permission from the upstream author (relakkes@gmail.com). This repository is maintained for internal research use only.
 - Attribution (required by the upstream license for redistributions): based on cc-haha, Copyright (c) 2026 cc-haha — https://github.com/NanmiCoder/cc-haha
+## agent-desktop
+
+- Project: [agent-desktop](https://github.com/vercel-labs/agent-desktop), Vercel Labs
+- Included as: the vendored native Windows/Linux Computer Use implementation in `native/agent-desktop/`, built into desktop-distribution executables. The existing macOS Swift engine is separate.
+- Version: **1.0.2**
+- Upstream commit: [`9eb9b296192fcb70bda25e918cd6dd66abfa3d0d`](https://github.com/vercel-labs/agent-desktop/tree/9eb9b296192fcb70bda25e918cd6dd66abfa3d0d)
+- License: [Apache License 2.0](native/agent-desktop/LICENSE)
+- Source provenance: [UPSTREAM.json](native/agent-desktop/UPSTREAM.json), including the pinned revision and original SHA-256 hashes of copied files
+- Distribution notice: [NOTICE](native/agent-desktop/NOTICE)
+- Local modifications: [PATCHES.md](native/agent-desktop/PATCHES.md), including the product cursor presentation changes
+- Locked Rust dependency notices and license texts: [THIRD-PARTY-NOTICES](native/agent-desktop/THIRD-PARTY-NOTICES); dependency versions are recorded in [Cargo.lock](native/agent-desktop/Cargo.lock)
+
+Original upstream agent-desktop code remains available under Apache-2.0. The root cc-haha Community Source License does not narrow or replace those existing Apache grants. Local integration code and changes follow their applicable notices; dependencies retain their own licenses.
+
+`desktop/scripts/native-agent-desktop.ts` builds the vendored source and stages the CLI, plus the Linux clipboard-owner helper where applicable, under `desktop/src-tauri/binaries/`. It also stages `LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES`, `UPSTREAM.json`, and `PATCHES.md` under `agent-desktop-licenses/` beside the executables. Desktop packages must retain these files.
 
 ## ripgrep
 

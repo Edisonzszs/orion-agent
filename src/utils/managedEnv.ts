@@ -127,6 +127,13 @@ function filterSettingsEnv(
   )
 }
 
+function isDesktopOfficialOAuthMode(): boolean {
+  return (
+    process.env.CLAUDE_CODE_ENTRYPOINT === 'claude-desktop' &&
+    !isEnvTruthy(process.env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST)
+  )
+}
+
 /**
  * Read env vars from ~/.claude/orion/settings.json (Orion-specific provider
  * config). This file is written by ProviderService.syncToSettings() and
@@ -134,6 +141,15 @@ function filterSettingsEnv(
  * Returns an empty object if the file doesn't exist or is invalid.
  */
 function getProductSettingsEnv(): Record<string, string> {
+  // Official desktop OAuth sessions get their preferences from original user
+  // settings (~/.claude/settings.json), never from the product's active provider
+  // snapshot (~/.claude/orion/providers.json + settings.json). Otherwise
+  // selecting Claude Official while another provider is the global default
+  // leaks that default provider's routing and model env (or starts its
+  // standalone proxy) into the Claude Official subprocess (#2054).
+  if (isDesktopOfficialOAuthMode()) {
+    return {}
+  }
   const configDir = getClaudeConfigHomeDir()
   const serverPort =
     !isEnvTruthy(process.env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST) &&
@@ -143,9 +159,9 @@ function getProductSettingsEnv(): Record<string, string> {
   try {
     const productSettings = join(configDir, PRODUCT_DATA_DIR_NAME, 'settings.json')
     const raw = readFileSync(productSettings, 'utf-8')
-    const parsed = JSON.parse(raw) as { env?: Record<string, string> }
+    const parsed = JSON.parse(raw) as { env?: Record<string, string>; providerEnvOwner?: unknown }
     const settingsEnv = normalizeLegacyDeepSeekManagedEnv(parsed.env ?? {}).env
-    return mergeActiveProviderManagedEnv(settingsEnv, configDir, { serverPort })
+    return mergeActiveProviderManagedEnv(settingsEnv, configDir, { serverPort, settingsProviderId: parsed.providerEnvOwner })
   } catch {
     return mergeActiveProviderManagedEnv({}, configDir, { serverPort })
   }

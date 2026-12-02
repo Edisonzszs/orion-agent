@@ -99,3 +99,29 @@ it('keeps manual checking and installing available while automatic updates are o
   expect(screen.getByText('更新已下载。点击「安装并重启」后应用新版。')).toBeInTheDocument()
   await screen.findByText((_, node) => node?.tagName === 'SPAN' && node.textContent === '版本 0.1.0')
 })
+
+it('no longer offers the user group QR entry while keeping repo and feedback links', async () => {
+  await renderAboutSettings()
+
+  expect(screen.getByRole('button', { name: /Edisonzszs\/orion-agent/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /反馈问题/ })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /加入 Orion Agent 交流群/ })).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(document.querySelector('img[src*="wechat-group-qr"]')).toBeNull()
+})
+
+it('shows downloading label and disabled loading state before progress bytes arrive', async () => {
+  useUpdateStore.setState({
+    status: 'downloading',
+    availableVersion: '0.9.0',
+    downloadedBytes: 0,
+    totalBytes: null,
+    progressPercent: 0,
+  })
+  await renderAboutSettings()
+
+  const actionButton = screen.getByRole('button', { name: '下载中...' })
+  expect(actionButton).toBeDisabled()
+  expect(actionButton).toHaveAttribute('aria-busy', 'true')
+  expect(screen.queryByText(/已下载 0 B/)).not.toBeInTheDocument()
+})

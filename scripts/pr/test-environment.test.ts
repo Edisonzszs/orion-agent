@@ -52,8 +52,11 @@ describe('offline test environment', () => {
         APPDATA: '/real/app-data',
         LOCALAPPDATA: '/real/local-app-data',
         XDG_DATA_HOME: '/real/xdg-data',
+        ORION_TEST_HOME: '/real/home',
       })
 
+      expect(environment.ORION_TEST_HOME).toBe(sandboxHome)
+      expect(environment.HOME).toBe(sandboxHome)
       expect(environment.APPDATA).toBe(join(sandboxHome, '.config'))
       expect(environment.LOCALAPPDATA).toBe(join(sandboxHome, '.local'))
       expect(environment.XDG_DATA_HOME).toBe(join(sandboxHome, '.local', 'share'))
