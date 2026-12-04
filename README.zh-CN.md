@@ -62,7 +62,7 @@ bun run orion          # CLI
 
 ## 贡献者
 
-Orion Agent 由 [@Edisonzszs](https://github.com/Edisonzszs) 维护；其所基于的引擎由 [NanmiCoder](https://github.com/NanmiCoder) 与 cc-haha 社区创建。本仓库的全部贡献者见 [Contributors 页面](https://github.com/Edisonzszs/orion-agent/graphs/contributors)。
+Orion Agent 由 [@Edisonzszs](https://github.com/Edisonzszs) 构建和维护，开发过程与 [Claude](https://www.anthropic.com/claude) 协作完成。其所基于的引擎由 [NanmiCoder](https://github.com/NanmiCoder) 与 cc-haha 社区创建，见下方致谢。
 
 ## 致谢与许可
 
