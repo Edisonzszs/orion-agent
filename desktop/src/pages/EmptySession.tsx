@@ -5,7 +5,6 @@ import { isComposerReferenceVisible, isComposerSlashCommandVisible } from '@/lib
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useDismissable } from '@/hooks/useDismissable'
 import { ArrowUp, Cpu, Feather, Plus, ShieldCheck } from 'lucide-react'
-import { OrionMark } from '@/components/composite/OrionMark'
 import { ModelBrandIcon } from '@/components/composite/ModelBrandIcon'
 import { NewSessionStarter } from '@/components/layout/NewSessionStarter'
 import { projectTitle } from '@/components/layout/sidebarTaskGroups'
@@ -66,6 +65,7 @@ import {
   type ComposerEngine,
 } from '../lib/antigravityPreferences'
 import { isDesktopRuntime } from '../lib/desktopRuntime'
+import { publicAssetPath } from '../lib/publicAsset'
 import { getSessionBrowsablePath } from '../lib/sessionWorkspace'
 import {
   normalizeRuntimeSelection,
@@ -1639,7 +1639,16 @@ export function EmptySession({ initialWorkDir = '', visible = true, draftRevisio
       data-testid="empty-session-hero"
       className={`flex flex-col items-center gap-2.5 text-center ${isMobileComposer ? 'max-w-[300px]' : 'mb-7 max-w-[600px]'}`}
     >
-      <OrionMark size={isMobileComposer ? 'md' : 'lg'} />
+      {/* The hero carries the full app icon (plate + three-tone mark), matching
+          what the taskbar shows; the monochrome OrionMark stays for UI chrome.
+          The icon file keeps the plate inset like the packaged icon, so the box
+          is larger than the plate and the title is pulled up to keep the gap. */}
+      <img
+        src={publicAssetPath('app-icon.svg')}
+        alt=""
+        draggable={false}
+        className={`-mb-2 ${isMobileComposer ? 'h-16 w-16' : 'h-28 w-28'}`}
+      />
       <h1
         className={`mt-2 font-semibold leading-[1.3] tracking-tight text-[var(--color-text-primary)] ${
           isMobileComposer ? 'text-[22px]' : 'text-[26px]'

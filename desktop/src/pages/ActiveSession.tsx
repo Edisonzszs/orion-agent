@@ -34,9 +34,9 @@ import {
 } from '../stores/workspaceStore'
 import { useWorkspaceContentStore } from '../stores/workspaceContentStore'
 import { useTranslation } from '../i18n'
+import { publicAssetPath } from '../lib/publicAsset'
 import { LoadingState } from '@/components/ui/LoadingState'
 import { Tooltip } from '@/components/ui/Tooltip'
-import { OrionMark } from '@/components/composite/OrionMark'
 import { NewSessionStarter } from '@/components/layout/NewSessionStarter'
 import { getSessionProjectKey, getSessionWorkspaceLabel } from '@/components/layout/sidebarTaskGroups'
 import { resolveProjectDisplayName, useProjectDisplayNameRevision } from '../stores/projectDisplayNameStore'
@@ -970,7 +970,14 @@ export function ActiveSession({ sessionId, active = true }: { sessionId?: string
               ].join(' ')}
             >
               <div className="flex max-w-[600px] flex-col items-center gap-2.5 text-center">
-                <OrionMark size={compactEmptyHero ? 'md' : 'lg'} />
+                {/* Full app icon (plate + three-tone mark) as on the new-session
+                    page; the monochrome OrionMark stays for UI chrome. */}
+                <img
+                  src={publicAssetPath('app-icon.svg')}
+                  alt=""
+                  draggable={false}
+                  className={`-mb-2 ${compactEmptyHero ? 'h-16 w-16' : 'h-28 w-28'}`}
+                />
                 <h1
                   className={`mt-2 font-semibold leading-[1.3] tracking-tight text-[var(--color-text-primary)] ${compactEmptyHero ? 'text-[22px]' : 'text-[26px]'}`}
                 >

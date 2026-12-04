@@ -62,7 +62,7 @@ Full docs live in [docs/](docs/) (primarily Chinese with English mirrors), also 
 
 ## Contributors
 
-Orion Agent is maintained by [@Edisonzszs](https://github.com/Edisonzszs). The engine it builds on was created by [NanmiCoder](https://github.com/NanmiCoder) and the cc-haha community. Everyone with commits in this repository is listed on the [Contributors page](https://github.com/Edisonzszs/orion-agent/graphs/contributors).
+Orion Agent is built and maintained by [@Edisonzszs](https://github.com/Edisonzszs), working with [Claude](https://www.anthropic.com/claude). The engine it builds on was created by [NanmiCoder](https://github.com/NanmiCoder) and the cc-haha community; see the acknowledgements below.
 
 ## Acknowledgements & license
 
