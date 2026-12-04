@@ -1,5 +1,5 @@
 import { useState, useEffect, type ReactNode } from 'react'
-import { ChevronDown, ChevronUp, ExternalLink, MessageSquareWarning } from 'lucide-react'
+import { ChevronDown, ChevronUp, ExternalLink, GitFork, MessageSquareWarning } from 'lucide-react'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { useTranslation } from '../../i18n'
 import { Input } from '@/components/ui/Input'
@@ -20,27 +20,26 @@ import { useUpdateStore } from '../../stores/updateStore'
 import { formatBytes } from '../../lib/formatBytes'
 import { getDesktopHost } from '../../lib/desktopHost'
 import { publicAssetPath } from '../../lib/publicAsset'
+import { ModelBrandIcon } from '../../components/composite/ModelBrandIcon'
 import { OrionMark } from '../../components/composite/OrionMark'
 import { PRODUCT } from '../../lib/product'
 import { isValidHttpProxyUrl } from '../settings/shared'
 
 /**
- * The About panel: version, update channel and the project's links.
+ * The About panel: version, update channel, the project's links and who makes it.
  *
- * Moved verbatim out of `Settings.tsx`. Its repo/social constants come along because
- * nothing else in that file referenced them; `isValidHttpProxyUrl` stayed in
- * `./shared`, since the General panel needs it too.
+ * Moved verbatim out of `Settings.tsx`. Its repo and credit constants come along
+ * because nothing else in that file referenced them; `isValidHttpProxyUrl` stayed
+ * in `./shared`, since the General panel needs it too.
  */
 
 const GITHUB_REPO = PRODUCT.homepage
 const GITHUB_ISSUES = `${GITHUB_REPO}/issues`
 const GITHUB_RELEASES = `${GITHUB_REPO}/releases`
-const AUTHOR_GITHUB = `https://github.com/${PRODUCT.github.owner}`
-const SOCIAL_LINKS = [
-  { name: 'Bilibili', icon: '/icons/bilibili.svg', url: 'https://space.bilibili.com/434377496', label: '程序员阿江-Relakkes' },
-  { name: 'Douyin', icon: '/icons/douyin.svg', url: 'https://www.douyin.com/user/MS4wLjABAAAATJPY7LAlaa5X-c8uNdWkvz0jUGgpw4eeXIwu_8BhvqE', label: '程序员阿江-Relakkes' },
-  { name: 'Xiaohongshu', icon: '/icons/xiaohongshu.svg', url: 'https://www.xiaohongshu.com/user/profile/5f58bd990000000001003753', label: '程序员阿江-Relakkes' },
-] as const
+const MAINTAINER_GITHUB = `https://github.com/${PRODUCT.github.owner}`
+const CLAUDE_HOMEPAGE = 'https://www.anthropic.com/claude'
+/** The engine this fork builds on. LICENSE §4 wants it credited on the About page. */
+const UPSTREAM_REPO = 'https://github.com/NanmiCoder/cc-haha'
 
 export function AboutSettings() {
   const t = useTranslation()
@@ -407,28 +406,41 @@ export function AboutSettings() {
         </SettingsGroup>
       </SettingsSection>
 
-      <SettingsSection title={t('settings.about.author')}>
+      <SettingsSection title={t('settings.about.contributors')}>
         <SettingsGroup>
           <LinkRow
             icon={<img src={publicAssetPath('icons/github.svg')} alt="GitHub" className="h-4 w-4 opacity-60" />}
-            title="程序员阿江-Relakkes"
+            title={PRODUCT.github.owner}
+            description={t('settings.about.maintainerDesc')}
             meta="GitHub"
-            onClick={() => openUrl(AUTHOR_GITHUB)}
+            onClick={() => openUrl(MAINTAINER_GITHUB)}
+          />
+          <LinkRow
+            icon={<ModelBrandIcon providerId="claude" size={16} />}
+            title="Claude"
+            description={t('settings.about.claudeDesc')}
+            meta="Anthropic"
+            onClick={() => openUrl(CLAUDE_HOMEPAGE)}
           />
         </SettingsGroup>
       </SettingsSection>
 
-      <SettingsSection title={t('settings.about.socialMedia')}>
+      {/* The licence this fork is published under (LICENSE §4) wants the source
+          credited on the About page and the build marked as a modified one. The
+          attribution sentence stays as the licence words it, English, in every
+          locale; the whole row is the working link. */}
+      <SettingsSection
+        title={t('settings.about.acknowledgements')}
+        description={t('settings.about.modifiedNotice')}
+      >
         <SettingsGroup>
-          {SOCIAL_LINKS.map((link) => (
-            <LinkRow
-              key={link.name}
-              icon={<img src={publicAssetPath(link.icon)} alt={link.name} className="h-4 w-4 opacity-60" />}
-              title={link.label}
-              meta={link.name}
-              onClick={() => openUrl(link.url)}
-            />
-          ))}
+          <LinkRow
+            icon={<GitFork size={16} strokeWidth={1.75} aria-hidden="true" />}
+            title={t('settings.about.upstream')}
+            description={t('settings.about.attribution', { url: UPSTREAM_REPO })}
+            onClick={() => openUrl(UPSTREAM_REPO)}
+            external
+          />
         </SettingsGroup>
       </SettingsSection>
     </div>

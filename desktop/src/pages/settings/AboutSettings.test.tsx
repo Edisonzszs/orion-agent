@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUpdateStore } from '@/stores/updateStore'
 import { settingsApi } from '@/api/settings'
+import { browserHost } from '../../lib/desktopHost/browserHost'
 import { AboutSettings } from './AboutSettings'
 
 const initialSettingsState = useSettingsStore.getState()
@@ -33,6 +34,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup()
+  Reflect.deleteProperty(window, 'desktopHost')
   useSettingsStore.setState(initialSettingsState)
   useUpdateStore.setState(initialUpdateState)
   vi.restoreAllMocks()
@@ -108,6 +110,38 @@ it('no longer offers the user group QR entry while keeping repo and feedback lin
   expect(screen.queryByRole('button', { name: /加入 Orion Agent 交流群/ })).not.toBeInTheDocument()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(document.querySelector('img[src*="wechat-group-qr"]')).toBeNull()
+})
+
+it('credits only the maintainer and Claude, and names the upstream this build is modified from', async () => {
+  const open = vi.fn().mockResolvedValue(undefined)
+  window.desktopHost = {
+    ...browserHost,
+    kind: 'electron',
+    isDesktop: true,
+    capabilities: { ...browserHost.capabilities, shell: true },
+    shell: { ...browserHost.shell, open },
+  }
+  await renderAboutSettings()
+
+  // The GitHub icon's alt text comes first in the row's accessible name.
+  const maintainer = screen.getByRole('button', { name: /Edisonzszs\s*构建与维护/ })
+  const claude = screen.getByRole('button', { name: /^Claude\s*开发协作/ })
+  fireEvent.click(maintainer)
+  fireEvent.click(claude)
+  expect(open).toHaveBeenCalledWith('https://github.com/Edisonzszs')
+  expect(open).toHaveBeenCalledWith('https://www.anthropic.com/claude')
+
+  // LICENSE §4: the source is credited on the About page, behind a working link,
+  // and the build is marked as a modified one.
+  const upstream = screen.getByRole('button', { name: /上游项目 cc-haha/ })
+  expect(upstream).toHaveTextContent('Based on cc-haha: https://github.com/NanmiCoder/cc-haha · Copyright (c) 2026 cc-haha')
+  expect(screen.getByText('Orion Agent 是基于 cc-haha 的非官方修改版：使用独立的名称与品牌，并移除了遥测和上游社区入口。')).toBeInTheDocument()
+  fireEvent.click(upstream)
+  expect(open).toHaveBeenCalledWith('https://github.com/NanmiCoder/cc-haha')
+
+  // The upstream author's own accounts are not this fork's credits.
+  expect(screen.queryByText(/程序员阿江|Relakkes/)).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Bilibili|Douyin|Xiaohongshu/ })).not.toBeInTheDocument()
 })
 
 it('shows downloading label and disabled loading state before progress bytes arrive', async () => {
