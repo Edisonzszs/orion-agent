@@ -168,7 +168,7 @@ describe('public transport boundary', () => {
     })
     const attemptId = '81d5559c-a61e-4871-a185-4e7aaf02c693'
     for (const [route, method, attempt] of [['network', 'GET', attemptId], ['verify', 'POST', attemptId], ['network', 'GET', 'not-a-valid-id;password=private-secret']]) {
-      const response = await f.service.control(new Request(`http://localhost/api/public-access/${route}`, { method, headers: { Authorization: 'Bearer fixture-process-credential', 'X-CC-Haha-Connection-Attempt': attempt } }))
+      const response = await f.service.control(new Request(`http://localhost/api/public-access/${route}`, { method, headers: { Authorization: 'Bearer fixture-process-credential', 'X-Orion-Connection-Attempt': attempt } }))
       expect(response.ok).toBe(true)
     }
     expect(calls).toEqual([['network', { attemptId }], ['verify', { attemptId }], ['network', {}]])
@@ -178,7 +178,7 @@ describe('public transport boundary', () => {
     for (const body of [{ quiet: true }, { quiet: false }, { quiet: 'yes' }]) {
       const response = await f.service.control(new Request('http://localhost/api/public-access/verify', {
         method: 'POST',
-        headers: { Authorization: 'Bearer fixture-process-credential', 'Content-Type': 'application/json', 'X-CC-Haha-Connection-Attempt': attemptId },
+        headers: { Authorization: 'Bearer fixture-process-credential', 'Content-Type': 'application/json', 'X-Orion-Connection-Attempt': attemptId },
         body: JSON.stringify(body),
       }))
       expect(response.ok).toBe(true)
