@@ -51,7 +51,6 @@ const LANGUAGE_NEUTRAL: Record<string, string[]> = {
   'components/workbench/WorkspaceReviewTab.tsx': ['feature/base', 'HEAD~1'], // example git refs
   'components/workspace/WorkspaceDiffSurface.tsx': ['diff --git'], // the git header, read to screen readers
   'features/pets/PetSettings.tsx': ['px', 'moon-cat'], // unit, example ID
-  'pages/Connectors.tsx': ['MCP', 'CLI'], // transport names
   'pages/MemorySettings.tsx': ['Markdown'], // file format
   'pages/settings/AboutSettings.tsx': [ // brand names and example proxy; the maintainer reads PRODUCT.github.owner
     'GitHub', 'Claude', 'http://127.0.0.1:7890',

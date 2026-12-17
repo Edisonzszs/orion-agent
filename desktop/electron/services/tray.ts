@@ -28,6 +28,7 @@ export function shouldInstallTray(platform = process.platform): boolean {
   return platform !== 'darwin'
 }
 
+
 export async function installTray({
   app,
   desktopRoot,

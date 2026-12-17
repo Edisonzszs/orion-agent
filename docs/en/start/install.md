@@ -124,7 +124,7 @@ The installer's data protection is not a backup. Keep your own copy of anything 
 
 ## Code signing policy
 
-See the [Code signing policy](./code-signing.md) for the Windows signing scope, manual approval, responsible roles, and verification steps. Until SignPath Foundation onboarding is complete, Windows releases remain explicitly identified as unsigned. See [Privacy and network access](./privacy.md) for network and local-data behavior.
+See the [Code signing policy](./code-signing.md) for the current signing status of official packages, the release source, and verification steps. Windows and macOS releases are currently unsigned. See [Privacy and network access](./privacy.md) for network and local-data behavior.
 
 ## Next
 

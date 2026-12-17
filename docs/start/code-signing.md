@@ -1,56 +1,44 @@
 ---
 title: Code signing policy
 nav_title: 签名政策
-description: orion 正式发布包的签名范围、责任角色、审批、验证与撤销规则。
+description: Orion Agent 官方发布包的签名现状、发布来源、验证方式与问题报告渠道。
 order: 5
 ---
 
 # Code signing policy
 
-本政策适用于 orion 的正式 Windows 发布包。项目正在申请 SignPath Foundation 免费代码签名；接入完成前，Windows 下载页会继续明确标注安装包尚未签名。接入完成后，只有符合本政策的构建产物才会提交签名。
+本页适用于 Orion Agent 在 [GitHub Releases](https://github.com/Edisonzszs/orion-agent/releases) 发布的官方安装包。
 
-Free code signing provided by SignPath.io, certificate by SignPath Foundation.
+## 当前状态
 
-服务由 [SignPath.io](https://about.signpath.io) 和 [SignPath Foundation](https://signpath.org) 提供。
+官方发布包目前**没有代码签名**：
 
-## 签名范围
+- **Windows**：安装包未签名，首次运行会出现 SmartScreen 提示。
+- **macOS**：`.dmg` 未签名，直接打开会被 Gatekeeper 拦截，需要用同一个 Release 里的 `install-macos-unsigned.sh` 安装，步骤见[安装指南](./install.md)。
 
-签名仅用于本项目拥有并从 [Edisonzszs/orion-agent](https://github.com/Edisonzszs/orion-agent) 源码构建的 Windows 桌面程序、项目自有 sidecar，以及最终的 x64 和 ARM64 NSIS 安装包。
+发布工作流保留了签名与公证步骤。仓库配置签名证书等机密之后，后续 Release 会自动变为签名包，本页会随之更新。
 
-发布包可能包含在各自许可证下分发的第三方或上游开源组件。这些组件可以原样打包，但不会以 orion 自有二进制的身份签名。证书不会用于其他项目、个人构建、调试构建或来源不明的文件。
+## 发布来源
 
-## 可信来源与构建
-
-- 唯一可信源码来源是公开 GitHub 仓库的受保护发布提交或标签。
-- 正式 Windows 产物由仓库内受版本控制的 GitHub Actions 工作流在 GitHub 托管的运行器上构建。
-- 签名请求必须能追溯到具体提交、发布标签、工作流运行和构建产物。
-- 签名失败、来源不明或元数据不一致的产物不得发布。
-
-## 责任角色
-
-- **Authors / Committers：** [@NanmiCoder](https://github.com/NanmiCoder)，以及提交经审核贡献的外部贡献者。
-- **Reviewers：** [@NanmiCoder](https://github.com/NanmiCoder)；外部贡献必须经过维护者审核后才能进入正式发布提交。
-- **Approvers：** [@NanmiCoder](https://github.com/NanmiCoder)。
-
-团队成员必须为 GitHub 和 SignPath 账户启用多因素认证。角色或成员发生变化时，本页会同步更新。
-
-## 审批与发布
-
-每一次正式发布的签名请求都必须由 Approver 手动审批，不允许自动批准或绕过审批。批准前需要核对提交或标签、构建工作流、目标架构、文件名、产品名称、版本和发布说明。审批完成并验证签名后，产物才可以上传到 GitHub Releases。
+- 唯一可信的来源是本仓库的 Releases 页面。每个 Release 对应一个版本标签和一次 GitHub Actions 发布运行，安装包由 GitHub 托管的运行器从该标签的源码构建。
+- 发布由维护者 [@Edisonzszs](https://github.com/Edisonzszs) 操作。仓库目前只有这一位维护者。
+- 不要从网盘、转载链接或聊天群下载安装包。
 
 ## 用户验证
 
-接入完成后，可以在 PowerShell 中检查 Windows 安装包：
+- 只安装从本仓库 Releases 下载、文件名与 Release 页面一致的安装包（`Orion-Agent-<version>-…`）。
+- 未签名包会触发系统警告。确认来源无误后，macOS 使用随 Release 提供的脚本安装，Windows 选择「更多信息 → 仍要运行」。来源不明的软件不要绕过这些警告。
+- 之后的 Release 如果已经签名，可以在 PowerShell 里检查 Windows 安装包：
 
 ```powershell
 Get-AuthenticodeSignature ".\Orion-Agent-<version>-win-x64.exe" |
   Format-List Status, StatusMessage, SignerCertificate, TimeStamperCertificate
 ```
 
-只在 `Status` 为 `Valid`、产品与版本符合预期且文件来自本项目 [GitHub Releases](https://github.com/Edisonzszs/orion-agent/releases) 时继续安装。
+只有 `Status` 为 `Valid`、证书信息与 Release 说明一致时才继续安装。
 
-## 安全事件与撤销
+## 安全问题报告
 
-如发现证书、签名账户、构建流程或发布产物可能被滥用，请通过 [GitHub 私密安全报告](https://github.com/Edisonzszs/orion-agent/security/advisories/new) 或发送邮件至 [relakkes@gmail.com](mailto:relakkes@gmail.com) 报告。维护者会暂停相关发布和签名请求、移除受影响的下载、调查来源，并在需要时联系 SignPath Foundation 撤销证书或签名。
+如发现发布包、发布流程或仓库可能被滥用，请在本仓库提交 [Issue](https://github.com/Edisonzszs/orion-agent/issues) 联系维护者。可疑的 Release 会被先撤下再调查。
 
 软件联网与本地数据处理方式见[隐私与联网说明](./privacy.md)。

@@ -1,13 +1,13 @@
 ---
 title: 隐私与联网说明
 nav_title: 隐私与联网
-description: orion 在本机保存什么、何时访问网络，以及如何清理数据。
+description: Orion Agent 在本机保存什么、何时访问网络，以及如何清理数据。
 order: 6
 ---
 
 # 隐私与联网说明
 
-orion 是本地优先的开源开发工具，项目本身不运营用于接收会话内容的云端后端。应用并非完全离线：当你选择模型服务、MCP、IM 或更新功能时，相关数据会发送到你选择或配置的第三方服务。
+Orion Agent 是本地优先的开源开发工具，项目本身不运营用于接收会话内容的云端后端。应用并非完全离线：当你选择模型服务、MCP、IM 或更新功能时，相关数据会发送到你选择或配置的第三方服务。
 
 ## 本地保存的数据
 
@@ -21,6 +21,9 @@ orion 是本地优先的开源开发工具，项目本身不运营用于接收�
 - **MCP 与外部工具：** 配置的 MCP 服务器、搜索、图像生成及其他工具会收到完成相应操作所需的输入。
 - **IM 与远程访问：** 启用 Telegram、飞书、微信、钉钉、WhatsApp 或远程 H5 后，所选会话内容、消息和连接元数据会经过对应平台或你配置的中继服务。
 - **更新：** 应用会访问 GitHub Releases 检查版本并按你的操作下载安装包。
+- **Git 仓库状态：** 打开的项目如果托管在 GitHub，应用会使用本机 `gh` 命令行工具的登录凭据（或环境变量里的 `GH_TOKEN` / `GITHUB_TOKEN`）向 GitHub 查询当前分支的 Pull Request 与 CI 状态，只查询这个仓库本身。设置 `ORION_DISABLE_GITHUB_PR_STATUS=1` 可以关闭。
+- **远程连接：** 把另一台电脑当作服务端连接时，桌面端会直接访问你填写的地址；在设置里启动内置 Cloudflare 隧道需要你自己的 Tunnel Token，连接会经过 Cloudflare。
+- **按链接安装技能：** 通过 GitHub 仓库地址安装技能时，会从 GitHub 或 jsDelivr 镜像下载该仓库的内容。
 - **网页链接：** 打开文档、登录页或其他网页时，浏览器会直接连接目标站点。
 - **上游运行时流量：** 随应用提供的上游 Agent 运行时可能根据服务商和配置请求诊断、分析或功能开关服务。可以设置 `DISABLE_TELEMETRY=1` 和 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`，减少或关闭非必要流量。
 
@@ -32,10 +35,10 @@ orion 是本地优先的开源开发工具，项目本身不运营用于接收�
 
 ## 删除数据
 
-卸载应用不会自动删除 `~/.claude` 中的会话与配置。需要彻底清理时，请先备份要保留的内容，再手动删除 `~/.claude` 以及操作系统应用数据目录中的 orion 数据（已安装版本的目录可能仍使用旧名称 `Orion Agent`）。删除已发送给第三方服务的数据，需要按该服务商提供的流程操作。
+卸载应用不会自动删除 `~/.claude` 中的会话与配置。需要彻底清理时，请先备份要保留的内容，再手动删除 `~/.claude` 以及操作系统应用数据目录中的 Orion Agent 数据（已安装版本的目录可能仍使用旧名称 `Orion Agent`）。删除已发送给第三方服务的数据，需要按该服务商提供的流程操作。
 
 ## 联系方式
 
-隐私或安全问题可以通过 [GitHub 私密安全报告](https://github.com/Edisonzszs/orion-agent/security/advisories/new) 或 [relakkes@gmail.com](mailto:relakkes@gmail.com) 联系维护者。
+隐私或安全问题可以在本仓库提交 [Issue](https://github.com/Edisonzszs/orion-agent/issues) 联系维护者。
 
-本说明最近更新于 2026 年 8 月 5 日。
+本说明最近更新于 2026 年 12 月 17 日。

@@ -79,7 +79,7 @@ export type WorkspaceBrowserPageClosedEvent = {
 }
 
 export type WorkspaceBrowserInternalPorts = {
-  /** Local cc-haha server port: `/api/*` is blocked while `/preview-fs/*` and `/local-file/*` remain allowed. */
+  /** Local Orion Agent server port: `/api/*` is blocked while `/preview-fs/*` and `/local-file/*` remain allowed. */
   serverPort?: number | null
   /** Internal loopback-only bridge/proxy ports blocked unconditionally for browser guests. */
   blockedPorts?: number[]

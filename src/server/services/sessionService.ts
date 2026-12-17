@@ -1,6 +1,9 @@
-import { DesktopUiPreferencesService } from './desktopUiPreferencesService.js'
+import { DesktopUiPreferencesService, readPinnedSessionIds } from './desktopUiPreferencesService.js'
 import { ANTIGRAVITY_DEFAULT_MODEL, ANTIGRAVITY_PROVIDER_ID } from './antigravityAcp.js'
-import { readAntigravityTranscriptUsageSummary } from './antigravityTranscriptAdapter.js'
+import {
+  readAntigravityTranscriptUsageSummary,
+  repairTruncatedAntigravityJsonString,
+} from './antigravityTranscriptAdapter.js'
 import { normalizeAdditionalDirectories, validateProjectAdditionalDirectories } from './projectDirectories.js'
 import { getSideChat, isSideChatId, sideChatSummary } from './sideChatRegistry.js'
 import { splitSessionReferenceContext } from './sessionReferenceContext.js'
@@ -113,7 +116,9 @@ import {
   type ProjectHistoryOptions,
   type ProjectHistoryPage,
   type ProjectHistoryRow,
+  type ProjectPreviewOptions,
   type ProjectSessionPreviews,
+  type RecentHistoryOptions,
 } from './projectSessionHistory.js'
 
 // ============================================================================
@@ -245,6 +250,8 @@ type SessionMetadataPatch = {
   customTitle?: string | null
   additionalDirectories?: string[]
   repository?: PreparedSessionWorkspace['repository']
+  worktreeSession?: PersistedWorktreeSession | null
+  removeOldPlaceholders?: boolean
   permissionMode?: string
   runtimeProviderId?: string | null
   runtimeModelId?: string
@@ -267,6 +274,8 @@ type SessionMetadataProjection = {
   summary: SessionListSummary
   launchInfo: SessionLaunchInfo
   customTitle: string | null
+  goalTitle: string | null
+  aiTitle: string | null
   transcriptMetadata: TranscriptMetadataSnapshot
 }
 
@@ -439,6 +448,8 @@ export type TranscriptUsageSnapshot = {
   totalAPIDuration: number
   totalDecodeDuration: number
   totalTtftDuration: number
+  totalTtftCount: number
+  lastTtftDuration: number | null
   totalDuration: number
   totalLinesAdded: number
   totalLinesRemoved: number
@@ -979,6 +990,7 @@ export class SessionService {
   private sessionListCacheGeneration = 0
   private readonly sessionListSummaryCache = new Map<string, SessionListSummaryCacheEntry>()
   private readonly sessionListSummaryRequests = new Map<string, Promise<SessionListSummary>>()
+  private readonly sessionReferencedIdsCache = new Map<string, { size: bigint; mtimeNs: bigint; ids: string[] }>()
   private activeSessionListCacheScope: string | null = null
   private readonly projectHistory: ProjectSessionHistory
 
@@ -1018,6 +1030,8 @@ export class SessionService {
       identityRevision: () => readProjectIdentity(this.getConfigDir()).revision,
       load: () => this.loadProjectHistoryRows(),
       archiveIds: () => readSessionArchives(this.getConfigDir()).ids,
+      pinnedIds: () => readPinnedSessionIds(this.getConfigDir()).ids,
+      pinnedRevision: () => readPinnedSessionIds(this.getConfigDir()).revision,
       hydrate: async (row, archived) => {
         try {
           await this.validateIndexedTranscriptPath(
@@ -1060,6 +1074,7 @@ export class SessionService {
 
   invalidateSessionListCache(): void {
     this.sessionListCache.clear()
+    this.sessionReferencedIdsCache.clear()
     this.sessionListCacheGeneration += 1
     const sharedState = getSharedSessionMutationState(this.localIndexGateway)
     sharedState.epoch += 1
@@ -1079,6 +1094,7 @@ export class SessionService {
     if (this.activeSessionListCacheScope !== scope) {
       this.sessionListCache.clear()
       this.sessionListSummaryCache.clear()
+      this.sessionReferencedIdsCache.clear()
       this.sessionListCacheGeneration += 1
       this.activeSessionListCacheScope = scope
     }
@@ -1308,6 +1324,13 @@ export class SessionService {
       return false
     }
     if (
+      metadata.worktreeSession !== undefined &&
+      JSON.stringify(launchInfo.worktreeSession ?? null) !==
+        JSON.stringify(metadata.worktreeSession ?? null)
+    ) {
+      return false
+    }
+    if (
       metadata.permissionMode &&
       VALID_SESSION_PERMISSION_MODES.has(metadata.permissionMode) &&
       launchInfo.permissionMode !== metadata.permissionMode
@@ -1359,6 +1382,12 @@ export class SessionService {
     if (inFlight) {
       return this.cloneSessionListSummary(await inFlight)
     }
+
+    // Share the read-only fallback with the reference picker and saved tabs
+    // outside the recent page. The gateway checks scope, mode and the full
+    // stat signature on each hit, so don't copy these rows into the file cache.
+    const compatible = this.localIndexGateway.getFileListSummary?.(filePath, stat)
+    if (compatible) return compatible
 
     const request = this.scanSessionListSummary(filePath, projectDir, stat)
     this.sessionListSummaryRequests.set(requestKey, request)
@@ -1707,6 +1736,8 @@ export class SessionService {
           ...(launch.antigravityForkSeedPending ? { antigravityForkSeedPending: true } : {}),
         },
         customTitle: launch.nonemptyCustomTitle,
+        goalTitle: summary.goalTitle,
+        aiTitle: summary.aiTitle,
         transcriptMetadata: { ...transcriptMetadata, cwd: launch.cwd },
       }
       this.metadataProjectionCache.delete(key)
@@ -2542,6 +2573,8 @@ export class SessionService {
         ? notification[key] as string
         : undefined
     const workflowRunId = optionalString('workflowRunId')
+    const rawResult = optionalString('result')
+    const result = rawResult ? (repairTruncatedAntigravityJsonString(rawResult) ?? rawResult) : undefined
     return {
       taskId: optionalString('taskId') ?? toolUseId,
       toolUseId,
@@ -2551,7 +2584,7 @@ export class SessionService {
       status,
       ...(workflowRunId ? { workflowRunId } : {}),
       ...(optionalString('summary') ? { summary: optionalString('summary') } : {}),
-      ...(optionalString('result') ? { result: optionalString('result') } : {}),
+      ...(result ? { result } : {}),
       ...(optionalString('outputFile') ? { outputFile: optionalString('outputFile') } : {}),
       ...(timestamp ? { timestamp } : {}),
     }
@@ -3613,10 +3646,12 @@ export class SessionService {
         modelContextWindows: provider.modelContextWindows,
         model1mSupport: provider.model1mSupport,
         autoCompactWindow: provider.autoCompactWindow,
+        autoCompactPercent: provider.autoCompactPercent,
       })),
       env: [
         MODEL_CONTEXT_WINDOWS_ENV_KEY, 'CLAUDE_CODE_DISABLE_1M_CONTEXT',
-        'CLAUDE_CODE_MAX_CONTEXT_TOKENS', 'USER_TYPE', 'ANTHROPIC_BASE_URL',
+        'CLAUDE_CODE_MAX_CONTEXT_TOKENS', 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE',
+        'USER_TYPE', 'ANTHROPIC_BASE_URL',
         'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX',
         'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_AZURE_OPENAI',
         'ORION_ANTIGRAVITY_APP_DATA_DIR',
@@ -3896,6 +3931,8 @@ export class SessionService {
           // them from, so callers must treat 0 as "unknown" rather than "instant".
           totalDecodeDuration: 0,
           totalTtftDuration: 0,
+          totalTtftCount: 0,
+          lastTtftDuration: null,
           totalDuration:
             firstUsageAt !== null && lastUsageAt !== null
               ? Math.max(0, lastUsageAt - firstUsageAt)
@@ -3937,18 +3974,30 @@ export class SessionService {
         launchInfo,
         officialRuntimeEnvs,
       )
+      const trailingCheckpoint = antigravityNativeUsage.trailingCheckpoint
+      const postCompactTokens = trailingCheckpoint
+        ? (antigravityNativeUsage.firstTurnBaselineTokens ?? 0) + trailingCheckpoint.summaryTokens
+        : 0
       contextEstimate = this.buildTranscriptContextEstimate(
         rawMaxTokens,
-        {
-          model: resolvedModel,
-          inputTokens: antigravityNativeUsage.latestStep.inputTokens,
-          outputTokens: antigravityNativeUsage.latestStep.outputTokens,
-          cacheReadInputTokens: antigravityNativeUsage.latestStep.cacheReadInputTokens,
-          cacheCreationInputTokens: antigravityNativeUsage.latestStep.cacheCreationInputTokens,
-        },
-        contextState.estimatedTokensFromMessages,
+        trailingCheckpoint
+          ? {
+              model: resolvedModel,
+              inputTokens: postCompactTokens,
+              outputTokens: 0,
+              cacheReadInputTokens: 0,
+              cacheCreationInputTokens: 0,
+            }
+          : {
+              model: resolvedModel,
+              inputTokens: antigravityNativeUsage.latestStep.inputTokens,
+              outputTokens: antigravityNativeUsage.latestStep.outputTokens,
+              cacheReadInputTokens: antigravityNativeUsage.latestStep.cacheReadInputTokens,
+              cacheCreationInputTokens: antigravityNativeUsage.latestStep.cacheCreationInputTokens,
+            },
+        trailingCheckpoint ? 0 : contextState.estimatedTokensFromMessages,
         0,
-        contextState.transcriptHasMediaInput,
+        trailingCheckpoint ? false : contextState.transcriptHasMediaInput,
       )
       if (!usage) {
         const totals = antigravityNativeUsage.totals
@@ -3960,6 +4009,8 @@ export class SessionService {
           totalAPIDuration: 0,
           totalDecodeDuration: 0,
           totalTtftDuration: 0,
+          totalTtftCount: 0,
+          lastTtftDuration: null,
           totalDuration: totals.totalDuration,
           totalLinesAdded: 0,
           totalLinesRemoved: 0,
@@ -4013,9 +4064,14 @@ export class SessionService {
     return this.projectHistory.list(options)
   }
 
+  /** Browse sessions across all projects in reverse-chronological pages. */
+  listRecentHistory(options?: RecentHistoryOptions): Promise<ProjectHistoryPage> {
+    return this.projectHistory.listRecent(options)
+  }
+
   /** Load the newest few sessions for every logical project in one request. */
-  listProjectPreviews(perProjectLimit?: number): Promise<ProjectSessionPreviews> {
-    return this.projectHistory.listPreviews(perProjectLimit)
+  listProjectPreviews(perProjectLimit?: number, options?: ProjectPreviewOptions): Promise<ProjectSessionPreviews> {
+    return this.projectHistory.listPreviews(perProjectLimit, options)
   }
 
   private projectHistoryRevision(): string {
@@ -4110,6 +4166,200 @@ export class SessionService {
       if (!this.indexStatusRemainsUsable()) return []
       return rows.map(({ id, title, workDir, projectPath, modifiedAt }) => ({ id, title, workDir, projectPath, modifiedAt }))
     } catch { this.markIndexReadFailure(); return [] }
+  }
+
+  /**
+   * Read session IDs explicitly @-referenced by genuine human user messages in
+   * `sessionId`'s own transcript. Skips non-human, meta, sidechain, channel,
+   * collaboration-envelope, and tool_result entries so injected text cannot
+   * grant read access to unrelated sessions.
+   */
+  async getSessionReferencedIds(sessionId: string, signal?: AbortSignal): Promise<string[]> {
+    signal?.throwIfAborted()
+    if (isSideChatId(sessionId)) return []
+    this.syncSharedMutationEpoch()
+    const found = await this.findSessionFile(sessionId)
+    if (!found) return []
+    signal?.throwIfAborted()
+
+    let handle: Awaited<ReturnType<typeof fs.open>>
+    try {
+      handle = await fs.open(found.filePath, 'r')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
+
+    try {
+      const before = await handle.stat({ bigint: true })
+      const cached = this.sessionReferencedIdsCache.get(found.filePath)
+      if (cached && cached.size === before.size && cached.mtimeNs === before.mtimeNs) {
+        this.sessionReferencedIdsCache.delete(found.filePath)
+        this.sessionReferencedIdsCache.set(found.filePath, cached)
+        return [...cached.ids]
+      }
+
+      const ids = new Set<string>()
+      const marker = Buffer.from('<session_references>')
+      const escapedMarker = Buffer.from('\\u003csession_references\\u003e')
+      const maxLineBytes = 16 * 1024 * 1024
+      const chunk = Buffer.allocUnsafe(64 * 1024)
+      let parts: Buffer[] = []
+      let lineBytes = 0
+      let oversized = false
+
+      const inspectLine = () => {
+        if (oversized || lineBytes === 0) {
+          parts = []
+          lineBytes = 0
+          oversized = false
+          return
+        }
+        const lineBuf = parts.length === 1 ? parts[0]! : Buffer.concat(parts, lineBytes)
+        parts = []
+        lineBytes = 0
+        if (!lineBuf.includes(marker) && !lineBuf.includes(escapedMarker)) return
+        let entry: unknown
+        try {
+          entry = JSON.parse(lineBuf.toString('utf8'))
+        } catch {
+          return
+        }
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return
+        const record = entry as Record<string, unknown>
+        if (record.type !== 'user') return
+        if (record.isMeta === true || record.isSidechain === true) return
+        if (record.scheduledTask !== undefined || record.toolUseResult !== undefined) return
+        const origin = record.origin
+        if (origin && typeof origin === 'object' && (origin as { kind?: unknown }).kind === 'channel') return
+        const message = record.message
+        if (!message || typeof message !== 'object' || Array.isArray(message)) return
+        const content = (message as { content?: unknown }).content
+        const collect = (text: string) => {
+          if (parseSessionCollaborationEnvelope(text)) return
+          const parsed = splitSessionReferenceContext(text)
+          if (!parsed.sessionReferences) return
+          for (const ref of parsed.sessionReferences) {
+            if (ref.sessionId && ref.sessionId !== sessionId) ids.add(ref.sessionId)
+          }
+        }
+        if (typeof content === 'string') {
+          collect(content)
+        } else if (Array.isArray(content)) {
+          if (content.some(block => block && typeof block === 'object' && (block as { type?: unknown }).type === 'tool_result')) return
+          for (const block of content) {
+            if (block && typeof block === 'object' && (block as { type?: unknown }).type === 'text' && typeof (block as { text?: unknown }).text === 'string') {
+              collect((block as { text: string }).text)
+            }
+          }
+        }
+      }
+
+      const targetSize = Number(before.size)
+      for (let offset = 0; offset < targetSize;) {
+        signal?.throwIfAborted()
+        const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, targetSize - offset), offset)
+        if (!bytesRead) break
+        offset += bytesRead
+        let start = 0
+        while (start < bytesRead) {
+          const newline = chunk.indexOf(10, start)
+          const end = newline >= 0 && newline < bytesRead ? newline : bytesRead
+          if (!oversized && end > start) {
+            const sliceLen = end - start
+            if (lineBytes + sliceLen > maxLineBytes) {
+              oversized = true
+              parts = []
+              lineBytes = 0
+            } else {
+              parts.push(Buffer.from(chunk.subarray(start, end)))
+              lineBytes += sliceLen
+            }
+          }
+          start = end + 1
+          if (newline >= 0 && newline < bytesRead) {
+            inspectLine()
+          }
+        }
+      }
+      inspectLine()
+
+      const result = [...ids]
+      const after = await handle.stat({ bigint: true })
+      if (after.size === before.size && after.mtimeNs === before.mtimeNs) {
+        this.sessionReferencedIdsCache.delete(found.filePath)
+        this.sessionReferencedIdsCache.set(found.filePath, { size: before.size, mtimeNs: before.mtimeNs, ids: result })
+        while (this.sessionReferencedIdsCache.size > 64) {
+          const oldest = this.sessionReferencedIdsCache.keys().next().value
+          if (oldest === undefined) break
+          this.sessionReferencedIdsCache.delete(oldest)
+        }
+      }
+      return result
+    } finally {
+      await handle.close()
+    }
+  }
+
+  /**
+   * Scoped metadata lookup restricted to an explicit allowlist of session IDs.
+   * Used by agent-facing ListSessions so isolated sessions never enumerate
+   * unrelated conversations or other projects.
+   */
+  async listSessionMetadataByIds(
+    sessionIds: readonly string[],
+    options: { query?: string; limit?: number; offset?: number; signal?: AbortSignal } = {},
+  ): Promise<{ sessions: Array<{ id: string; title: string; workDir: string | null; projectPath: string; modifiedAt: string }>; total: number }> {
+    options.signal?.throwIfAborted()
+    const uniqueIds = [...new Set(sessionIds.map(id => id.trim()).filter(Boolean))]
+    if (!uniqueIds.length) return { sessions: [], total: 0 }
+
+    const limit = Math.min(100, Math.max(1, options.limit ?? 30))
+    const offset = Math.max(0, options.offset ?? 0)
+    const byId = new Map<string, { id: string; title: string; workDir: string | null; projectPath: string; modifiedAt: string }>()
+
+    for (let i = 0; i < uniqueIds.length; i += 100) {
+      options.signal?.throwIfAborted()
+      const indexed = this.getSessionSuggestionMetadata(uniqueIds.slice(i, i + 100))
+      for (const row of indexed) {
+        const existing = byId.get(row.id)
+        if (!existing || (existing.title === 'Untitled Session' && row.title.trim() && row.title !== 'Untitled Session')) {
+          byId.set(row.id, row)
+        }
+      }
+    }
+
+    for (const id of uniqueIds) {
+      if (byId.has(id)) continue
+      options.signal?.throwIfAborted()
+      try {
+        const summary = await this.getSessionSummary(id)
+        if (summary) {
+          byId.set(id, {
+            id: summary.id,
+            title: summary.title,
+            workDir: summary.workDir ?? null,
+            projectPath: summary.projectPath,
+            modifiedAt: summary.modifiedAt,
+          })
+        }
+      } catch {
+        /* Skip unreadable transcripts consistently with searchSessionMetadata. */
+      }
+    }
+
+    const needle = (options.query ?? '').trim().toLowerCase()
+    const rows = [...byId.values()]
+    const rank = (row: typeof rows[number]) => {
+      if (!needle) return 0
+      const names = [row.title.toLowerCase(), row.id.toLowerCase()]
+      return names.includes(needle) ? 3 : names.some(value => value.startsWith(needle)) ? 2 : names.some(value => value.includes(needle)) ? 1 : 0
+    }
+    const matches = needle
+      ? rows.filter(row => [row.title, row.id, row.workDir ?? '', row.projectPath].some(value => value.toLowerCase().includes(needle)))
+      : rows
+    matches.sort((a, b) => rank(b) - rank(a) || Date.parse(b.modifiedAt) - Date.parse(a.modifiedAt) || a.id.localeCompare(b.id) || a.projectPath.localeCompare(b.projectPath))
+    return { sessions: matches.slice(offset, offset + limit), total: matches.length }
   }
 
   /** Metadata-only reference lookup: no per-result transcript or workspace hydration. */
@@ -4260,6 +4510,34 @@ export class SessionService {
       writeSessionArchive(scope, sessionId, archived)
       this.invalidateSessionListCache()
     })
+  }
+
+  listPinnedSessionIds(): string[] {
+    return [...readPinnedSessionIds(this.getConfigDir()).orderedIds]
+  }
+
+  async setSessionPinned(
+    sessionId: string,
+    pinned: boolean,
+    options?: { replaceSessionId?: string },
+  ): Promise<string[]> {
+    const scope = this.getConfigDir()
+    const preferencesService = new DesktopUiPreferencesService(scope)
+    const pinnedSessionIds = await preferencesService.setSessionPinned(sessionId, pinned, {
+      replaceSessionId: options?.replaceSessionId,
+      beforeWrite: async () => {
+        if (!pinned) return
+        const found = await this.findSessionFile(sessionId)
+        if (!found) {
+          throw ApiError.notFound(`Session not found: ${sessionId}`)
+        }
+        if (scope !== this.getConfigDir()) {
+          throw ApiError.conflict('Session storage changed; retry')
+        }
+      },
+    })
+    this.invalidateSessionListCache()
+    return pinnedSessionIds
   }
 
   private async listSessionsFromFiles(options?: SessionListOptions): Promise<{ sessions: SessionListItem[]; total: number }> {
@@ -5297,13 +5575,8 @@ export class SessionService {
   ): Promise<{ sessionId: string; workDir: string; agentProfile: 'standard' | 'lean' }> {
     if (agentProfile === 'lean' && permissionMode === 'plan') throw new Error('Plan mode is unavailable in lean sessions. Choose another permission mode.')
     const effectiveProviderId = runtimeOptions?.providerId ?? runtimeOptions?.launchProviderId
-    if (effectiveProviderId === ANTIGRAVITY_PROVIDER_ID) {
-      if (agentProfile === 'lean') {
-        throw new ApiError(400, 'Antigravity is unavailable in lean sessions.', 'ANTIGRAVITY_UNSUPPORTED')
-      }
-      if (repositoryOptions?.worktree) {
-        throw new ApiError(400, 'Antigravity does not support worktree sessions. Choose the current checkout or switch providers.', 'ANTIGRAVITY_UNSUPPORTED')
-      }
+    if (effectiveProviderId === ANTIGRAVITY_PROVIDER_ID && agentProfile === 'lean') {
+      throw new ApiError(400, 'Antigravity is unavailable in lean sessions.', 'ANTIGRAVITY_UNSUPPORTED')
     }
     // Default to user home directory when no workDir specified
     const persist = this.shouldPersistSession()
@@ -5396,22 +5669,36 @@ export class SessionService {
   }
 
   /**
-   * Delete a session's JSONL file.
+   * Delete a session's JSONL file(s).
    */
-  async deleteSession(sessionId: string): Promise<void> {
-    const found = await this.findSessionFile(sessionId)
-    if (!found && !this.memoryLaunchInfo.has(this.memorySessionKey(sessionId)) &&
-      !this.knownSessionKeys.has(this.memorySessionKey(sessionId))) {
-      throw ApiError.notFound(`Session not found: ${sessionId}`)
-    }
+  async deleteSession(sessionId: string, options?: { prunePins?: boolean }): Promise<void> {
+    await this.withSessionMetadataMutation(sessionId, async () => {
+      const matches = await this.findSessionFiles(sessionId)
+      const memKey = this.memorySessionKey(sessionId)
+      if (matches.length === 0 && !this.memoryLaunchInfo.has(memKey) &&
+        !this.knownSessionKeys.has(memKey)) {
+        throw ApiError.notFound(`Session not found: ${sessionId}`)
+      }
 
-    if (found) await fs.unlink(found.filePath)
-    this.knownSessionKeys.delete(this.memorySessionKey(sessionId))
-    this.memoryLaunchInfo.delete(this.memorySessionKey(sessionId))
-    this.privateTitles.delete(this.memorySessionKey(sessionId))
-    this.antigravityAppendTargets.delete(this.memorySessionKey(sessionId))
-    if (found) this.sessionListSummaryCache.delete(found.filePath)
-    this.invalidateSessionListCache()
+      for (const match of matches) {
+        try {
+          await fs.unlink(match.filePath)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
+        }
+        this.sessionListSummaryCache.delete(match.filePath)
+      }
+      this.knownSessionKeys.delete(memKey)
+      this.memoryLaunchInfo.delete(memKey)
+      this.privateTitles.delete(memKey)
+      this.antigravityAppendTargets.delete(memKey)
+      this.invalidateSessionListCache()
+    })
+    if (options?.prunePins !== false) {
+      await new DesktopUiPreferencesService(this.getConfigDir())
+        .prunePinnedSessions([sessionId])
+        .catch(() => undefined)
+    }
   }
 
   async deleteSessions(sessionIds: string[]): Promise<DeleteSessionsResult> {
@@ -5420,7 +5707,7 @@ export class SessionService {
 
     const results = await Promise.all(sessionIds.map(async (sessionId) => {
       try {
-        await this.deleteSession(sessionId)
+        await this.deleteSession(sessionId, { prunePins: false })
         return { type: 'success' as const, sessionId }
       } catch (error) {
         return {
@@ -5442,6 +5729,12 @@ export class SessionService {
           code: result.code,
         })
       }
+    }
+
+    if (successes.length > 0) {
+      await new DesktopUiPreferencesService(this.getConfigDir())
+        .prunePinnedSessions(successes)
+        .catch(() => undefined)
     }
 
     return { successes, failures }
@@ -5508,6 +5801,33 @@ export class SessionService {
     if (!found) return null
 
     return (await this.getMetadataProjection(found.filePath, found.projectDir)).customTitle
+  }
+
+  async getSessionTitleMetadata(sessionId: string): Promise<{
+    customTitle: string | null
+    goalTitle: string | null
+    aiTitle: string | null
+  }> {
+    if (isSideChatId(sessionId)) {
+      return {
+        customTitle: getSideChat(sessionId)?.launchInfo.customTitle ?? null,
+        goalTitle: null,
+        aiTitle: null,
+      }
+    }
+    const memory = this.memoryLaunchInfo.get(this.memorySessionKey(sessionId))
+    if (memory?.customTitle) {
+      return { customTitle: memory.customTitle, goalTitle: null, aiTitle: null }
+    }
+    const found = await this.findSessionFile(sessionId)
+    if (!found) return { customTitle: null, goalTitle: null, aiTitle: null }
+
+    const projection = await this.getMetadataProjection(found.filePath, found.projectDir)
+    return {
+      customTitle: projection.customTitle,
+      goalTitle: projection.goalTitle,
+      aiTitle: projection.aiTitle,
+    }
   }
 
   /**
@@ -5604,11 +5924,20 @@ export class SessionService {
   }
 
   async deleteSessionFile(sessionId: string): Promise<void> {
-    const found = await this.findSessionFile(sessionId)
-    if (!found) return
-    await fs.unlink(found.filePath)
-    this.antigravityAppendTargets.delete(this.memorySessionKey(sessionId))
-    this.invalidateSessionListCache()
+    await this.withSessionMetadataMutation(sessionId, async () => {
+      const matches = await this.findSessionFiles(sessionId)
+      if (matches.length === 0) return
+      for (const match of matches) {
+        try {
+          await fs.unlink(match.filePath)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
+        }
+        this.sessionListSummaryCache.delete(match.filePath)
+      }
+      this.antigravityAppendTargets.delete(this.memorySessionKey(sessionId))
+      this.invalidateSessionListCache()
+    })
   }
 
   async clearSessionTranscript(
@@ -5920,6 +6249,7 @@ export class SessionService {
         workDir: normalizedWorkDir, projectDir,
         filePath: path.join(this.getProjectsDir(), projectDir, `${sessionId}.jsonl`),
         ...(metadata.repository ? { repository: metadata.repository } : {}),
+        ...(metadata.worktreeSession !== undefined ? { worktreeSession: metadata.worktreeSession } : {}),
         ...(metadata.customTitle ? { customTitle: metadata.customTitle } : {}),
         ...(metadata.permissionMode && VALID_SESSION_PERMISSION_MODES.has(metadata.permissionMode)
           ? { permissionMode: metadata.permissionMode } : {}),
@@ -6024,7 +6354,8 @@ export class SessionService {
 
     await fs.mkdir(path.dirname(targetFilePath), { recursive: true })
 
-    await this.appendJsonlEntry(targetFilePath, {
+    const now = new Date().toISOString()
+    const entriesToAppend: Record<string, unknown>[] = [{
       type: 'session-meta',
       isMeta: true,
       workDir: normalizedWorkDir,
@@ -6046,16 +6377,38 @@ export class SessionService {
         ? { effortLevel: metadata.effortLevel }
         : {}),
       ...(typeof metadata.openAIFastMode === 'boolean' ? { openAIFastMode: metadata.openAIFastMode } : {}),
-      timestamp: new Date().toISOString(),
-    })
+      timestamp: now,
+    }]
 
-    if (customTitle && this.canPersistTitle(sessionId, customTitle)) {
-      await this.appendJsonlEntry(targetFilePath, {
+    if (metadata.worktreeSession !== undefined) {
+      entriesToAppend.push({
+        type: 'worktree-state',
+        sessionId,
+        worktreeSession: metadata.worktreeSession,
+        timestamp: now,
+      })
+    }
+
+    const persistCustomTitle = Boolean(customTitle && this.canPersistTitle(sessionId, customTitle))
+    if (persistCustomTitle && customTitle) {
+      entriesToAppend.push({
         type: 'custom-title',
         customTitle,
-        timestamp: new Date().toISOString(),
+        timestamp: now,
       })
+    }
+
+    await fs.appendFile(
+      targetFilePath,
+      entriesToAppend.map(entry => JSON.stringify(entry) + '\n').join(''),
+      'utf-8',
+    )
+
+    if (persistCustomTitle && customTitle) {
       this.syncIndexedSessionTitle(sessionId, customTitle)
+    }
+    if (metadata.removeOldPlaceholders) {
+      await this.deletePlaceholderSessionFilesUnlocked(sessionId, normalizedWorkDir).catch(() => {})
     }
     this.invalidateSessionListCache()
   }
@@ -6342,10 +6695,12 @@ export class SessionService {
         modelContextWindows: provider.modelContextWindows,
         model1mSupport: provider.model1mSupport,
         autoCompactWindow: provider.autoCompactWindow,
+        autoCompactPercent: provider.autoCompactPercent,
       })),
       env: [
         MODEL_CONTEXT_WINDOWS_ENV_KEY, 'CLAUDE_CODE_DISABLE_1M_CONTEXT',
-        'CLAUDE_CODE_MAX_CONTEXT_TOKENS', 'USER_TYPE', 'ANTHROPIC_BASE_URL',
+        'CLAUDE_CODE_MAX_CONTEXT_TOKENS', 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE',
+        'USER_TYPE', 'ANTHROPIC_BASE_URL',
         'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX',
         'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_AZURE_OPENAI',
       ].map(name => process.env[name] ?? null),
