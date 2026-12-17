@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { PRODUCT } from '../../../constants/orionProduct.js'
+import { PRODUCT } from '../../constants/orionProduct.js'
 import { HTML_ERROR, HTML_SUCCESS } from './index.js'
 
 describe('OpenAI OAuth callback HTML branding', () => {
