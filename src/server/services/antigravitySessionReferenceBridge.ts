@@ -73,7 +73,7 @@ const CANONICAL_SESSION_REF_TOOL_BY_LOWER = new Map<string, SessionReferenceTool
   SESSION_REFERENCE_TOOL_NAMES.map(name => [name.toLowerCase(), name]),
 )
 
-const SESSION_REF_MCP_TOOL_PREFIX_RE = /^mcp_{1,2}cc[-_]haha[-_]session[-_]reference_{1,2}([a-z0-9_]+)$/i
+const SESSION_REF_MCP_TOOL_PREFIX_RE = /^mcp_{1,2}orion[-_]session[-_]reference_{1,2}([a-z0-9_]+)$/i
 
 /**
  * Resolve an ACP tool name emitted by `agy acp` for our injected Session Reference

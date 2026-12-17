@@ -31,7 +31,7 @@ export type AntigravityThemeDiyBridge = {
   close(): Promise<void>
 }
 
-const THEME_DIY_MCP_TOOL_PREFIX_RE = /^mcp_{1,2}cc[-_]haha[-_]theme[-_]diy_{1,2}themediy$/i
+const THEME_DIY_MCP_TOOL_PREFIX_RE = /^mcp_{1,2}orion[-_]theme[-_]diy_{1,2}themediy$/i
 
 /**
  * Resolve an ACP tool name emitted by `agy acp` for our injected Theme DIY MCP
