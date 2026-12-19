@@ -761,10 +761,19 @@ export function createMockOnlyRunners(
         const since = requests.length
         const start = socket.messages.length
         socket.send({ type: 'user_message', content: `MOCK_SESSION_COLLABORATION ${tool} ${JSON.stringify(input)}`, ...extra })
-        await socket.waitFor(message => message.type === 'message_complete', ctx.stepTimeoutMs, tool, start)
-        const result = toolResultsSentUpstream(requests, since).at(-1)
-        if (!result) throw new Error(`${tool} produced no tool result`)
-        return result
+        // A session that finishes a turn reports its result to the root session, which starts a
+        // turn of its own there. A prompt sent meanwhile queues behind that turn, so only a
+        // completion that follows this tool's result going upstream ends the wait.
+        const deadline = Date.now() + ctx.stepTimeoutMs
+        let cursor = start
+        while (true) {
+          const remaining = deadline - Date.now()
+          if (remaining <= 0) throw new Error(`${tool} produced no tool result`)
+          const complete = await socket.waitFor(message => message.type === 'message_complete', remaining, tool, cursor)
+          const result = toolResultsSentUpstream(requests, since).at(-1)
+          if (result) return result
+          cursor = socket.messages.indexOf(complete) + 1
+        }
       }
 
       // Establish a real collaboration group via CreateSessions + user confirmation so
