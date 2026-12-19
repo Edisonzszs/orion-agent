@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { ArrowUpRight, ArrowDown, X, Check, Copy, Plus, Minus, Pause, Play, Code2, MousePointer2, Download, Menu, FolderOpen, SlidersHorizontal, ScanEye, Monitor, Laptop, Command, UsersRound, Layers, PanelsTopLeft, Store, ShieldCheck, MessageCircleQuestion, Send, Smartphone, Wifi } from 'lucide-react'
+import { ArrowUpRight, ArrowDown, X, Check, Copy, Plus, Minus, Code2, MousePointer2, Download, Menu, FolderOpen, SlidersHorizontal, ScanEye, Monitor, Laptop, Command, UsersRound, Layers, PanelsTopLeft, Store, ShieldCheck, MessageCircleQuestion, Send, Smartphone, Wifi } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { DOWNLOAD_URL, GITHUB_URL } from '@/components/SiteHeader'
 import Icon from '@/components/icons'
@@ -11,7 +11,6 @@ import { setPageMeta } from '@/lib/meta'
 import { currentDesktopPlatform } from '@/lib/platform'
 import { landingContent } from './landingContent'
 import type { FeatureId, LandingLocale, TaskCategory } from './landingContent'
-import AmbientScene from './AmbientScene'
 import poster from './assets/wandor-poster.webp'
 import landscape from './assets/quiet-landscape.webp'
 import stillLife from './assets/quiet-moments.webp'
@@ -26,7 +25,6 @@ import workbenchShot from './assets/real/workbench.webp'
 import skillsShot from './assets/real/skills.webp'
 import './home.css'
 
-const VIDEO = 'https://pollen-batch-41236914.figma.site/_components/v2/f0ee2dae7671c170c34f12e31c4cb41418976c98/769c564298c132f7919405cd9f17c1b1231f341d.769c5642.mp4'
 const featureIcons: Record<FeatureId, LucideIcon> = { teams: UsersRound, 'computer-use': MousePointer2, models: Layers, workbench: PanelsTopLeft, skills: Store }
 // Real captures from the desktop app and the Android app; both locales share the Chinese interface.
 const featureImages: Record<FeatureId, string> = { teams: teamsShot, 'computer-use': computerUseShot, models: modelsShot, workbench: workbenchShot, skills: skillsShot }
@@ -113,13 +111,15 @@ function Nav({ locale }: { locale: LandingLocale }) {
   </header>
 }
 
-function Hero({ locale, paused, setPaused }: { locale: LandingLocale; paused: boolean; setPaused: (value: boolean) => void }) {
+// The scenery behind the hero is a still frame. Upstream streams an ambient video from a
+// third-party host there, which every visitor's browser would request.
+function Hero({ locale }: { locale: LandingLocale }) {
   const c = landingContent[locale]
   const en = locale === 'en'
   const [platform] = useState(currentDesktopPlatform)
   const download = platform ? (en ? `Download for ${platform}` : `下载 ${platform} 版`) : c.downloads.desktop
   return <section className="wander-hero relative w-full overflow-hidden" aria-labelledby="wander-title">
-    <AmbientScene src={VIDEO} poster={poster} paused={paused} className="wander-hero__scene" />
+    <div className="ambient-scene wander-hero__scene" aria-hidden="true"><img className="ambient-scene__poster" src={poster} alt="" aria-hidden="true" fetchPriority="high" /></div>
     <div className="wander-hero__wash" />
     <div className="relative z-[2] max-w-[1360px] mx-auto"><Nav locale={locale} />
       <div className="wander-hero__body flex flex-col items-center px-6 text-center">
@@ -131,7 +131,7 @@ function Hero({ locale, paused, setPaused }: { locale: LandingLocale; paused: bo
       </div>
       <figure className="wander-hero__visual"><img className="wander-hero__desktop" src={heroDesktop} alt={c.hero.desktopAlt} width={DESKTOP_SHOT_SIZE.width} height={DESKTOP_SHOT_SIZE.height} fetchPriority="high" /><img className="wander-hero__phone-shot" src={phoneApproval} alt={c.hero.phoneAlt} width={PHONE_SHOT_SIZE.width} height={PHONE_SHOT_SIZE.height} /></figure>
     </div>
-    <div className="wander-hero__foot"><a href="#mobile"><ArrowDown size={16} />{en ? 'SCROLL TO EXPLORE' : '往下走，看看更多可能'}</a><button onClick={() => setPaused(!paused)} aria-pressed={paused}>{paused ? <Play size={14} /> : <Pause size={14} />}{paused ? (en ? 'Play scenery' : '播放风景') : (en ? 'Pause scenery' : '暂停风景')}</button></div>
+    <div className="wander-hero__foot"><a href="#mobile"><ArrowDown size={16} />{en ? 'SCROLL TO EXPLORE' : '往下走，看看更多可能'}</a></div>
   </section>
 }
 
@@ -217,11 +217,10 @@ function Closing({ locale }: { locale: LandingLocale }) {
 }
 
 export default function HomePage({ locale = 'en' }: { locale?: LandingLocale }) {
-  const [paused, setPaused] = useState(false)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [enlargedImage, setEnlargedImage] = useState<EnlargedImage | null>(null)
   useEffect(() => {
     setPageMeta({ alternate: locale === 'en' ? '/' : '/en', canonical: locale === 'en' ? '/en' : '/', description: landingContent[locale].hero.description.join(locale === 'en' ? ' ' : ''), lang: locale === 'en' ? 'en' : 'zh-CN', title: locale === 'en' ? 'Orion Agent — a local-first desktop AI agent workbench' : 'Orion Agent — 本地优先的桌面 AI 智能体工作台' })
   }, [locale])
-  return <div className="wander-page font-sans"><a className="u-skip" href="#main">{locale === 'en' ? 'Skip to content' : '跳到正文'}</a><main id="main" tabIndex={-1}><Hero locale={locale} paused={paused} setPaused={setPaused} /><Mobile locale={locale} onEnlarge={setEnlargedImage} /><Discover locale={locale} onEnlarge={setEnlargedImage} /><Journey locale={locale} /><Possibilities locale={locale} onPreview={setPreview} /><Faq locale={locale} /></main><Closing locale={locale} />{preview && <TaskPreview task={preview} locale={locale} onClose={() => setPreview(null)} />}{enlargedImage && <ImageViewer image={enlargedImage} locale={locale} onClose={() => setEnlargedImage(null)} />}</div>
+  return <div className="wander-page font-sans"><a className="u-skip" href="#main">{locale === 'en' ? 'Skip to content' : '跳到正文'}</a><main id="main" tabIndex={-1}><Hero locale={locale} /><Mobile locale={locale} onEnlarge={setEnlargedImage} /><Discover locale={locale} onEnlarge={setEnlargedImage} /><Journey locale={locale} /><Possibilities locale={locale} onPreview={setPreview} /><Faq locale={locale} /></main><Closing locale={locale} />{preview && <TaskPreview task={preview} locale={locale} onClose={() => setPreview(null)} />}{enlargedImage && <ImageViewer image={enlargedImage} locale={locale} onClose={() => setEnlargedImage(null)} />}</div>
 }
