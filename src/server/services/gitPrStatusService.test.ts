@@ -861,7 +861,7 @@ describe('GitPrStatusService', () => {
         return {
           code: 0,
           stdout: workDir.startsWith('/fork')
-            ? 'git@github.com:alice/orion.git\n'
+            ? 'git@github.com:alice/orion-agent.git\n'
             : 'https://github.com/Edisonzszs/orion-agent.git\n',
         }
       }
