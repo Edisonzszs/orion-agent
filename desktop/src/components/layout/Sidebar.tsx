@@ -44,11 +44,13 @@ import { SidebarMenuItem } from '@/components/layout/SidebarMenuItem'
 import { ApiError } from '@/api/client'
 import {
   buildSidebarTaskGroups,
+  getSessionProjectCompareKey,
   getSessionProjectKey,
   getSessionWorkspaceLabel,
   getSessionWorktreeName,
   isWorktreeSession,
   normalizePathForCompare,
+  normalizePathKey,
   projectTitle,
 } from './sidebarTaskGroups'
 import type { SessionListItem } from '../../types/session'
@@ -100,7 +102,6 @@ import { useServerConnectionStore } from '../../stores/serverConnectionStore'
 
 const desktopHost = getDesktopHost()
 const isDesktopRuntime = desktopHost.isDesktop
-const isWindows = typeof navigator !== 'undefined' && /Win/.test(navigator.platform)
 const MOD_KEY = detectPlatform() === 'mac' ? '⌘' : 'Ctrl+'
 /** V6C raised glass active highlight on the frosted sidebar surface. */
 const SIDEBAR_ROW_RAISED =
@@ -236,11 +237,30 @@ export function Sidebar({
   const [lastSelectedSessionId, setLastSelectedSessionId] = useState<string | null>(null)
   const [expandedProjectKeys, setExpandedProjectKeys] = useState<Set<string>>(new Set())
   const [collapsedProjectKeys, setCollapsedProjectKeys] = useState<Set<string>>(() => readStoredProjectCollapsed())
+  const collapsedProjectCompareKeys = useMemo(
+    () => new Set([...collapsedProjectKeys].map(normalizePathKey)),
+    [collapsedProjectKeys],
+  )
   const [projectOrder, setProjectOrder] = useState<string[]>(() => readStoredProjectOrder())
   const [pinnedProjectKeys, setPinnedProjectKeys] = useState<string[]>(() => readStoredProjectPins())
-  const pinnedProjectKeySet = useMemo(() => new Set(pinnedProjectKeys), [pinnedProjectKeys])
+  const pinnedProjectCompareKeySet = useMemo(
+    () => new Set(pinnedProjectKeys.map(normalizePathKey)),
+    [pinnedProjectKeys],
+  )
   const pinnedSessionIds = useSessionStore((s) => s.pinnedSessionIds)
   const [hiddenProjectKeys, setHiddenProjectKeys] = useState<Set<string>>(() => readStoredProjectHidden())
+  const hiddenProjectCompareKeys = useMemo(
+    () => new Set([...hiddenProjectKeys].map(normalizePathKey)),
+    [hiddenProjectKeys],
+  )
+  const projectSessionTotalsByCompareKey = useMemo(() => {
+    const totals = new Map<string, number>()
+    for (const [key, count] of Object.entries(projectSessionTotals)) {
+      const compareKey = normalizePathKey(key)
+      totals.set(compareKey, (totals.get(compareKey) ?? 0) + count)
+    }
+    return totals
+  }, [projectSessionTotals])
   const [projectOrganization, setProjectOrganizationState] = useState<SidebarProjectOrganization>(() => readStoredProjectOrganization())
   const [projectSortBy, setProjectSortByState] = useState<SidebarProjectSortBy>(() => readStoredProjectSortBy())
   const [draggingProjectKey, setDraggingProjectKey] = useState<string | null>(null)
@@ -288,7 +308,11 @@ export function Sidebar({
   }, [])
   const sessionScrollAreaRef = useRef<HTMLDivElement>(null)
   const pendingSessionScrollAnchorRef = useRef<SessionScrollAnchor | null>(null)
-  const refreshSessionsNow = useSessionListAutoRefresh(fetchSessions, indexBuilding)
+  const refreshSessionList = useCallback(async () => {
+    await fetchSessions()
+    return (useSessionStore.getState().consecutiveRefreshFailures ?? 0) === 0
+  }, [fetchSessions])
+  const refreshSessionsNow = useSessionListAutoRefresh(refreshSessionList, indexBuilding)
 
   useEffect(() => useSessionStore.subscribe((nextState, previousState) => {
     if (nextState.sessions === previousState.sessions) return
@@ -393,7 +417,7 @@ export function Sidebar({
     if (pinnedSessionIds.length === 0) return []
     const visibleById = new Map<string, SessionListItem>()
     for (const session of filteredSessions) {
-      if (hiddenProjectKeys.size > 0 && hiddenProjectKeys.has(getSessionProjectKey(session))) continue
+      if (hiddenProjectCompareKeys.size > 0 && hiddenProjectCompareKeys.has(getSessionProjectCompareKey(session))) continue
       visibleById.set(session.id, session)
     }
     const ordered: SessionListItem[] = []
@@ -402,7 +426,7 @@ export function Sidebar({
       if (session) ordered.push(session)
     }
     return ordered
-  }, [filteredSessions, hiddenProjectKeys, pinnedSessionIds])
+  }, [filteredSessions, hiddenProjectCompareKeys, pinnedSessionIds])
   const visiblePinnedSessionIdSet = useMemo(
     () => new Set(visiblePinnedSessions.map((session) => session.id)),
     [visiblePinnedSessions],
@@ -421,11 +445,11 @@ export function Sidebar({
     [projectGroups, projectOrder, pinnedProjectKeys, projectOrganization, projectSortBy],
   )
   const visibleProjectGroups = useMemo(() => {
-    if (hiddenProjectKeys.size === 0) return orderedProjectGroups
+    if (hiddenProjectCompareKeys.size === 0) return orderedProjectGroups
     return orderedProjectGroups.filter((project) => (
-      !hiddenProjectKeys.has(project.key)
+      !hiddenProjectCompareKeys.has(normalizePathKey(project.key))
     ))
-  }, [hiddenProjectKeys, orderedProjectGroups])
+  }, [hiddenProjectCompareKeys, orderedProjectGroups])
   /**
    * 任务视图和「整理侧边栏 → 按时间顺序」是同一个状态：铃铛亮 ⟺ 组织方式是
    * `time`。这个选项本来就承诺按时间排，此前却仍旧按工作区分组，两个入口指向
@@ -514,13 +538,13 @@ export function Sidebar({
   const taskGroups = useMemo(() => {
     if (!isTaskView) return []
     // 隐藏的项目在任务视图里也要隐藏，否则两个视图对「有哪些会话」说法不一致。
-    const visibleSessions = hiddenProjectKeys.size === 0
+    const visibleSessions = hiddenProjectCompareKeys.size === 0
       ? filteredSessions
-      : filteredSessions.filter((session) => !hiddenProjectKeys.has(getSessionProjectKey(session)))
+      : filteredSessions.filter((session) => !hiddenProjectCompareKeys.has(getSessionProjectCompareKey(session)))
     // `clockMinute` only schedules the regrouping; the buckets read the clock now.
     void clockMinute
     return buildSidebarTaskGroups(visibleSessions, runningSessionIds, Date.now(), pinnedSessionIds)
-  }, [clockMinute, filteredSessions, hiddenProjectKeys, isTaskView, pinnedSessionIds, runningSessionIds])
+  }, [clockMinute, filteredSessions, hiddenProjectCompareKeys, isTaskView, pinnedSessionIds, runningSessionIds])
   // Batch Shift+Click range selection must follow visual rendered order so
   // adjacent rows in the Pinned section or across projects never select
   // intermediate unpinned or hidden-project rows by timestamp.
@@ -530,7 +554,7 @@ export function Sidebar({
     }
     const ids = [...visiblePinnedSessionIds]
     for (const project of visibleProjectGroups) {
-      if (collapsedProjectKeys.has(project.key)) continue
+      if (collapsedProjectCompareKeys.has(normalizePathKey(project.key))) continue
       const unpinnedSessions = visiblePinnedSessionIdSet.size === 0
         ? project.sessions
         : project.sessions.filter((session) => !visiblePinnedSessionIdSet.has(session.id))
@@ -546,7 +570,7 @@ export function Sidebar({
   }, [
     activeTabId,
     attentionSessionIds,
-    collapsedProjectKeys,
+    collapsedProjectCompareKeys,
     expandedProjectKeys,
     isTaskView,
     taskGroups,
@@ -821,7 +845,7 @@ export function Sidebar({
     if (!workDir) return
     setHiddenProjectKeys((current) => {
       const next = new Set([...current].filter((projectKey) => exact
-        ? normalizePathForCompare(projectKey) !== normalizePathForCompare(workDir)
+        ? normalizePathKey(projectKey) !== normalizePathKey(workDir)
         : !projectPathMatches(projectKey, workDir)))
       if (next.size === current.size) return current
       persistSidebarProjectPreferences(buildSidebarProjectPreferences(
@@ -907,7 +931,7 @@ export function Sidebar({
   }, [isBatchMode])
 
   const handleProjectDragStart = useCallback((event: React.DragEvent, projectKey: string) => {
-    if (isBatchMode || (!pinnedProjectKeySet.has(projectKey) && projectOrganization === 'project')) {
+    if (isBatchMode || (!pinnedProjectCompareKeySet.has(normalizePathKey(projectKey)) && projectOrganization === 'project')) {
       event.preventDefault()
       return
     }
@@ -915,13 +939,13 @@ export function Sidebar({
     setDraggingProjectKey(projectKey)
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('text/plain', projectKey)
-  }, [isBatchMode, pinnedProjectKeySet, projectOrganization])
+  }, [isBatchMode, pinnedProjectCompareKeySet, projectOrganization])
 
   const handleProjectDragOver = useCallback((event: React.DragEvent<HTMLElement>, projectKey: string) => {
     const sourceProjectKey = draggingProjectKey || event.dataTransfer.getData('text/plain')
-    if (!sourceProjectKey || sourceProjectKey === projectKey) return
-    const sourcePinned = pinnedProjectKeySet.has(sourceProjectKey)
-    const targetPinned = pinnedProjectKeySet.has(projectKey)
+    if (!sourceProjectKey || normalizePathKey(sourceProjectKey) === normalizePathKey(projectKey)) return
+    const sourcePinned = pinnedProjectCompareKeySet.has(normalizePathKey(sourceProjectKey))
+    const targetPinned = pinnedProjectCompareKeySet.has(normalizePathKey(projectKey))
     if (sourcePinned !== targetPinned || (!sourcePinned && projectOrganization === 'project')) {
       setProjectDropTarget((current) => (current ? null : current))
       return
@@ -934,7 +958,7 @@ export function Sidebar({
         ? current
         : { key: projectKey, position }
     ))
-  }, [draggingProjectKey, pinnedProjectKeySet, projectOrganization])
+  }, [draggingProjectKey, pinnedProjectCompareKeySet, projectOrganization])
 
   const clearProjectDragState = useCallback(() => {
     setDraggingProjectKey(null)
@@ -950,13 +974,13 @@ export function Sidebar({
     const dropPosition = projectDropTarget?.key === targetProjectKey
       ? projectDropTarget.position
       : getProjectDropPosition(event)
-    if (!sourceProjectKey || sourceProjectKey === targetProjectKey) {
+    if (!sourceProjectKey || normalizePathKey(sourceProjectKey) === normalizePathKey(targetProjectKey)) {
       clearProjectDragState()
       return
     }
 
-    const sourcePinned = pinnedProjectKeySet.has(sourceProjectKey)
-    const targetPinned = pinnedProjectKeySet.has(targetProjectKey)
+    const sourcePinned = pinnedProjectCompareKeySet.has(normalizePathKey(sourceProjectKey))
+    const targetPinned = pinnedProjectCompareKeySet.has(normalizePathKey(targetProjectKey))
     if (sourcePinned !== targetPinned || (!sourcePinned && projectOrganization === 'project')) {
       clearProjectDragState()
       return
@@ -987,7 +1011,7 @@ export function Sidebar({
     }
 
     const unpinnedProjectKeys = orderedProjectGroups
-      .filter((project) => !pinnedProjectKeySet.has(project.key))
+      .filter((project) => !pinnedProjectCompareKeySet.has(normalizePathKey(project.key)))
       .map((project) => project.key)
     const nextOrder = moveProjectKey(
       unpinnedProjectKeys,
@@ -998,7 +1022,7 @@ export function Sidebar({
     setProjectOrder(nextOrder)
     persistSidebarProjectPreferences(buildSidebarProjectPreferences(nextOrder, pinnedProjectKeys, hiddenProjectKeys, projectOrganization, projectSortBy, pinnedSessionIdsRef.current))
     clearProjectDragState()
-  }, [clearProjectDragState, draggingProjectKey, hiddenProjectKeys, orderedProjectGroups, persistSidebarProjectPreferences, pinnedProjectKeys, pinnedProjectKeySet, projectDropTarget, projectOrder, projectOrganization, projectSortBy])
+  }, [clearProjectDragState, draggingProjectKey, hiddenProjectKeys, orderedProjectGroups, persistSidebarProjectPreferences, pinnedProjectKeys, pinnedProjectCompareKeySet, projectDropTarget, projectOrder, projectOrganization, projectSortBy])
 
   const openDraftForWorkDir = useCallback((workDir?: string) => {
     // Do not allocate a standard server session before the user can choose
@@ -1211,9 +1235,10 @@ export function Sidebar({
 
   const togglePinnedProject = useCallback((projectKey: string) => {
     setProjectContextMenu(null)
+    const targetCompareKey = normalizePathKey(projectKey)
     setPinnedProjectKeys((current) => {
-      const next = current.includes(projectKey)
-        ? current.filter((key) => key !== projectKey)
+      const next = current.some((key) => normalizePathKey(key) === targetCompareKey)
+        ? current.filter((key) => normalizePathKey(key) !== targetCompareKey)
         : normalizeProjectKeyList([projectKey, ...current])
       persistSidebarProjectPreferences(buildSidebarProjectPreferences(projectOrder, next, hiddenProjectKeys, projectOrganization, projectSortBy, pinnedSessionIdsRef.current))
       return next
@@ -1239,13 +1264,19 @@ export function Sidebar({
   }, [persistSidebarProjectPreferences, pinnedProjectKeys, projectOrder, projectOrganization, projectSortBy])
 
   const toggleHiddenProject = useCallback((project: ProjectGroup) => {
-    const wasHidden = hiddenProjectKeys.has(project.key)
+    const targetCompareKey = normalizePathKey(project.key)
+    const wasHidden = hiddenProjectCompareKeys.has(targetCompareKey)
     setProjectContextMenu(null)
     setHiddenProjectKeys((current) => {
       const next = new Set(current)
-      if (next.has(project.key)) {
-        next.delete(project.key)
-      } else {
+      let removed = false
+      for (const key of current) {
+        if (normalizePathKey(key) === targetCompareKey) {
+          next.delete(key)
+          removed = true
+        }
+      }
+      if (!removed) {
         next.add(project.key)
       }
       persistSidebarProjectPreferences(buildSidebarProjectPreferences(projectOrder, pinnedProjectKeys, next, projectOrganization, projectSortBy, pinnedSessionIdsRef.current))
@@ -1257,14 +1288,15 @@ export function Sidebar({
         message: t('sidebar.projectHidden', { project: project.title }),
       })
     }
-  }, [addToast, hiddenProjectKeys, persistSidebarProjectPreferences, pinnedProjectKeys, projectOrder, projectOrganization, projectSortBy, t])
+  }, [addToast, hiddenProjectCompareKeys, persistSidebarProjectPreferences, pinnedProjectKeys, projectOrder, projectOrganization, projectSortBy, t])
 
   const hideProjectFromSidebar = useCallback((project: ProjectGroup) => {
+    const targetCompareKey = normalizePathKey(project.key)
     setProjectContextMenu(null)
-    if (hiddenProjectKeys.has(project.key)) return
+    if (hiddenProjectCompareKeys.has(targetCompareKey)) return
 
     setHiddenProjectKeys((current) => {
-      if (current.has(project.key)) return current
+      if ([...current].some((key) => normalizePathKey(key) === targetCompareKey)) return current
       const next = new Set(current)
       next.add(project.key)
       persistSidebarProjectPreferences(buildSidebarProjectPreferences(projectOrder, pinnedProjectKeys, next, projectOrganization, projectSortBy, pinnedSessionIdsRef.current))
@@ -1274,7 +1306,7 @@ export function Sidebar({
       type: 'info',
       message: t('sidebar.projectHidden', { project: project.title }),
     })
-  }, [addToast, hiddenProjectKeys, persistSidebarProjectPreferences, pinnedProjectKeys, projectOrder, projectOrganization, projectSortBy, t])
+  }, [addToast, hiddenProjectCompareKeys, persistSidebarProjectPreferences, pinnedProjectKeys, projectOrder, projectOrganization, projectSortBy, t])
 
   const copyRemoteProjectPath = useCallback(async (project: ProjectGroup) => {
     setProjectContextMenu(null)
@@ -1486,11 +1518,17 @@ export function Sidebar({
       suppressProjectClickRef.current = null
       return
     }
+    const targetCompareKey = normalizePathKey(projectKey)
     setCollapsedProjectKeys((current) => {
       const next = new Set(current)
-      if (next.has(projectKey)) {
-        next.delete(projectKey)
-      } else {
+      let removed = false
+      for (const key of current) {
+        if (normalizePathKey(key) === targetCompareKey) {
+          next.delete(key)
+          removed = true
+        }
+      }
+      if (!removed) {
         next.add(projectKey)
       }
       writeStoredProjectCollapsed(next)
@@ -1504,10 +1542,10 @@ export function Sidebar({
 
     const nextOrganization = isTaskView ? lastGroupedOrganizationRef.current : projectOrganization
     const nextOrder = isTaskView && nextOrganization === 'project' ? [] : projectOrder
-    const normalizedTarget = normalizePathForCompare(projectKey)
+    const normalizedTarget = normalizePathKey(projectKey)
     const nextHidden = new Set(
       [...hiddenProjectKeys].filter(
-        (key) => normalizePathForCompare(key) !== normalizedTarget,
+        (key) => normalizePathKey(key) !== normalizedTarget,
       ),
     )
     const organizationChanged = nextOrganization !== projectOrganization
@@ -1533,9 +1571,10 @@ export function Sidebar({
       ))
     }
 
-    if (collapsedProjectKeys.has(projectKey)) {
-      const nextCollapsed = new Set(collapsedProjectKeys)
-      nextCollapsed.delete(projectKey)
+    const nextCollapsed = new Set(
+      [...collapsedProjectKeys].filter((key) => normalizePathKey(key) !== normalizedTarget),
+    )
+    if (nextCollapsed.size !== collapsedProjectKeys.size) {
       setCollapsedProjectKeys(nextCollapsed)
       writeStoredProjectCollapsed(nextCollapsed)
     }
@@ -1551,7 +1590,7 @@ export function Sidebar({
       highlightProjectTimerRef.current = null
     }, 1800)
   }, [
-    collapsedProjectKeys,
+    collapsedProjectCompareKeys,
     hiddenProjectKeys,
     isTaskView,
     persistSidebarProjectPreferences,
@@ -2182,7 +2221,8 @@ export function Sidebar({
                     )
                   })()}
                   {visibleProjectGroups.map((project) => {
-                    const projectCollapsed = collapsedProjectKeys.has(project.key)
+                    const projectCompareKey = normalizePathKey(project.key)
+                    const projectCollapsed = collapsedProjectCompareKeys.has(projectCompareKey)
                     const sessionsExpanded = expandedProjectKeys.has(project.key)
                     const unpinnedSessions = visiblePinnedSessionIdSet.size === 0
                       ? project.sessions
@@ -2191,7 +2231,7 @@ export function Sidebar({
                       ? []
                       : getVisibleProjectSessions(unpinnedSessions, sessionsExpanded, activeTabId, attentionSessionIds)
                     const hiddenCount = unpinnedSessions.length - visibleItems.length
-                    const projectSessionTotal = projectSessionTotals[project.key]
+                    const projectSessionTotal = projectSessionTotalsByCompareKey.get(projectCompareKey)
                     // Kept in the list only by its archive: no session left to show.
                     const archiveOnly = project.sessions.length === 0 && !projectSessionTotal
                     const hasUnloadedSessions = projectSessionTotal === undefined
@@ -2204,14 +2244,15 @@ export function Sidebar({
                     const groupSelectedCount = groupIds.filter((id) => selectedSessionIds.has(id)).length
                 const history = projectHistory[project.key]
                 const isProjectDragging = draggingProjectKey === project.key
-                const isProjectPinned = pinnedProjectKeySet.has(project.key)
+                const isProjectPinned = pinnedProjectCompareKeySet.has(projectCompareKey)
                 const canDragProject = !isBatchMode && (isProjectPinned || projectOrganization !== 'project')
                 const dropBefore = projectDropTarget?.key === project.key && projectDropTarget.position === 'before'
                 const dropAfter = projectDropTarget?.key === project.key && projectDropTarget.position === 'after'
                 const projectMainGitPr = projectMainGitPrByKey.get(project.key) ?? null
                 const isProjectGitPrPopoverOpen =
                   hoveredGitPr?.kind === 'project' && hoveredGitPr.projectKey === project.key
-                const isHighlightedProject = highlightedProject?.key === project.key
+                const isHighlightedProject = highlightedProject !== null
+                  && normalizePathKey(highlightedProject.key) === projectCompareKey
                 return (
                   <section
                     key={project.key}
@@ -2662,8 +2703,9 @@ export function Sidebar({
       {projectContextMenu && (() => {
         const project = orderedProjectGroups.find((group) => group.key === projectContextMenu.key)
         if (!project) return null
-        const pinned = pinnedProjectKeySet.has(project.key)
-        const hidden = hiddenProjectKeys.has(project.key)
+        const projectCompareKey = normalizePathKey(project.key)
+        const pinned = pinnedProjectCompareKeySet.has(projectCompareKey)
+        const hidden = hiddenProjectCompareKeys.has(projectCompareKey)
         return createPortal(
           <div
             ref={projectContextMenuRef}
@@ -3123,20 +3165,30 @@ function groupByProject(
   displayNameForProject: (projectKey: string) => string | null,
   archivedTotals: Record<string, number>,
 ): ProjectGroup[] {
-  const groupsByKey = new Map<string, SessionListItem[]>()
+  const groupsByKey = new Map<string, { fallbackKey: string; sessions: SessionListItem[] }>()
   for (const session of sessions) {
-    const key = getSessionProjectKey(session)
-    const items = groupsByKey.get(key) ?? []
-    items.push(session)
-    groupsByKey.set(key, items)
+    const rawKey = getSessionProjectKey(session)
+    const compareKey = normalizePathKey(rawKey)
+    const entry = groupsByKey.get(compareKey)
+    if (entry) {
+      entry.sessions.push(session)
+    } else {
+      groupsByKey.set(compareKey, { fallbackKey: rawKey, sessions: [session] })
+    }
   }
   for (const [root, count] of Object.entries(archivedTotals)) {
-    if (count > 0 && !groupsByKey.has(root)) groupsByKey.set(root, [])
+    if (count > 0) {
+      const compareKey = normalizePathKey(root)
+      if (!groupsByKey.has(compareKey)) {
+        groupsByKey.set(compareKey, { fallbackKey: root, sessions: [] })
+      }
+    }
   }
 
-  const groups = [...groupsByKey.entries()].map(([key, items]) => {
+  const groups = [...groupsByKey.values()].map(({ fallbackKey, sessions: items }) => {
     const sortedSessions = [...items].sort((a, b) => compareSessionsByTimestamp(a, b, sortBy))
     const newest = sortedSessions[0]
+    const key = newest ? getSessionProjectKey(newest) : fallbackKey
     const projectRoot = newest?.projectRoot || newest?.workDir || key
     return {
       key,
@@ -3159,12 +3211,19 @@ function applyProjectOrder(
 ): ProjectGroup[] {
   const pinnedIndex = new Map<string, number>()
   for (const key of pinnedProjects) {
-    if (!pinnedIndex.has(key)) pinnedIndex.set(key, pinnedIndex.size)
+    const compareKey = normalizePathKey(key)
+    if (!pinnedIndex.has(compareKey)) pinnedIndex.set(compareKey, pinnedIndex.size)
   }
-  const orderIndex = new Map(projectOrder.map((key, index) => [key, index]))
+  const orderIndex = new Map<string, number>()
+  for (const key of projectOrder) {
+    const compareKey = normalizePathKey(key)
+    if (!orderIndex.has(compareKey)) orderIndex.set(compareKey, orderIndex.size)
+  }
   return [...groups].sort((a, b) => {
-    const aPinnedIndex = pinnedIndex.get(a.key)
-    const bPinnedIndex = pinnedIndex.get(b.key)
+    const aCompareKey = normalizePathKey(a.key)
+    const bCompareKey = normalizePathKey(b.key)
+    const aPinnedIndex = pinnedIndex.get(aCompareKey)
+    const bPinnedIndex = pinnedIndex.get(bCompareKey)
     if (aPinnedIndex !== undefined && bPinnedIndex !== undefined) {
       return aPinnedIndex - bPinnedIndex
     }
@@ -3174,8 +3233,8 @@ function applyProjectOrder(
       const titleOrder = a.title.localeCompare(b.title)
       return titleOrder || a.key.localeCompare(b.key)
     }
-    const aIndex = orderIndex.get(a.key)
-    const bIndex = orderIndex.get(b.key)
+    const aIndex = orderIndex.get(aCompareKey)
+    const bIndex = orderIndex.get(bCompareKey)
     if (aIndex !== undefined && bIndex !== undefined) return aIndex - bIndex
     if (aIndex !== undefined) return -1
     if (bIndex !== undefined) return 1
@@ -3189,8 +3248,10 @@ function moveProjectKey(
   targetKey: string,
   position: 'before' | 'after',
 ): string[] {
-  const withoutSource = projectKeys.filter((key) => key !== sourceKey)
-  const targetIndex = withoutSource.indexOf(targetKey)
+  const sourceCompareKey = normalizePathKey(sourceKey)
+  const targetCompareKey = normalizePathKey(targetKey)
+  const withoutSource = projectKeys.filter((key) => normalizePathKey(key) !== sourceCompareKey)
+  const targetIndex = withoutSource.findIndex((key) => normalizePathKey(key) === targetCompareKey)
   if (targetIndex < 0) return projectKeys
   const insertIndex = position === 'before' ? targetIndex : targetIndex + 1
   return [
@@ -3205,18 +3266,13 @@ function getProjectDropPosition(event: React.DragEvent<HTMLElement>): 'before' |
   return event.clientY <= rect.top + rect.height / 2 ? 'before' : 'after'
 }
 
-function normalizeProjectPathForComparison(value: string): string {
-  const normalized = value.replace(/\\/g, '/').replace(/\/+$/g, '') || value
-  return isWindows ? normalized.toLowerCase() : normalized
-}
-
 function isDriveRootComparisonPath(value: string): boolean {
-  return /^[a-z]:$/i.test(value)
+  return /^[a-z]:\/?$/i.test(value)
 }
 
 function projectPathMatches(projectKey: string, workDir: string): boolean {
-  const normalizedProjectKey = normalizeProjectPathForComparison(projectKey)
-  const normalizedWorkDir = normalizeProjectPathForComparison(workDir)
+  const normalizedProjectKey = normalizePathKey(projectKey)
+  const normalizedWorkDir = normalizePathKey(workDir)
 
   if (normalizedProjectKey === normalizedWorkDir) return true
   if (isDriveRootComparisonPath(normalizedProjectKey)) return false

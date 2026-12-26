@@ -102,4 +102,38 @@ describe('Electron tray service', () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
+
+  it('localizes the tray menu and rebuilds it when the locale changes', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'electron-tray-locale-'))
+    try {
+      const trayMocks = createElectronTrayMocks()
+      const iconPath = path.join(root, 'src-tauri', 'icons', 'icon.png')
+      mkdirSync(path.dirname(iconPath), { recursive: true })
+      writeFileSync(iconPath, 'png')
+
+      const controller = await installTray({
+        desktopRoot: root,
+        show: vi.fn(),
+        quit: vi.fn(),
+        toggleUsageWidget: vi.fn(),
+        locale: 'zh',
+        electronRuntime: {
+          Menu: { buildFromTemplate: trayMocks.buildFromTemplate },
+          Tray: trayMocks.Tray.mockImplementation(() => trayMocks.tray),
+          nativeImage: { createFromPath: trayMocks.createFromPath },
+        } as never,
+      })
+
+      const labels = (call: number) =>
+        (trayMocks.buildFromTemplate.mock.calls[call]?.[0] as Array<{ label?: string, type?: string }>)
+          .map(item => item.label ?? item.type)
+      expect(labels(0)).toEqual(['显示 Orion Agent', '切换用量小组件', 'separator', '退出 Orion Agent'])
+
+      controller.setLocale('en')
+      expect(labels(1)).toEqual(['Show Orion Agent', 'Toggle Usage Widget', 'separator', 'Quit Orion Agent'])
+      expect(trayMocks.tray.setContextMenu).toHaveBeenCalledTimes(2)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
 })
