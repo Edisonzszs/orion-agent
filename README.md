@@ -73,7 +73,7 @@ Orion Agent is built and maintained by [@Edisonzszs](https://github.com/Edisonzs
 
 ## Acknowledgements & license
 
-Orion Agent is based on [cc-haha](https://github.com/NanmiCoder/cc-haha) (engine currently synced to upstream v0.9.6), whose engine was built from Claude Code sources. Thanks to the upstream author and community.
+Orion Agent is based on [cc-haha](https://github.com/NanmiCoder/cc-haha) (engine currently synced to upstream v0.9.6 plus the upstream fixes merged through 2026-12-22), whose engine was built from Claude Code sources. Thanks to the upstream author and community.
 
 - Upstream code up to v0.7.1 is MIT; later additions are licensed under the [cc-haha Community Source License 1.0](LICENSE) (personal / study / internal use and non-commercial community redistribution permitted with attribution). This repository is published under that license as a whole — see [LICENSE](LICENSE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 - This project is maintained for internal research use only.
