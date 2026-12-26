@@ -46,7 +46,6 @@ export function shouldInstallTray(platform = process.platform): boolean {
 
 
 export async function installTray({
-  app,
   desktopRoot,
   show,
   quit,
@@ -54,7 +53,7 @@ export async function installTray({
   locale = 'en',
   electronRuntime,
 }: {
-  app: App
+  app?: App
   desktopRoot: string
   show: () => void
   quit: () => void
@@ -65,7 +64,7 @@ export async function installTray({
   const { Menu, Tray, nativeImage } = electronRuntime ?? await import('electron')
   const icon = nativeImage.createFromPath(resolveTrayIconPath(desktopRoot))
   const tray = new Tray(icon)
-  const defaultTooltip = app.name || PRODUCT_NAME
+  const defaultTooltip = PRODUCT_NAME
   tray.setToolTip(defaultTooltip)
   let currentLocale = locale
   const applyContextMenu = () => {
@@ -103,7 +102,6 @@ export async function installTray({
 }
 
 export async function installUsageMenuBarTray({
-  app,
   desktopRoot,
   toggleUsageWidget,
   showMain,
@@ -111,7 +109,7 @@ export async function installUsageMenuBarTray({
   locale = 'en',
   electronRuntime,
 }: {
-  app: App
+  app?: App
   desktopRoot: string
   toggleUsageWidget: () => void
   showMain: () => void
@@ -125,7 +123,7 @@ export async function installUsageMenuBarTray({
     icon = icon.resize({ width: 16, height: 16 })
   }
   const tray = new Tray(icon)
-  const defaultTooltip = `${app.name || 'Orion Agent'} — Usage`
+  const defaultTooltip = `${PRODUCT_NAME} — Usage`
   tray.setToolTip(defaultTooltip)
   let currentLocale = locale
   tray.on('click', toggleUsageWidget)
