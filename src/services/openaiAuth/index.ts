@@ -24,7 +24,7 @@ import {
 } from './storage.js'
 import type { OpenAIOAuthTokens } from './types.js'
 
-const HTML_SUCCESS = `<!doctype html>
+export const HTML_SUCCESS = `<!doctype html>
 <html>
   <head>
     <meta charset="utf-8">
@@ -44,7 +44,7 @@ const HTML_SUCCESS = `<!doctype html>
   </body>
 </html>`
 
-const HTML_ERROR = `<!doctype html>
+export const HTML_ERROR = `<!doctype html>
 <html>
   <head>
     <meta charset="utf-8">

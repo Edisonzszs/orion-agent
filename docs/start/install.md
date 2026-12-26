@@ -124,7 +124,7 @@ cp .env.example .env
 
 ## Code signing policy
 
-Windows 安装包的签名范围、人工审批、责任角色和验证方法见 [Code signing policy](./code-signing.md)。在 SignPath Foundation 接入完成前，Windows Release 仍会明确标注为未签名；软件联网和本地数据处理方式见[隐私与联网说明](./privacy.md)。
+官方发布包的签名现状、发布来源和验证方法见 [Code signing policy](./code-signing.md)。当前 Windows 与 macOS 的 Release 均未签名；软件联网和本地数据处理方式见[隐私与联网说明](./privacy.md)。
 
 ## 装完之后
 

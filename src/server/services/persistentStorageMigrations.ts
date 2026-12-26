@@ -1,5 +1,6 @@
 import * as fs from 'fs/promises'
 import { migrateScheduledTasks } from './scheduledTaskMigrations.js'
+import { migrateServerAuthDocument } from './serverAdminAuthService.js'
 import * as os from 'os'
 import * as path from 'path'
 import { randomBytes } from 'node:crypto'
@@ -16,15 +17,15 @@ import {
 import {
   BUILT_IN_PROVIDER_IDS,
   DEEPSEEK_ACCOUNT_PROVIDER_ID,
+  PROVIDER_AUTO_COMPACT_PERCENT_SCHEMA_VERSION,
   PROVIDER_DEEPSEEK_ACCOUNT_MODEL_IDS_SCHEMA_VERSION,
   PROVIDER_IMAGE_PROTOCOL_SCHEMA_VERSION,
-  PROVIDER_USAGE_SCRIPT_SCHEMA_VERSION,
   PROVIDER_TOOL_SEARCH_OPT_IN_SCHEMA_VERSION,
 } from '../types/provider.js'
 import { PRODUCT_DATA_DIR_NAME } from '../../constants/orionProduct.js'
 import { importLegacyProductDataDir } from './legacyDataDirImport.js'
 
-export const CURRENT_PROVIDER_INDEX_SCHEMA_VERSION = PROVIDER_USAGE_SCRIPT_SCHEMA_VERSION
+export const CURRENT_PROVIDER_INDEX_SCHEMA_VERSION = PROVIDER_AUTO_COMPACT_PERCENT_SCHEMA_VERSION
 
 type MigrationReport = {
   migratedEntries: string[]
@@ -525,6 +526,13 @@ async function runPersistentStorageMigrations(configDir: string): Promise<Migrat
       migrateProvidersIndex,
     )
   }
+
+  await migrateJsonEntry(
+    path.join(productDataDir, 'server-auth.json'),
+    'orion/server-auth.json',
+    report,
+    migrateServerAuthDocument,
+  )
 
   return report
 }

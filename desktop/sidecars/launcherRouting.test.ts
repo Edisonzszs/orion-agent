@@ -18,16 +18,52 @@ describe('resolveSidecarInvocation', () => {
   })
 
   it('defaults orion invocations to cli mode', () => {
+    for (const execPath of [
+      '/Users/demo/.local/bin/orion',
+    ]) {
+      expect(
+        resolveSidecarInvocation(
+          ['plugin', 'install', 'demo'],
+          execPath,
+          null,
+        ),
+      ).toEqual({
+        mode: 'cli',
+        restArgs: ['plugin', 'install', 'demo'],
+        defaultAppRoot: '/Users/demo/.local/bin',
+      })
+    }
+  })
+
+  it('routes orion server subcommands to cli mode instead of bare electron sidecar server mode', () => {
+    for (const execPath of [
+      '/Users/demo/.local/bin/orion',
+    ]) {
+      expect(
+        resolveSidecarInvocation(
+          ['server', 'start', '--host', '0.0.0.0', '--port', '3456'],
+          execPath,
+          null,
+        ),
+      ).toEqual({
+        mode: 'cli',
+        restArgs: ['server', 'start', '--host', '0.0.0.0', '--port', '3456'],
+        defaultAppRoot: '/Users/demo/.local/bin',
+      })
+    }
+  })
+
+  it('routes orion-server standalone binary invocations to cli server subcommands', () => {
     expect(
       resolveSidecarInvocation(
-        ['plugin', 'install', 'demo'],
-        '/Users/demo/.local/bin/orion',
+        ['start', '--port', '3456'],
+        '/usr/local/bin/orion-server',
         null,
       ),
     ).toEqual({
       mode: 'cli',
-      restArgs: ['plugin', 'install', 'demo'],
-      defaultAppRoot: '/Users/demo/.local/bin',
+      restArgs: ['server', 'start', '--port', '3456'],
+      defaultAppRoot: '/usr/local/bin',
     })
   })
 })
