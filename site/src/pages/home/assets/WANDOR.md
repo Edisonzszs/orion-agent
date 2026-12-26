@@ -2,8 +2,7 @@
 
 Updated 2026-09-26. The user explicitly supplied the video and requested this art direction for the complete Orion Agent landing page.
 
-- `wandor-poster.webp`: 1920×1080 static frame captured in Ego Lite from the supplied video. Used during loading, media failure and reduced motion. The video is loaded from the exact supplied Figma URL in HomePage.tsx; no external video is required during deterministic build/check.
-- `film-poster.webp`: 1600px frame at 0:16.5 of the 62-second, no-narration Orion Agent film v2 (2026-10-04): the Agent Teams board with all four tasks done. The closing frame was rejected because the centred HTML play button covered its wordmark. Since 2026-10-31 the film is a compact entry after the feature tabs rather than the second screen. The film itself (1080p, faststart MP4) is hosted on the user's Qiniu CDN under `Orion Agent/site/`; HomePage.tsx creates the video element only after a click, so build/check never fetches it. Upload a replacement under a new `-vN` key rather than overwriting.
+- `wandor-poster.webp`: 1920×1080 static frame captured in Ego Lite from the supplied video. It is the whole scenery behind the hero. Orion Agent does not ship the ambient video: upstream streamed it from a third-party host (a `figma.site` address), which every visitor's browser requested on page load.
 - `quiet-landscape.webp`: original image generated with the built-in imagegen tool, optimized to WebP. Used behind the feature gallery, onboarding and closing sections.
 - `quiet-moments.webp`: original image generated with the built-in imagegen tool, optimized to 900px WebP. Editorial still life beside the task examples.
 - `real/*.webp` (2026-10-31): real captures of the hero, phone section and feature tabs. The user rejected the Codex-generated illustrations used briefly that day: the actual interface looks better. Both locales share these Chinese-interface captures, and the English alt text says so.
@@ -23,4 +22,4 @@ Use case: illustration-story. Asset type: small editorial spot illustration on a
 
 ## Interaction and performance
 
-React + TypeScript, Vite, Tailwind utilities (no global preflight), lucide-react. Geist and Special Elite match the supplied reference; system/self-hosted Inter fallbacks remain. One muted ambient video; pauses when offscreen, hidden, user-paused or reduced-motion is requested. Static original artwork below the hero avoids multiple video streams. Attachments remain local metadata for the task preview; the web page does not execute agent tasks. Real execution happens in the desktop application.
+React + TypeScript, Vite, Tailwind utilities (no global preflight), lucide-react. Geist and Special Elite match the supplied reference; system/self-hosted Inter fallbacks remain. One still image behind the hero; no video is loaded. Static original artwork below the hero avoids multiple video streams. Attachments remain local metadata for the task preview; the web page does not execute agent tasks. Real execution happens in the desktop application.

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { ArrowUpRight, ArrowDown, X, Check, Copy, Plus, Minus, Pause, Play, Code2, MousePointer2, Download, Menu, FolderOpen, SlidersHorizontal, ScanEye, Monitor, Laptop, Command, UsersRound, Layers, PanelsTopLeft, Store, ShieldCheck, MessageCircleQuestion, Send, Smartphone, Wifi } from 'lucide-react'
+import { ArrowUpRight, ArrowDown, X, Check, Copy, Plus, Minus, Code2, MousePointer2, Download, Menu, FolderOpen, SlidersHorizontal, ScanEye, Monitor, Laptop, Command, UsersRound, Layers, PanelsTopLeft, Store, ShieldCheck, MessageCircleQuestion, Send, Smartphone, Wifi } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { DOWNLOAD_URL, GITHUB_URL } from '@/components/SiteHeader'
 import Icon from '@/components/icons'
@@ -11,11 +11,9 @@ import { setPageMeta } from '@/lib/meta'
 import { currentDesktopPlatform } from '@/lib/platform'
 import { landingContent } from './landingContent'
 import type { FeatureId, LandingLocale, TaskCategory } from './landingContent'
-import AmbientScene from './AmbientScene'
 import poster from './assets/wandor-poster.webp'
 import landscape from './assets/quiet-landscape.webp'
 import stillLife from './assets/quiet-moments.webp'
-import filmPoster from './assets/film-poster.webp'
 import heroDesktop from './assets/real/hero-desktop.webp'
 import phoneHome from './assets/real/phone-home.webp'
 import phoneApproval from './assets/real/phone-approval.webp'
@@ -27,9 +25,6 @@ import workbenchShot from './assets/real/workbench.webp'
 import skillsShot from './assets/real/skills.webp'
 import './home.css'
 
-const VIDEO = 'https://pollen-batch-41236914.figma.site/_components/v2/f0ee2dae7671c170c34f12e31c4cb41418976c98/769c564298c132f7919405cd9f17c1b1231f341d.769c5642.mp4'
-// The film is hosted on the CDN; versioned keys keep cached copies from going stale.
-const FILM = 'https://cdn.zizhi1.com/cc-haha/site/cchaha-film-1080p-v2.mp4'
 const featureIcons: Record<FeatureId, LucideIcon> = { teams: UsersRound, 'computer-use': MousePointer2, models: Layers, workbench: PanelsTopLeft, skills: Store }
 // Real captures from the desktop app and the Android app; both locales share the Chinese interface.
 const featureImages: Record<FeatureId, string> = { teams: teamsShot, 'computer-use': computerUseShot, models: modelsShot, workbench: workbenchShot, skills: skillsShot }
@@ -116,13 +111,15 @@ function Nav({ locale }: { locale: LandingLocale }) {
   </header>
 }
 
-function Hero({ locale, paused, setPaused }: { locale: LandingLocale; paused: boolean; setPaused: (value: boolean) => void }) {
+// The scenery behind the hero is a still frame. Upstream streams an ambient video from a
+// third-party host there, which every visitor's browser would request.
+function Hero({ locale }: { locale: LandingLocale }) {
   const c = landingContent[locale]
   const en = locale === 'en'
   const [platform] = useState(currentDesktopPlatform)
   const download = platform ? (en ? `Download for ${platform}` : `下载 ${platform} 版`) : c.downloads.desktop
   return <section className="wander-hero relative w-full overflow-hidden" aria-labelledby="wander-title">
-    <AmbientScene src={VIDEO} poster={poster} paused={paused} className="wander-hero__scene" />
+    <div className="ambient-scene wander-hero__scene" aria-hidden="true"><img className="ambient-scene__poster" src={poster} alt="" aria-hidden="true" fetchPriority="high" /></div>
     <div className="wander-hero__wash" />
     <div className="relative z-[2] max-w-[1360px] mx-auto"><Nav locale={locale} />
       <div className="wander-hero__body flex flex-col items-center px-6 text-center">
@@ -134,7 +131,7 @@ function Hero({ locale, paused, setPaused }: { locale: LandingLocale; paused: bo
       </div>
       <figure className="wander-hero__visual"><img className="wander-hero__desktop" src={heroDesktop} alt={c.hero.desktopAlt} width={DESKTOP_SHOT_SIZE.width} height={DESKTOP_SHOT_SIZE.height} fetchPriority="high" /><img className="wander-hero__phone-shot" src={phoneApproval} alt={c.hero.phoneAlt} width={PHONE_SHOT_SIZE.width} height={PHONE_SHOT_SIZE.height} /></figure>
     </div>
-    <div className="wander-hero__foot"><a href="#mobile"><ArrowDown size={16} />{en ? 'SCROLL TO EXPLORE' : '往下走，看看更多可能'}</a><button onClick={() => setPaused(!paused)} aria-pressed={paused}>{paused ? <Play size={14} /> : <Pause size={14} />}{paused ? (en ? 'Play scenery' : '播放风景') : (en ? 'Pause scenery' : '暂停风景')}</button></div>
+    <div className="wander-hero__foot"><a href="#mobile"><ArrowDown size={16} />{en ? 'SCROLL TO EXPLORE' : '往下走，看看更多可能'}</a></div>
   </section>
 }
 
@@ -181,30 +178,6 @@ function Discover({ locale, onEnlarge }: { locale: LandingLocale; onEnlarge: (im
   </section>
 }
 
-function Film({ locale }: { locale: LandingLocale }) {
-  const en = locale === 'en'
-  // The video element is only created after a click, so visitors who never play it download nothing.
-  const [started, setStarted] = useState(false)
-  const videoRef = useRef<HTMLVideoElement>(null)
-  useEffect(() => { if (started) videoRef.current?.focus() }, [started])
-  const posterAlt = en ? 'Frame from the Orion Agent film: an Agent Team with every task finished' : 'Orion Agent 宣传片画面：Agent Teams 四项任务全部完成'
-  return <section className="wander-film wander-section" id="film" aria-labelledby="film-title">
-    <div className="wander-film__teaser" data-playing={started}>
-      <div className="wander-film__media">
-        {started
-          ? <video ref={videoRef} src={FILM} poster={filmPoster} controls autoPlay playsInline preload="metadata" aria-label={en ? 'Orion Agent film' : 'Orion Agent 宣传片'} />
-          : <button className="wander-film__start" onClick={() => setStarted(true)} aria-label={en ? 'Play the 62-second film' : '播放 62 秒宣传片'}><img src={filmPoster} alt={posterAlt} width={1600} height={900} loading="lazy" /><span className="wander-film__play"><Play size={18} /></span></button>}
-      </div>
-      <div className="wander-film__copy">
-        <span className="wander-eyebrow">Orion Agent / {en ? 'THE FILM · 1:02' : '62 秒短片'}</span>
-        <h2 id="film-title">{en ? 'Want to see it move?' : '想看它动起来？'}</h2>
-        <p>{en ? 'A team splits the work, you mark up the page, it works on its own cursor, and every session keeps moving.' : '组队分工、边看边批注、用自己的光标操作应用，多个会话同时推进。'}</p>
-        <p className="wander-film__note">{en ? 'No narration; music and sound effects only. Demo data; on-screen times are staged.' : '无旁白，有配乐。片中为演示数据，画面中的时间为演示设定。'}</p>
-      </div>
-    </div>
-  </section>
-}
-
 function Journey({ locale }: { locale: LandingLocale }) {
   const c = landingContent[locale]
   const en = locale === 'en'
@@ -244,11 +217,10 @@ function Closing({ locale }: { locale: LandingLocale }) {
 }
 
 export default function HomePage({ locale = 'en' }: { locale?: LandingLocale }) {
-  const [paused, setPaused] = useState(false)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [enlargedImage, setEnlargedImage] = useState<EnlargedImage | null>(null)
   useEffect(() => {
     setPageMeta({ alternate: locale === 'en' ? '/' : '/en', canonical: locale === 'en' ? '/en' : '/', description: landingContent[locale].hero.description.join(locale === 'en' ? ' ' : ''), lang: locale === 'en' ? 'en' : 'zh-CN', title: locale === 'en' ? 'Orion Agent — a local-first desktop AI agent workbench' : 'Orion Agent — 本地优先的桌面 AI 智能体工作台' })
   }, [locale])
-  return <div className="wander-page font-sans"><a className="u-skip" href="#main">{locale === 'en' ? 'Skip to content' : '跳到正文'}</a><main id="main" tabIndex={-1}><Hero locale={locale} paused={paused} setPaused={setPaused} /><Mobile locale={locale} onEnlarge={setEnlargedImage} /><Discover locale={locale} onEnlarge={setEnlargedImage} /><Film locale={locale} /><Journey locale={locale} /><Possibilities locale={locale} onPreview={setPreview} /><Faq locale={locale} /></main><Closing locale={locale} />{preview && <TaskPreview task={preview} locale={locale} onClose={() => setPreview(null)} />}{enlargedImage && <ImageViewer image={enlargedImage} locale={locale} onClose={() => setEnlargedImage(null)} />}</div>
+  return <div className="wander-page font-sans"><a className="u-skip" href="#main">{locale === 'en' ? 'Skip to content' : '跳到正文'}</a><main id="main" tabIndex={-1}><Hero locale={locale} /><Mobile locale={locale} onEnlarge={setEnlargedImage} /><Discover locale={locale} onEnlarge={setEnlargedImage} /><Journey locale={locale} /><Possibilities locale={locale} onPreview={setPreview} /><Faq locale={locale} /></main><Closing locale={locale} />{preview && <TaskPreview task={preview} locale={locale} onClose={() => setPreview(null)} />}{enlargedImage && <ImageViewer image={enlargedImage} locale={locale} onClose={() => setEnlargedImage(null)} />}</div>
 }

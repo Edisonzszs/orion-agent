@@ -9,6 +9,7 @@ import {
   compareAntigravitySemver,
   completeAntigravityLogin,
   discoverAntigravity,
+  getAntigravityAuthEpoch,
   logoutAntigravity,
   parseAntigravityAuthorizationUrl,
   parseAntigravityLoginCode,
@@ -20,7 +21,7 @@ import {
 import { handleProvidersApi } from '../api/providers.js'
 
 const FAKE_AGY_LIFECYCLE_SCRIPT = String.raw`
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -59,7 +60,11 @@ if (args[0] === 'acp' && args.includes('--login')) {
     process.exit(1)
   }
   if (state.loginDelayMs) {
-    await new Promise(resolve => setTimeout(resolve, state.loginDelayMs))
+    const delayMs = state.loginDelayMs
+    state.loginDelayMs = 0
+    writeState(state)
+    log({ loginEnteredDelay: true })
+    await new Promise(resolve => setTimeout(resolve, delayMs))
   }
   const authUrl = 'https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=test&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=test-state-123'
   process.stdout.write('Open this link in a browser to log in with Google:\n\n  ' + authUrl + '\n\nThen paste the authorization code:\n')
@@ -108,12 +113,11 @@ if (args[0] === 'acp') {
     }
     if (rpc.method === 'session/new') {
       if (state.sessionNewDelayMs) {
-        await new Promise(resolve => setTimeout(resolve, state.sessionNewDelayMs))
-      }
-      // A test that must not depend on timing parks the request here until it
-      // creates the file; the state above was read before the wait either way.
-      while (state.sessionNewWaitForFile && !existsSync(state.sessionNewWaitForFile)) {
-        await new Promise(resolve => setTimeout(resolve, 10))
+        const delayMs = state.sessionNewDelayMs
+        state.sessionNewDelayMs = 0
+        writeState(state)
+        log({ sessionNewEnteredDelay: true })
+        await new Promise(resolve => setTimeout(resolve, delayMs))
       }
       if (!state.signedIn) {
         send({ id: rpc.id, error: { code: -32000, message: 'Sign in required' } })
@@ -170,21 +174,6 @@ async function installFakeAgy(
   await writeFile(wrapperPath, `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`, 'utf8')
   await chmod(wrapperPath, 0o755)
   return { binDir, stateFile, logFile }
-}
-
-// Resolves once the fake agy has started answering `method`. It logs the
-// request after reading state.json for that request, so a test that changes
-// state.json after this returns cannot race the request it meant to configure.
-// Spawning the fake takes an unbounded amount of time on a loaded runner, which
-// made a fixed 40 ms wait unreliable.
-async function waitForFakeRpc(logFile: string, method: string): Promise<void> {
-  const deadline = Date.now() + 10_000
-  while (Date.now() < deadline) {
-    const logged = await readFile(logFile, 'utf8')
-    if (logged.split('\n').some(line => line.includes(`"rpcMethod":"${method}"`))) return
-    await new Promise(resolve => setTimeout(resolve, 10))
-  }
-  throw new Error(`fake agy never received ${method}`)
 }
 
 describe('Antigravity CLI update, login, and logout lifecycle', () => {
@@ -436,10 +425,9 @@ describe('Antigravity CLI update, login, and logout lifecycle', () => {
     }
 
     // Verify overlapping startAntigravityLogin supersedes earlier slow startup cleanly
-    await writeFile(fake.stateFile, JSON.stringify({ version: '1.5.20', signedIn: false, loginDelayMs: 250 }), 'utf8')
+    await writeFile(fake.stateFile, JSON.stringify({ version: '1.5.20', signedIn: false, loginDelayMs: 600 }), 'utf8')
     const firstStart = startAntigravityLogin()
-    await new Promise(resolve => setTimeout(resolve, 40))
-    await writeFile(fake.stateFile, JSON.stringify({ version: '1.5.20', signedIn: false, loginDelayMs: 0 }), 'utf8')
+    await waitForFakeEvent(fake.logFile, '"loginEnteredDelay":true')
     const secondStart = await startAntigravityLogin()
     await expect(firstStart).rejects.toThrow(/superseded/i)
 
@@ -450,28 +438,59 @@ describe('Antigravity CLI update, login, and logout lifecycle', () => {
   test('in-flight discovery started before logout cannot overwrite signed-out state back to ready', async () => {
     const fake = await installFakeAgy(sandboxDir, { version: '1.5.20', signedIn: true })
     process.env.PATH = `${fake.binDir}:/usr/bin:/bin`
-    // The stale discovery parks in session/new until logout has completed, so
-    // the ordering under test never depends on how fast the runner spawns the
-    // fake or finishes the logout RPC.
-    const releaseSessionNew = join(fake.binDir, 'release-session-new')
-    await writeFile(fake.stateFile, JSON.stringify({
-      version: '1.5.20',
-      signedIn: true,
-      sessionNewWaitForFile: releaseSessionNew,
-    }), 'utf8')
+    await writeFile(fake.stateFile, JSON.stringify({ version: '1.5.20', signedIn: true, sessionNewDelayMs: 600 }), 'utf8')
 
     const slowDiscover = discoverAntigravity()
-    await waitForFakeRpc(fake.logFile, 'session/new')
-    await writeFile(fake.stateFile, JSON.stringify({ version: '1.5.20', signedIn: true }), 'utf8')
+    await waitForFakeEvent(fake.logFile, '"sessionNewEnteredDelay":true')
 
-    try {
-      const loggedOut = await logoutAntigravity()
-      expect(loggedOut.status).toBe('login_required')
-    } finally {
-      await writeFile(releaseSessionNew, '', 'utf8')
-    }
+    const loggedOut = await logoutAntigravity()
+    expect(loggedOut.status).toBe('login_required')
 
     const afterSlow = await slowDiscover
     expect(afterSlow.status).toBe('login_required')
   })
+
+  test('POST /discover?force=1 invalidates cached status and bumps authEpoch when keyring-only or auth changes, and login/logout bump authEpoch', async () => {
+    const fake = await installFakeAgy(sandboxDir, { version: '1.5.20', signedIn: true })
+    process.env.PATH = `${fake.binDir}:/usr/bin:/bin`
+
+    const epoch0 = getAntigravityAuthEpoch()
+    const initial = await discoverAntigravity()
+    expect(initial.status).toBe('ready')
+    expect(getAntigravityAuthEpoch()).toBe(epoch0)
+
+    // Manual forced refresh via API (`?force=1`) on keyring-only host (`authKey === 'none'`) bumps authEpoch
+    const forcedRes = await handleProvidersApi(
+      new Request(`http://127.0.0.1/api/providers/${ANTIGRAVITY_PROVIDER_ID}/discover?force=1`, { method: 'POST' }),
+      new URL(`http://127.0.0.1/api/providers/${ANTIGRAVITY_PROVIDER_ID}/discover?force=1`),
+      ['api', 'providers', ANTIGRAVITY_PROVIDER_ID, 'discover'],
+    )
+    expect(forcedRes.status).toBe(200)
+    const forcedBody = await forcedRes.json() as { antigravity: { status: string } }
+    expect(forcedBody.antigravity.status).toBe('ready')
+    const epochAfterForce = getAntigravityAuthEpoch()
+    expect(epochAfterForce).toBeGreaterThan(epoch0)
+
+    // Logout bumps authEpoch again
+    const loggedOut = await logoutAntigravity()
+    expect(loggedOut.status).toBe('login_required')
+    const epochAfterLogout = getAntigravityAuthEpoch()
+    expect(epochAfterLogout).toBeGreaterThan(epochAfterForce)
+
+    // Login completion bumps authEpoch again
+    const started = await startAntigravityLogin()
+    const completed = await completeAntigravityLogin(started.flowId, '4/0FreshAccountCode')
+    expect(completed.antigravity.status).toBe('ready')
+    expect(getAntigravityAuthEpoch()).toBeGreaterThan(epochAfterLogout)
+  })
 })
+
+async function waitForFakeEvent(logFile: string, needle: string, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const text = await readFile(logFile, 'utf8').catch(() => '')
+    if (text.includes(needle)) return
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  throw new Error(`Timed out waiting for ${needle} in ${logFile}`)
+}
