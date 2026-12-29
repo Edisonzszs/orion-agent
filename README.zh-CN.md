@@ -73,7 +73,7 @@ Orion Agent 由 [@Edisonzszs](https://github.com/Edisonzszs) 构建和维护，�
 
 ## 致谢与许可
 
-Orion Agent 基于 [cc-haha](https://github.com/NanmiCoder/cc-haha) 改造而来（引擎当前同步到上游 v0.9.6，以及截至 2026-12-22 合入上游的修复），其引擎源自 Claude Code 源码。向 upstream 作者与社区致谢。
+Orion Agent 基于 [cc-haha](https://github.com/NanmiCoder/cc-haha) 改造而来（引擎当前同步到上游 v0.9.6，以及截至 2026-12-23 合入上游的修复），其引擎源自 Claude Code 源码。向 upstream 作者与社区致谢。
 
-- 上游 v0.7.1 及之前的代码适用 MIT；其后的新增代码适用 [cc-haha Community Source License 1.0](LICENSE)（允许个人 / 学习 / 内部使用与非商业社区分发，需保留署名）。本仓库当前整体按该许可发布，详见 [LICENSE](LICENSE) 与 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
+- 上游 v0.7.1 及之前的代码适用 MIT；其后的新增代码适用 [cc-haha Community Source License](LICENSE)（允许个人 / 学习 / 内部使用与非商业社区分发，需保留署名）。本仓库当前整体按该许可的 1.1 版发布：它在 1.0 的基础上新增第 1A 条，不向 Anthropic 及代表其行事者授权；已有的 1.0 与 MIT 授权继续有效。详见 [LICENSE](LICENSE) 与 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
 - 本项目仅用于内部研究，未做商业用途。
